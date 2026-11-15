@@ -1,0 +1,477 @@
+package com.example.audio.service
+
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.app.Service
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.media.AudioManager
+import android.media.MediaMetadata
+import android.media.session.MediaSession
+import android.media.session.PlaybackState
+import android.os.Build
+import android.os.IBinder
+import android.os.PowerManager
+import android.util.Log
+import com.example.MainActivity
+import com.example.R
+import com.example.audio.engine.AudioEngine
+import com.example.audio.engine.PlaybackRepeatMode
+import com.example.data.model.Track
+import java.io.File
+
+class AurisPlaybackService : Service() {
+
+    private var mediaSession: MediaSession? = null
+    private var wakeLock: PowerManager.WakeLock? = null
+    private var becomingNoisyReceiver: BroadcastReceiver? = null
+
+    override fun onCreate() {
+        super.onCreate()
+        createNotificationChannel()
+        setupWakeLock()
+        setupBecomingNoisyReceiver()
+        setupMediaSession()
+
+        // Immediate startForeground call prevents Android 8+ crash
+        val initialNotification = buildNotification(
+            context = this,
+            track = currentTrackCache,
+            isPlaying = currentIsPlayingCache,
+            positionMs = currentPositionMsCache,
+            durationMs = currentDurationMsCache,
+            transportBadge = currentBadgeCache
+        )
+        try {
+            startForeground(NOTIFICATION_ID, initialNotification)
+        } catch (e: Exception) {
+            Log.e("AurisPlaybackService", "Error starting foreground service in onCreate", e)
+        }
+    }
+
+    private fun setupWakeLock() {
+        val powerManager = getSystemService(Context.POWER_SERVICE) as PowerManager
+        wakeLock = powerManager.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "Auris:PlaybackLock").apply {
+            setReferenceCounted(false)
+        }
+    }
+
+    private fun setupBecomingNoisyReceiver() {
+        becomingNoisyReceiver = object : BroadcastReceiver() {
+            override fun onReceive(context: Context?, intent: Intent?) {
+                if (intent?.action == AudioManager.ACTION_AUDIO_BECOMING_NOISY) {
+                    Log.d("AurisPlaybackService", "Audio becoming noisy (headset unplugged / BT disconnected) -> Auto-pausing")
+                    AudioEngineHolder.instance?.pause()
+                }
+            }
+        }
+        val filter = IntentFilter(AudioManager.ACTION_AUDIO_BECOMING_NOISY)
+        registerReceiver(becomingNoisyReceiver, filter)
+    }
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        intent?.action?.let { action ->
+            when (action) {
+                ACTION_PLAY -> AudioEngineHolder.instance?.resume()
+                ACTION_PAUSE -> AudioEngineHolder.instance?.pause()
+                ACTION_TOGGLE -> AudioEngineHolder.instance?.togglePlayPause()
+                ACTION_NEXT -> AudioEngineHolder.instance?.skipToNext()
+                ACTION_PREV -> AudioEngineHolder.instance?.skipToPrevious()
+                ACTION_SHUFFLE -> AudioEngineHolder.instance?.toggleShuffle()
+                ACTION_REPEAT -> AudioEngineHolder.instance?.cycleRepeatMode()
+                ACTION_STOP -> {
+                    AudioEngineHolder.instance?.pause()
+                    releaseWakeLock()
+                    stopForeground(STOP_FOREGROUND_REMOVE)
+                    stopSelf()
+                }
+            }
+        }
+
+        // Re-ensure foreground state on start command
+        val notification = buildNotification(
+            context = this,
+            track = currentTrackCache,
+            isPlaying = currentIsPlayingCache,
+            positionMs = currentPositionMsCache,
+            durationMs = currentDurationMsCache,
+            transportBadge = currentBadgeCache
+        )
+        try {
+            startForeground(NOTIFICATION_ID, notification)
+        } catch (_: Exception) {}
+
+        return START_NOT_STICKY
+    }
+
+    private fun setupMediaSession() {
+        mediaSession = MediaSession(this, "AurisAudiophileMediaSession").apply {
+            setCallback(object : MediaSession.Callback() {
+                override fun onPlay() {
+                    AudioEngineHolder.instance?.resume()
+                }
+
+                override fun onPause() {
+                    AudioEngineHolder.instance?.pause()
+                }
+
+                override fun onSkipToNext() {
+                    AudioEngineHolder.instance?.skipToNext()
+                }
+
+                override fun onSkipToPrevious() {
+                    AudioEngineHolder.instance?.skipToPrevious()
+                }
+
+                override fun onSeekTo(pos: Long) {
+                    AudioEngineHolder.instance?.seekTo(pos)
+                }
+
+                override fun onStop() {
+                    AudioEngineHolder.instance?.pause()
+                    releaseWakeLock()
+                    stopForeground(STOP_FOREGROUND_REMOVE)
+                    stopSelf()
+                }
+            })
+            isActive = true
+        }
+        activeMediaSession = mediaSession
+    }
+
+    private fun createNotificationChannel() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val name = "Auris Master Playback"
+            val descriptionText = "Auris Audiophile Media Playback and Notification Controls"
+            val importance = NotificationManager.IMPORTANCE_LOW
+            val channel = NotificationChannel(CHANNEL_ID, name, importance).apply {
+                description = descriptionText
+                setShowBadge(false)
+                lockscreenVisibility = Notification.VISIBILITY_PUBLIC
+            }
+            val notificationManager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+            notificationManager.createNotificationChannel(channel)
+        }
+    }
+
+    private fun acquireWakeLock() {
+        try {
+            if (wakeLock?.isHeld == false) {
+                wakeLock?.acquire(6 * 3600 * 1000L) // Safe 6-hour max hold
+            }
+        } catch (_: Exception) {}
+    }
+
+    private fun releaseWakeLock() {
+        try {
+            if (wakeLock?.isHeld == true) {
+                wakeLock?.release()
+            }
+        } catch (_: Exception) {}
+    }
+
+    override fun onBind(intent: Intent?): IBinder? = null
+
+    override fun onDestroy() {
+        try {
+            becomingNoisyReceiver?.let { unregisterReceiver(it) }
+        } catch (_: Exception) {}
+        releaseWakeLock()
+        mediaSession?.release()
+        activeMediaSession = null
+        super.onDestroy()
+    }
+
+    companion object {
+        const val CHANNEL_ID = "auris_playback_channel_v2"
+        const val NOTIFICATION_ID = 1001
+
+        const val ACTION_PLAY = "com.example.auris.ACTION_PLAY"
+        const val ACTION_PAUSE = "com.example.auris.ACTION_PAUSE"
+        const val ACTION_TOGGLE = "com.example.auris.ACTION_TOGGLE"
+        const val ACTION_NEXT = "com.example.auris.ACTION_NEXT"
+        const val ACTION_PREV = "com.example.auris.ACTION_PREV"
+        const val ACTION_SHUFFLE = "com.example.auris.ACTION_SHUFFLE"
+        const val ACTION_REPEAT = "com.example.auris.ACTION_REPEAT"
+        const val ACTION_STOP = "com.example.auris.ACTION_STOP"
+
+        private var activeMediaSession: MediaSession? = null
+        private var currentTrackCache: Track? = null
+        private var currentIsPlayingCache: Boolean = false
+        private var currentPositionMsCache: Long = 0L
+        private var currentDurationMsCache: Long = 0L
+        private var currentBadgeCache: String = "STANDARD"
+        private var currentIsShuffleCache: Boolean = false
+        private var currentRepeatModeCache: PlaybackRepeatMode = PlaybackRepeatMode.REPEAT_ALL
+
+        fun updateNotification(
+            context: Context,
+            track: Track?,
+            isPlaying: Boolean,
+            positionMs: Long,
+            durationMs: Long,
+            transportBadge: String,
+            isShuffle: Boolean = currentIsShuffleCache,
+            repeatMode: PlaybackRepeatMode = currentRepeatModeCache
+        ) {
+            currentTrackCache = track
+            currentIsPlayingCache = isPlaying
+            currentPositionMsCache = positionMs
+            currentDurationMsCache = durationMs
+            currentBadgeCache = transportBadge
+            currentIsShuffleCache = isShuffle
+            currentRepeatModeCache = repeatMode
+
+            if (track == null) return
+
+            // Ensure service is running
+            val serviceIntent = Intent(context, AurisPlaybackService::class.java)
+            try {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    context.startForegroundService(serviceIntent)
+                } else {
+                    context.startService(serviceIntent)
+                }
+            } catch (_: Exception) {}
+
+            val notification = buildNotification(
+                context = context,
+                track = track,
+                isPlaying = isPlaying,
+                positionMs = positionMs,
+                durationMs = durationMs,
+                transportBadge = transportBadge,
+                isShuffle = isShuffle,
+                repeatMode = repeatMode
+            )
+
+            val notificationManager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+            try {
+                notificationManager.notify(NOTIFICATION_ID, notification)
+            } catch (_: Exception) {}
+        }
+
+        private fun buildNotification(
+            context: Context,
+            track: Track?,
+            isPlaying: Boolean,
+            positionMs: Long,
+            durationMs: Long,
+            transportBadge: String,
+            isShuffle: Boolean = currentIsShuffleCache,
+            repeatMode: PlaybackRepeatMode = currentRepeatModeCache
+        ): Notification {
+            val title = track?.title ?: "Auris Master"
+            val artist = track?.artist ?: "Audiophile Direct"
+            val album = track?.album ?: "Master Studio"
+
+            // Decode memory-bounded artwork (256x256) with multi-decoder & lower-res fallback
+            val artworkBitmap = decodeNotificationArtwork(
+                context = context,
+                track = track,
+                artworkUri = track?.artworkUri,
+                artworkDrawable = track?.artworkDrawable
+            )
+
+            // Update MediaSession state and metadata
+            activeMediaSession?.let { session ->
+                val stateBuilder = PlaybackState.Builder()
+                    .setState(
+                        if (isPlaying) PlaybackState.STATE_PLAYING else PlaybackState.STATE_PAUSED,
+                        positionMs,
+                        1.0f
+                    )
+                    .setActions(
+                        PlaybackState.ACTION_PLAY or
+                                PlaybackState.ACTION_PAUSE or
+                                PlaybackState.ACTION_PLAY_PAUSE or
+                                PlaybackState.ACTION_SKIP_TO_NEXT or
+                                PlaybackState.ACTION_SKIP_TO_PREVIOUS or
+                                PlaybackState.ACTION_SEEK_TO or
+                                PlaybackState.ACTION_STOP
+                    )
+                session.setPlaybackState(stateBuilder.build())
+
+                val metaBuilder = MediaMetadata.Builder()
+                    .putString(MediaMetadata.METADATA_KEY_TITLE, title)
+                    .putString(MediaMetadata.METADATA_KEY_ARTIST, artist)
+                    .putString(MediaMetadata.METADATA_KEY_ALBUM, album)
+                    .putLong(MediaMetadata.METADATA_KEY_DURATION, durationMs.coerceAtLeast(0L))
+                if (artworkBitmap != null) {
+                    metaBuilder.putBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART, artworkBitmap)
+                }
+                session.setMetadata(metaBuilder.build())
+            }
+
+            val contentIntent = PendingIntent.getActivity(
+                context,
+                0,
+                Intent(context, MainActivity::class.java).apply {
+                    flags = Intent.FLAG_ACTIVITY_SINGLE_TOP
+                },
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
+
+            val shuffleIntent = PendingIntent.getService(
+                context,
+                10,
+                Intent(context, AurisPlaybackService::class.java).apply { action = ACTION_SHUFFLE },
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
+
+            val prevIntent = PendingIntent.getService(
+                context,
+                11,
+                Intent(context, AurisPlaybackService::class.java).apply { action = ACTION_PREV },
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
+
+            val toggleIntent = PendingIntent.getService(
+                context,
+                12,
+                Intent(context, AurisPlaybackService::class.java).apply { action = ACTION_TOGGLE },
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
+
+            val nextIntent = PendingIntent.getService(
+                context,
+                13,
+                Intent(context, AurisPlaybackService::class.java).apply { action = ACTION_NEXT },
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
+
+            val repeatIntent = PendingIntent.getService(
+                context,
+                14,
+                Intent(context, AurisPlaybackService::class.java).apply { action = ACTION_REPEAT },
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
+
+            val formatSpec = if (track != null) "${track.format} • ${track.sampleRateFormatted} • $transportBadge" else transportBadge
+
+            // Build rich media notification using platform MediaStyle
+            val builder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                Notification.Builder(context, CHANNEL_ID)
+            } else {
+                @Suppress("DEPRECATION")
+                Notification.Builder(context)
+            }
+
+            builder
+                .setSmallIcon(R.drawable.ic_auris_notif_mono)
+                .setContentTitle(title)
+                .setContentText("$artist — $album")
+                .setSubText(formatSpec)
+                .setContentIntent(contentIntent)
+                .setVisibility(Notification.VISIBILITY_PUBLIC)
+                .setOngoing(isPlaying)
+                .setProgress(durationMs.toInt().coerceAtLeast(100), positionMs.toInt().coerceAtLeast(0), false)
+
+            if (artworkBitmap != null) {
+                builder.setLargeIcon(artworkBitmap)
+            }
+
+            // Add standard media actions: Shuffle (0), Prev (1), Play/Pause (2), Next (3), Repeat (4)
+            val shuffleAction = Notification.Action.Builder(
+                R.drawable.ic_widget_shuffle,
+                if (isShuffle) "Shuffle On" else "Shuffle Off",
+                shuffleIntent
+            ).build()
+
+            val prevAction = Notification.Action.Builder(
+                R.drawable.ic_widget_prev,
+                "Previous",
+                prevIntent
+            ).build()
+
+            val toggleAction = Notification.Action.Builder(
+                if (isPlaying) R.drawable.ic_widget_pause else R.drawable.ic_widget_play,
+                if (isPlaying) "Pause" else "Play",
+                toggleIntent
+            ).build()
+
+            val nextAction = Notification.Action.Builder(
+                R.drawable.ic_widget_next,
+                "Next",
+                nextIntent
+            ).build()
+
+            val (repeatIcon, repeatLabel) = when (repeatMode) {
+                PlaybackRepeatMode.REPEAT_OFF -> R.drawable.ic_widget_repeat to "Repeat Off"
+                PlaybackRepeatMode.REPEAT_ALL -> R.drawable.ic_widget_repeat to "Repeat All"
+                PlaybackRepeatMode.REPEAT_ONE -> R.drawable.ic_widget_repeat_one to "Repeat One"
+                PlaybackRepeatMode.PLAY_THEN_STOP -> R.drawable.ic_widget_repeat_stop to "Play & Stop"
+            }
+            val repeatAction = Notification.Action.Builder(
+                repeatIcon,
+                repeatLabel,
+                repeatIntent
+            ).build()
+
+            builder.addAction(shuffleAction)
+            builder.addAction(prevAction)
+            builder.addAction(toggleAction)
+            builder.addAction(nextAction)
+            builder.addAction(repeatAction)
+
+            val mediaStyle = Notification.MediaStyle()
+                .setShowActionsInCompactView(1, 2, 3) // Prev, Play/Pause, Next in compact view
+            activeMediaSession?.let {
+                mediaStyle.setMediaSession(it.sessionToken)
+            }
+            builder.style = mediaStyle
+
+            return builder.build()
+        }
+
+        private fun decodeNotificationArtwork(
+            context: Context,
+            track: Track?,
+            artworkUri: String?,
+            artworkDrawable: String?,
+            targetSize: Int = 256
+        ): Bitmap? {
+            val sampled = com.example.data.art.ArtworkManager.loadSampledBitmapBlocking(
+                context = context,
+                source = artworkUri,
+                targetWidth = targetSize,
+                targetHeight = targetSize,
+                trackFallback = track
+            )
+            if (sampled != null) return sampled
+            if (!artworkDrawable.isNullOrEmpty()) {
+                val resId = context.resources.getIdentifier(artworkDrawable, "drawable", context.packageName)
+                if (resId != 0) {
+                    try {
+                        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                        BitmapFactory.decodeResource(context.resources, resId, bounds)
+                        var sample = 1
+                        while ((bounds.outWidth / (sample * 2)) >= targetSize &&
+                            (bounds.outHeight / (sample * 2)) >= targetSize
+                        ) {
+                            sample *= 2
+                        }
+                        val opts = BitmapFactory.Options().apply {
+                            inSampleSize = sample
+                            inPreferredConfig = Bitmap.Config.RGB_565
+                            inDither = true
+                        }
+                        val bmp = BitmapFactory.decodeResource(context.resources, resId, opts)
+                        if (com.example.data.art.ArtworkManager.validateBitmap(bmp)) return bmp
+                    } catch (_: Throwable) {}
+                }
+            }
+            return null
+        }
+    }
+}
+
+object AudioEngineHolder {
+    var instance: AudioEngine? = null
+}

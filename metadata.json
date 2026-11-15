@@ -1,0 +1,6 @@
+{
+  "name": "Auris",
+  "description": "Modern glass material music player with AAudio MMAP exclusive playback, 64-bit DSP & 4-stem acoustics processing, synchronized lyrics, and widget support.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
