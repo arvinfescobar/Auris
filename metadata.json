@@ -1,6 +1,6 @@
 {
   "name": "Auris",
-  "description": "Modern glass material music player with AAudio MMAP exclusive playback, 64-bit DSP & 4-stem acoustics processing, synchronized lyrics, and widget support.",
+  "description": "Auris is an offline-first Android music player engineered for clean local playback, direct HAL & Bluetooth A2DP path reporting, 64-bit parametric DSP & 4-stem acoustics processing, and zero cloud telemetry.",
   "requestFramePermissions": [],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }
