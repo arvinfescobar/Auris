@@ -50,12 +50,14 @@ import kotlinx.coroutines.withContext
 object ArtworkManager {
 
     private const val TAG = "ArtworkManager"
-    private const val MAX_DISK_CACHE_BYTES = 24 * 1024 * 1024L // 24 MB
-    private const val MAX_SINGLE_BITMAP_BYTES = 8 * 1024 * 1024 // 8 MB safety ceiling per decoded bitmap
+    private const val MAX_DISK_CACHE_BYTES = 32 * 1024 * 1024L // 32 MB
+    private const val MAX_SINGLE_BITMAP_BYTES = 8 * 1024 * 1024 // 8 MB standard safety ceiling
+    private const val MAX_RAW_BITMAP_BYTES = 24 * 1024 * 1024 // 24 MB raw high-res ceiling on capable 64-bit devices
+    private const val MISS_CACHE_TTL_MS = 30_000L
 
-    // Conservative memory cache: 1/12 of available app heap, clamped to 4MB..12MB
+    // Conservative memory cache: 1/12 of available app heap, clamped to 4MB..16MB
     private val maxMemoryBytes = (Runtime.getRuntime().maxMemory() / 12)
-        .coerceIn(4 * 1024 * 1024L, 12 * 1024 * 1024L)
+        .coerceIn(4 * 1024 * 1024L, 16 * 1024 * 1024L)
         .toInt()
 
     private val memoryCache = object : LruCache<String, Bitmap>(maxMemoryBytes) {
@@ -64,9 +66,13 @@ object ArtworkManager {
         }
     }
 
+    private data class ResolvedCacheEntry(
+        val path: String?,
+        val recordedAtMs: Long
+    )
+
     private val metadataCache = LruCache<String, ArtworkMetadata>(256)
-    private val resolvedTrackCache = ConcurrentHashMap<String, String>()
-    private const val NO_ARTWORK_SENTINEL = "__NO_ARTWORK__"
+    private val resolvedTrackCache = ConcurrentHashMap<String, ResolvedCacheEntry>()
 
     @Volatile
     private var sharedImageLoader: ImageLoader? = null
@@ -120,6 +126,131 @@ object ArtworkManager {
         }
     }
 
+    const val LIBRARY_THUMBNAIL_MAX_PX = 512
+    const val NOW_PLAYING_DISPLAY_MAX_PX = 1080
+
+    /**
+     * Stage D Thumbnail & Display Cache Generator:
+     * Inspects image bounds without full-resolution pixel allocation, decodes downsampled artwork
+     * (up to 512px for list thumbnails or 1080px for Now Playing display) without upscaling,
+     * and persists compressed artwork on disk.
+     */
+    fun persistThumbnailArtwork(
+        context: Context,
+        cacheKey: String,
+        bytes: ByteArray,
+        maxDimension: Int = LIBRARY_THUMBNAIL_MAX_PX
+    ): String? {
+        if (bytes.isEmpty()) return null
+        val safeKey = cacheKey.replace(Regex("[^a-zA-Z0-9._-]"), "_")
+        val targetDim = maxDimension.coerceIn(128, NOW_PLAYING_DISPLAY_MAX_PX)
+        val filePrefix = if (targetDim > LIBRARY_THUMBNAIL_MAX_PX) "disp1080_" else "thumb_"
+        val artDir = File(context.cacheDir, "artwork").apply { mkdirs() }
+        val thumbFile = File(artDir, "$filePrefix$safeKey.jpg")
+        if (thumbFile.exists() && thumbFile.length() > 0L) {
+            return thumbFile.absolutePath
+        }
+        val pngFile = File(artDir, "$filePrefix$safeKey.png")
+        if (pngFile.exists() && pngFile.length() > 0L) {
+            return pngFile.absolutePath
+        }
+
+        val boundsOpts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        try {
+            BitmapFactory.decodeByteArray(bytes, 0, bytes.size, boundsOpts)
+        } catch (_: Throwable) {}
+
+        val rawW = boundsOpts.outWidth
+        val rawH = boundsOpts.outHeight
+        if (rawW <= 0 || rawH <= 0) {
+            // Fall back to bounded raw persist if JVM/unusual image container lacks BitmapFactory bounds
+            return if (bytes.size <= 512 * 1024) {
+                persistRawArtworkBytes(context, safeKey, bytes)
+            } else null
+        }
+
+        val (_, detectedExt) = ArtworkExtractor.inferMimeAndExtension(bytes)
+        val hasAlpha = detectedExt == "png" || detectedExt == "webp"
+        val sampleSize = calculateInSampleSize(rawW, rawH, targetDim, targetDim)
+        val decodeOpts = BitmapFactory.Options().apply {
+            inSampleSize = sampleSize
+            inPreferredConfig = if (hasAlpha) Bitmap.Config.ARGB_8888 else Bitmap.Config.RGB_565
+            inMutable = false
+        }
+
+        var decoded: Bitmap? = null
+        var scaled: Bitmap? = null
+        return try {
+            decoded = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, decodeOpts)
+            if (decoded == null || decoded.isRecycled || decoded.width <= 0 || decoded.height <= 0) {
+                return null
+            }
+            val finalBmp = if (decoded.width > targetDim || decoded.height > targetDim) {
+                val ratio = minOf(
+                    targetDim.toFloat() / decoded.width.coerceAtLeast(1),
+                    targetDim.toFloat() / decoded.height.coerceAtLeast(1)
+                )
+                val outW = (decoded.width * ratio).toInt().coerceAtLeast(1)
+                val outH = (decoded.height * ratio).toInt().coerceAtLeast(1)
+                scaled = Bitmap.createScaledBitmap(decoded, outW, outH, true)
+                scaled
+            } else {
+                decoded
+            }
+
+            val outTarget = if (hasAlpha) pngFile else thumbFile
+            val compressFmt = if (hasAlpha) Bitmap.CompressFormat.PNG else Bitmap.CompressFormat.JPEG
+            val quality = if (hasAlpha) 90 else 84
+            pruneDiskCacheIfNeeded(artDir, 65536L)
+            outTarget.outputStream().use { fos ->
+                finalBmp.compress(compressFmt, quality, fos)
+            }
+            if (outTarget.exists() && outTarget.length() > 0L) outTarget.absolutePath else null
+        } catch (oom: OutOfMemoryError) {
+            Log.w(TAG, "OOM avoided while generating artwork thumbnail for $safeKey", oom)
+            clearMemoryCache()
+            null
+        } catch (t: Throwable) {
+            Log.d(TAG, "Thumbnail generation fallback for $safeKey: ${t.message}")
+            null
+        } finally {
+            if (scaled != null && scaled !== decoded && !scaled.isRecycled) {
+                scaled.recycle()
+            }
+            if (decoded != null && !decoded.isRecycled) {
+                decoded.recycle()
+            }
+        }
+    }
+
+    /**
+     * Checks whether a cached thumbnail already exists for a shared album key before decoding again.
+     */
+    fun findReusableAlbumThumbnail(context: Context, albumCacheKey: String): String? {
+        if (albumCacheKey.isBlank()) return null
+        val safeKey = albumCacheKey.replace(Regex("[^a-zA-Z0-9._-]"), "_")
+        val artDir = File(context.cacheDir, "artwork")
+        val jpg = File(artDir, "thumb_$safeKey.jpg")
+        if (jpg.exists() && jpg.length() > 0L) return jpg.absolutePath
+        val png = File(artDir, "thumb_$safeKey.png")
+        if (png.exists() && png.length() > 0L) return png.absolutePath
+        return null
+    }
+
+    /**
+     * Checks whether a cached 1080x1080 Now Playing display cover already exists before decoding again.
+     */
+    fun findReusableDisplayArtwork1080(context: Context, cacheKey: String): String? {
+        if (cacheKey.isBlank()) return null
+        val safeKey = cacheKey.replace(Regex("[^a-zA-Z0-9._-]"), "_")
+        val artDir = File(context.cacheDir, "artwork")
+        val jpg = File(artDir, "disp1080_$safeKey.jpg")
+        if (jpg.exists() && jpg.length() > 0L) return jpg.absolutePath
+        val png = File(artDir, "disp1080_$safeKey.png")
+        if (png.exists() && png.length() > 0L) return png.absolutePath
+        return null
+    }
+
     /**
      * Backward-compatible Stage 1 entry point: extracts and persists raw artwork bytes without immediate decoding.
      */
@@ -134,25 +265,47 @@ object ArtworkManager {
     }
 
     /**
-     * Stage 1 fallback resolver for tracks whose artworkUri wasn't persisted yet or whose cached file vanished.
+     * Stage 1 fallback resolver for tracks whose artworkUri wasn't persisted yet, points to a smaller
+     * list thumbnail when Now Playing 1080px or Raw Cover Art is requested, or whose cached file vanished.
      */
-    fun resolveArtworkSourceForTrackSync(context: Context, track: Track?): String? {
+    fun resolveArtworkSourceForTrackSync(
+        context: Context,
+        track: Track?,
+        rawArtworkEnabled: Boolean = false,
+        targetSizePx: Int = LIBRARY_THUMBNAIL_MAX_PX
+    ): String? {
         if (track == null) return null
 
+        val rawAllowed = rawArtworkEnabled && RawArtworkCapabilityEvaluator.evaluate(context).isSupported
+        val preferDisplay1080 = !rawAllowed && targetSizePx >= 600
+        val desiredTier = when {
+            rawAllowed -> "raw"
+            preferDisplay1080 -> "1080"
+            else -> "512"
+        }
+
         val existing = track.artworkUri
-        if (!existing.isNullOrBlank()) {
-            if (existing.startsWith("content://")) {
-                if (isUriAccessible(context, existing)) return existing
-            } else {
-                val path = if (existing.startsWith("file://")) existing.removePrefix("file://") else existing
-                val f = File(path)
-                if (f.exists() && f.canRead() && f.length() > 0L) return path
+        val existingIsThumb = !existing.isNullOrBlank() && existing.substringAfterLast('/').startsWith("thumb_")
+        if (!existing.isNullOrBlank() && !(rawAllowed && existingIsThumb) && !(preferDisplay1080 && existingIsThumb)) {
+            if (isSourceAccessible(context, existing)) return existing
+        }
+
+        if (preferDisplay1080) {
+            findReusableDisplayArtwork1080(context, track.signatureHash)?.let { cached1080 ->
+                if (isSourceAccessible(context, cached1080)) return cached1080
             }
         }
 
-        val cacheKey = "${track.signatureHash}|${track.filePath}|${track.uri}"
-        resolvedTrackCache[cacheKey]?.let { cached ->
-            return if (cached == NO_ARTWORK_SENTINEL) null else cached
+        val cacheKey = "${track.signatureHash}|${track.filePath}|${track.uri}|tier=$desiredTier"
+        val now = System.currentTimeMillis()
+        resolvedTrackCache[cacheKey]?.let { entry ->
+            if (entry.path != null && isSourceAccessible(context, entry.path)) {
+                return entry.path
+            }
+            if (entry.path == null && (now - entry.recordedAtMs) < MISS_CACHE_TTL_MS) {
+                if (!existing.isNullOrBlank() && isSourceAccessible(context, existing)) return existing
+                return null
+            }
         }
 
         val extracted = ArtworkExtractor.extractArtwork(
@@ -162,18 +315,63 @@ object ArtworkManager {
         )
         val resolved = when (extracted) {
             is ArtworkExtractor.ExtractedArtwork.EmbeddedBytes -> {
-                persistRawArtworkBytes(context, track.signatureHash, extracted.bytes, extracted.extension)
+                when {
+                    rawAllowed ->
+                        persistRawArtworkBytes(context, track.signatureHash, extracted.bytes, extracted.extension)
+                    preferDisplay1080 ->
+                        persistThumbnailArtwork(context, track.signatureHash, extracted.bytes, maxDimension = NOW_PLAYING_DISPLAY_MAX_PX)
+                            ?: persistRawArtworkBytes(context, track.signatureHash, extracted.bytes, extracted.extension)
+                    else ->
+                        persistThumbnailArtwork(context, track.signatureHash, extracted.bytes, maxDimension = LIBRARY_THUMBNAIL_MAX_PX)
+                            ?: persistRawArtworkBytes(context, track.signatureHash, extracted.bytes, extracted.extension)
+                }
             }
             is ArtworkExtractor.ExtractedArtwork.ExternalUri -> extracted.uriOrPath
             null -> null
         }
 
-        resolvedTrackCache[cacheKey] = resolved ?: NO_ARTWORK_SENTINEL
-        return resolved
+        if (resolved != null) {
+            resolvedTrackCache[cacheKey] = ResolvedCacheEntry(resolved, now)
+            return resolved
+        }
+
+        if (!existing.isNullOrBlank() && isSourceAccessible(context, existing)) {
+            return existing
+        }
+
+        resolvedTrackCache[cacheKey] = ResolvedCacheEntry(null, now)
+        return null
     }
 
-    suspend fun resolveArtworkSourceForTrack(context: Context, track: Track?): String? = withContext(Dispatchers.IO) {
-        resolveArtworkSourceForTrackSync(context, track)
+    suspend fun resolveArtworkSourceForTrack(
+        context: Context,
+        track: Track?,
+        rawArtworkEnabled: Boolean = false,
+        targetSizePx: Int = LIBRARY_THUMBNAIL_MAX_PX
+    ): String? = withContext(Dispatchers.IO) {
+        val direct = resolveArtworkSourceForTrackSync(context, track, rawArtworkEnabled, targetSizePx)
+        if (direct != null) return@withContext direct
+        if (track != null && track.album.isNotBlank() && !track.album.equals("Unknown Album", ignoreCase = true)) {
+            val siblingUri = try {
+                com.example.data.db.AppDatabase.getDatabase(context)
+                    .trackDao()
+                    .findSiblingAlbumArtworkUri(track.album, track.id)
+            } catch (_: Exception) {
+                null
+            }
+            if (!siblingUri.isNullOrBlank() && isSourceAccessible(context, siblingUri)) {
+                val rawAllowed = rawArtworkEnabled && RawArtworkCapabilityEvaluator.evaluate(context).isSupported
+                val tier = when {
+                    rawAllowed -> "raw"
+                    targetSizePx >= 600 -> "1080"
+                    else -> "512"
+                }
+                val cacheKey = "${track.signatureHash}|${track.filePath}|${track.uri}|tier=$tier"
+                resolvedTrackCache[cacheKey] = ResolvedCacheEntry(siblingUri, System.currentTimeMillis())
+                return@withContext siblingUri
+            }
+        }
+        null
     }
 
     /**
@@ -217,38 +415,56 @@ object ArtworkManager {
         source: String?,
         targetWidth: Int = 320,
         targetHeight: Int = 320,
-        trackFallback: Track? = null
+        trackFallback: Track? = null,
+        rawArtworkEnabled: Boolean = false
     ): Bitmap? = withContext(Dispatchers.IO) {
-        loadSampledBitmapBlocking(context, source, targetWidth, targetHeight, trackFallback)
+        loadSampledBitmapBlocking(context, source, targetWidth, targetHeight, trackFallback, rawArtworkEnabled)
     }
 
     /**
      * Stages 2 + 3 + 4 + 6:
-     * Inspect metadata -> decode directly with downsampling -> validate bitmap -> cascade across decoders,
-     * lower resolutions, and track source re-extraction on failure.
+     * Inspect metadata -> decode directly with downsampling (or bounded full-res when rawArtworkEnabled is allowed)
+     * -> validate bitmap -> cascade across decoders, lower resolutions, and track source re-extraction on failure.
      */
     fun loadSampledBitmapBlocking(
         context: Context?,
         source: String?,
         targetWidth: Int = 320,
         targetHeight: Int = 320,
-        trackFallback: Track? = null
+        trackFallback: Track? = null,
+        rawArtworkEnabled: Boolean = false
     ): Bitmap? {
-        val reqW = targetWidth.coerceAtLeast(32)
-        val reqH = targetHeight.coerceAtLeast(32)
+        val rawReport = if (rawArtworkEnabled && context != null) {
+            RawArtworkCapabilityEvaluator.evaluate(context)
+        } else null
+        val useRaw = rawReport?.isSupported == true
+        val reqW = if (useRaw) maxOf(targetWidth, rawReport!!.maxRecommendedPx) else targetWidth.coerceAtLeast(32)
+        val reqH = if (useRaw) maxOf(targetHeight, rawReport!!.maxRecommendedPx) else targetHeight.coerceAtLeast(32)
+        val maxBitmapBytes = if (useRaw) MAX_RAW_BITMAP_BYTES else MAX_SINGLE_BITMAP_BYTES
 
         val candidateSources = linkedSetOf<String>()
+        if (useRaw && context != null && trackFallback != null) {
+            resolveArtworkSourceForTrackSync(context, trackFallback, rawArtworkEnabled = true, targetSizePx = reqW)?.let {
+                candidateSources.add(it)
+            }
+        } else if (context != null && trackFallback != null && reqW >= 600) {
+            resolveArtworkSourceForTrackSync(context, trackFallback, rawArtworkEnabled = false, targetSizePx = reqW)?.let {
+                candidateSources.add(it)
+            }
+        }
         if (!source.isNullOrBlank()) candidateSources.add(source)
         if (context != null && trackFallback != null) {
-            resolveArtworkSourceForTrackSync(context, trackFallback)?.let { candidateSources.add(it) }
+            resolveArtworkSourceForTrackSync(context, trackFallback, rawArtworkEnabled = false, targetSizePx = reqW)?.let {
+                candidateSources.add(it)
+            }
         }
         if (candidateSources.isEmpty()) return null
 
         for (resolvedSource in candidateSources) {
-            val cacheKey = "${resolvedSource}_${reqW}x${reqH}"
+            val cacheKey = "${resolvedSource}_${reqW}x${reqH}_raw=$useRaw"
             synchronized(memoryCache) {
                 val cached = memoryCache.get(cacheKey)
-                if (validateBitmap(cached)) {
+                if (validateBitmap(cached, maxAllocationBytes = maxBitmapBytes)) {
                     return cached
                 }
             }
@@ -260,21 +476,29 @@ object ArtworkManager {
                 inspectLocalFileMetadata(resolvedSource)
             }
 
-            // Stage 3 + 4 + 6: Cascade decoders & resolutions cleanly
-            val attempts = listOf(
-                reqW to reqH,
-                maxOf(64, reqW / 2) to maxOf(64, reqH / 2),
-                maxOf(48, reqW / 4) to maxOf(48, reqH / 4)
-            ).distinct()
+            // Stage 3 + 4 + 6: Cascade decoders & resolutions cleanly (never upscaling past original dimensions)
+            val attempts = if (useRaw) {
+                listOf(
+                    reqW to reqH,
+                    768 to 768,
+                    384 to 384
+                ).distinct()
+            } else {
+                listOf(
+                    reqW to reqH,
+                    maxOf(64, reqW / 2) to maxOf(64, reqH / 2),
+                    maxOf(48, reqW / 4) to maxOf(48, reqH / 4)
+                ).distinct()
+            }
 
             for ((idx, dims) in attempts.withIndex()) {
                 val (w, h) = dims
-                val forceLowMem = idx > 0
+                val forceLowMem = idx > 0 || !useRaw
 
                 // Decoder 1: Android ImageDecoder (API 28+) with hardware-free software target size downsampling
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
                     val decoded = decodeWithImageDecoder(context, resolvedSource, metadata, w, h, forceLowMem)
-                    if (validateBitmap(decoded, maxWidth = w, maxHeight = h)) {
+                    if (validateBitmap(decoded, maxWidth = w, maxHeight = h, maxAllocationBytes = maxBitmapBytes)) {
                         cacheBitmap(cacheKey, decoded!!)
                         return decoded
                     } else if (decoded != null && !decoded.isRecycled) {
@@ -284,7 +508,7 @@ object ArtworkManager {
 
                 // Decoder 2: BitmapFactory with inSampleSize downsampling during decode
                 val bfDecoded = decodeWithBitmapFactory(context, resolvedSource, metadata, w, h, forceLowMem)
-                if (validateBitmap(bfDecoded, maxWidth = w, maxHeight = h)) {
+                if (validateBitmap(bfDecoded, maxWidth = w, maxHeight = h, maxAllocationBytes = maxBitmapBytes)) {
                     cacheBitmap(cacheKey, bfDecoded!!)
                     return bfDecoded
                 } else if (bfDecoded != null && !bfDecoded.isRecycled) {
@@ -295,7 +519,7 @@ object ArtworkManager {
             // Stage 6 Source Fallback: MediaStore thumbnail API (API 29+)
             if (context != null && resolvedSource.startsWith("content://")) {
                 val thumb = ArtworkExtractor.tryLoadPlatformThumbnail(context, resolvedSource, reqW, reqH)
-                if (validateBitmap(thumb)) {
+                if (validateBitmap(thumb, maxAllocationBytes = maxBitmapBytes)) {
                     cacheBitmap(cacheKey, thumb!!)
                     return thumb
                 }
@@ -303,9 +527,9 @@ object ArtworkManager {
         }
 
         if (context != null && trackFallback != null && trackFallback.uri.isNotBlank()) {
-            val thumb = ArtworkExtractor.tryLoadPlatformThumbnail(context, trackFallback.uri, reqW, reqH)
-            if (validateBitmap(thumb)) {
-                cacheBitmap("${trackFallback.uri}_${reqW}x${reqH}", thumb!!)
+            val thumb = ArtworkExtractor.tryLoadPlatformThumbnail(context, trackFallback.uri, targetWidth.coerceAtLeast(64), targetHeight.coerceAtLeast(64))
+            if (validateBitmap(thumb, maxAllocationBytes = maxBitmapBytes)) {
+                cacheBitmap("${trackFallback.uri}_${targetWidth}x${targetHeight}", thumb!!)
                 return thumb
             }
         }
@@ -481,7 +705,8 @@ object ArtworkManager {
     fun validateBitmap(
         bitmap: Bitmap?,
         maxWidth: Int = Int.MAX_VALUE,
-        maxHeight: Int = Int.MAX_VALUE
+        maxHeight: Int = Int.MAX_VALUE,
+        maxAllocationBytes: Int = MAX_SINGLE_BITMAP_BYTES
     ): Boolean {
         if (bitmap == null || bitmap.isRecycled) return false
         if (bitmap.width <= 0 || bitmap.height <= 0) return false
@@ -490,7 +715,7 @@ object ArtworkManager {
             return false
         }
         val bytes = bitmap.allocationByteCount
-        if (bytes <= 0 || bytes > MAX_SINGLE_BITMAP_BYTES) {
+        if (bytes <= 0 || bytes > maxAllocationBytes) {
             Log.w(TAG, "Rejected oversized or invalid bitmap (${bitmap.width}x${bitmap.height}, ${bytes}B)")
             return false
         }
@@ -500,6 +725,16 @@ object ArtworkManager {
     private fun cacheBitmap(key: String, bitmap: Bitmap) {
         synchronized(memoryCache) {
             memoryCache.put(key, bitmap)
+        }
+    }
+
+    private fun isSourceAccessible(context: Context, source: String): Boolean {
+        return if (source.startsWith("content://")) {
+            isUriAccessible(context, source)
+        } else {
+            val path = if (source.startsWith("file://")) source.removePrefix("file://") else source
+            val f = File(path)
+            f.exists() && f.canRead() && f.length() > 0L
         }
     }
 
@@ -568,24 +803,45 @@ fun AurisArtworkImage(
     artworkDrawable: String? = null,
     track: Track? = null,
     targetSizePx: Int = 384,
+    rawArtworkEnabled: Boolean = false,
     contentDescription: String? = null,
     contentScale: ContentScale = ContentScale.Crop,
     modifier: Modifier = Modifier,
     placeholder: @Composable () -> Unit = {}
 ) {
     val context = LocalContext.current
-    var resolvedSource by remember(artworkUri, track?.id, track?.uri, track?.filePath) {
-        mutableStateOf(artworkUri?.takeIf { it.isNotBlank() })
+    val rawReport = remember(rawArtworkEnabled) {
+        if (rawArtworkEnabled) RawArtworkCapabilityEvaluator.evaluate(context) else null
     }
-    var fallbackBitmap by remember(artworkUri, track?.id, targetSizePx) {
+    val useRaw = rawArtworkEnabled && rawReport?.isSupported == true
+    val effectiveTargetPx = remember(targetSizePx, useRaw, rawReport) {
+        if (useRaw) maxOf(targetSizePx, rawReport!!.maxRecommendedPx) else targetSizePx
+    }
+
+    val preferHighQualityConfig = useRaw || effectiveTargetPx >= 600
+    val preferDisplay1080Source = !useRaw && effectiveTargetPx >= 600 &&
+        !artworkUri.isNullOrBlank() && artworkUri.substringAfterLast('/').startsWith("thumb_")
+
+    var resolvedSource by remember(artworkUri, track?.id, track?.uri, track?.filePath, useRaw, effectiveTargetPx) {
+        mutableStateOf(
+            if ((useRaw || preferDisplay1080Source) && track != null) null
+            else artworkUri?.takeIf { it.isNotBlank() }
+        )
+    }
+    var fallbackBitmap by remember(artworkUri, track?.id, effectiveTargetPx, useRaw) {
         mutableStateOf<ImageBitmap?>(null)
     }
-    var coilFailed by remember(resolvedSource, targetSizePx) { mutableStateOf(false) }
+    var coilFailed by remember(resolvedSource, effectiveTargetPx, useRaw) { mutableStateOf(false) }
 
-    // If track lacks artworkUri or points to an unreadable path, lazily extract embedded/external art without blocking UI
-    LaunchedEffect(artworkUri, track?.id, track?.uri, track?.filePath) {
-        if (resolvedSource == null && track != null) {
-            resolvedSource = ArtworkManager.resolveArtworkSourceForTrack(context, track)
+    // Rescue missing artwork (sibling album art, embedded tag, MediaStore) or upgrade to 1080px / raw source
+    LaunchedEffect(artworkUri, track?.id, track?.uri, track?.filePath, useRaw, effectiveTargetPx) {
+        if (track != null && (resolvedSource == null || useRaw || preferDisplay1080Source)) {
+            resolvedSource = ArtworkManager.resolveArtworkSourceForTrack(
+                context = context,
+                track = track,
+                rawArtworkEnabled = useRaw,
+                targetSizePx = effectiveTargetPx
+            ) ?: artworkUri?.takeIf { it.isNotBlank() }
         }
     }
 
@@ -599,12 +855,14 @@ fun AurisArtworkImage(
     }
 
     val imageLoader = remember(context) { ArtworkManager.getOrCreateImageLoader(context) }
-    val imageRequest = remember(imageData, targetSizePx) {
+    val imageRequest = remember(imageData, effectiveTargetPx, preferHighQualityConfig) {
         if (imageData == null) null
         else ImageRequest.Builder(context)
             .data(imageData)
-            .size(targetSizePx.coerceAtLeast(64), targetSizePx.coerceAtLeast(64))
-            .scale(Scale.FILL)
+            .size(effectiveTargetPx.coerceAtLeast(64), effectiveTargetPx.coerceAtLeast(64))
+            .scale(Scale.FIT)
+            .allowRgb565(!preferHighQualityConfig)
+            .bitmapConfig(if (preferHighQualityConfig) Bitmap.Config.ARGB_8888 else Bitmap.Config.RGB_565)
             .allowHardware(false)
             .build()
     }
@@ -616,15 +874,16 @@ fun AurisArtworkImage(
     val coilState = coilPainter?.state
 
     // Stage 6 automatic fallback when Coil fails or image needs multi-decoder / lower-res rescue
-    LaunchedEffect(coilState, resolvedSource, track?.id, targetSizePx) {
+    LaunchedEffect(coilState, resolvedSource, track?.id, effectiveTargetPx, useRaw) {
         if (coilState is AsyncImagePainter.State.Error) {
             coilFailed = true
             val bmp = ArtworkManager.loadSampledBitmap(
                 context = context,
                 source = resolvedSource,
-                targetWidth = targetSizePx,
-                targetHeight = targetSizePx,
-                trackFallback = track
+                targetWidth = effectiveTargetPx,
+                targetHeight = effectiveTargetPx,
+                trackFallback = track,
+                rawArtworkEnabled = useRaw
             )
             fallbackBitmap = bmp?.asImageBitmap()
         } else if (coilState is AsyncImagePainter.State.Success) {

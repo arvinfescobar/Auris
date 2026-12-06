@@ -1,5 +1,6 @@
 #include "AurisAAudioEngine.h"
 
+#include <algorithm>
 #include <android/log.h>
 #include <chrono>
 #include <dlfcn.h>
@@ -123,7 +124,10 @@ bool AurisAAudioEngine::openStream(
     aaudio_performance_mode_t requestedPerfMode,
     bool forceMmapPolicy,
     int32_t burstMultiplier,
-    int32_t preferredDeviceId
+    int32_t preferredDeviceId,
+    bool allowHiResIntFormats,
+    bool isRawPcmEnabled,
+    int32_t halNativeRate
 ) {
     std::lock_guard<std::mutex> lock(streamMutex_);
     if (stream_) {
@@ -148,8 +152,12 @@ bool AurisAAudioEngine::openStream(
 
     const int32_t safeRate = (sampleRate > 0) ? sampleRate : 48000;
     const int32_t safeCh = (channelCount > 0) ? channelCount : 2;
-    const aaudio_format_t primaryFmt =
+    aaudio_format_t primaryFmt =
         (requestedFormat == AAUDIO_FORMAT_UNSPECIFIED) ? AAUDIO_FORMAT_PCM_I16 : requestedFormat;
+    if (!allowHiResIntFormats &&
+        (primaryFmt == AAUDIO_FORMAT_PCM_I32 || primaryFmt == AAUDIO_FORMAT_PCM_I24_PACKED)) {
+        primaryFmt = AAUDIO_FORMAT_PCM_FLOAT;
+    }
 
     struct OpenAttempt {
         int32_t rate;
@@ -160,54 +168,102 @@ bool AurisAAudioEngine::openStream(
     };
 
     std::vector<OpenAttempt> attempts;
-    if (requestedSharingMode == AAUDIO_SHARING_MODE_EXCLUSIVE) {
-        if (forceMmapPolicy && setMMapPolicyFn_) {
-            attempts.push_back({safeRate, primaryFmt, AAUDIO_SHARING_MODE_EXCLUSIVE, AAUDIO_PERFORMANCE_MODE_LOW_LATENCY, true});
+    auto pushFormatsForMode = [&](int32_t rate, aaudio_sharing_mode_t sharing, aaudio_performance_mode_t perf, bool forceMmap) {
+        attempts.push_back({rate, primaryFmt, sharing, perf, forceMmap});
+        const bool preferIntOrder = allowHiResIntFormats &&
+            preferredDeviceId > 0 &&
+            (primaryFmt == AAUDIO_FORMAT_PCM_I24_PACKED || primaryFmt == AAUDIO_FORMAT_PCM_I32);
+        if (preferIntOrder) {
+            if (primaryFmt != AAUDIO_FORMAT_PCM_I24_PACKED) {
+                attempts.push_back({rate, AAUDIO_FORMAT_PCM_I24_PACKED, sharing, perf, forceMmap});
+            }
+            if (primaryFmt != AAUDIO_FORMAT_PCM_I32) {
+                attempts.push_back({rate, AAUDIO_FORMAT_PCM_I32, sharing, perf, forceMmap});
+            }
+            attempts.push_back({rate, AAUDIO_FORMAT_PCM_FLOAT, sharing, perf, forceMmap});
+        } else {
             if (primaryFmt != AAUDIO_FORMAT_PCM_FLOAT) {
-                attempts.push_back({safeRate, AAUDIO_FORMAT_PCM_FLOAT, AAUDIO_SHARING_MODE_EXCLUSIVE, AAUDIO_PERFORMANCE_MODE_LOW_LATENCY, true});
+                attempts.push_back({rate, AAUDIO_FORMAT_PCM_FLOAT, sharing, perf, forceMmap});
             }
-            if (primaryFmt != AAUDIO_FORMAT_PCM_I16) {
-                attempts.push_back({safeRate, AAUDIO_FORMAT_PCM_I16, AAUDIO_SHARING_MODE_EXCLUSIVE, AAUDIO_PERFORMANCE_MODE_LOW_LATENCY, true});
+            if (allowHiResIntFormats) {
+                if (primaryFmt != AAUDIO_FORMAT_PCM_I32) {
+                    attempts.push_back({rate, AAUDIO_FORMAT_PCM_I32, sharing, perf, forceMmap});
+                }
+                if (primaryFmt != AAUDIO_FORMAT_PCM_I24_PACKED) {
+                    attempts.push_back({rate, AAUDIO_FORMAT_PCM_I24_PACKED, sharing, perf, forceMmap});
+                }
             }
-            attempts.push_back({AAUDIO_UNSPECIFIED, AAUDIO_FORMAT_PCM_FLOAT, AAUDIO_SHARING_MODE_EXCLUSIVE, AAUDIO_PERFORMANCE_MODE_LOW_LATENCY, true});
-            attempts.push_back({AAUDIO_UNSPECIFIED, AAUDIO_FORMAT_PCM_I16, AAUDIO_SHARING_MODE_EXCLUSIVE, AAUDIO_PERFORMANCE_MODE_LOW_LATENCY, true});
-        }
-        attempts.push_back({safeRate, primaryFmt, AAUDIO_SHARING_MODE_EXCLUSIVE, requestedPerfMode, false});
-        if (primaryFmt != AAUDIO_FORMAT_PCM_FLOAT) {
-            attempts.push_back({safeRate, AAUDIO_FORMAT_PCM_FLOAT, AAUDIO_SHARING_MODE_EXCLUSIVE, requestedPerfMode, false});
         }
         if (primaryFmt != AAUDIO_FORMAT_PCM_I16) {
-            attempts.push_back({safeRate, AAUDIO_FORMAT_PCM_I16, AAUDIO_SHARING_MODE_EXCLUSIVE, requestedPerfMode, false});
+            attempts.push_back({rate, AAUDIO_FORMAT_PCM_I16, sharing, perf, forceMmap});
         }
-        attempts.push_back({AAUDIO_UNSPECIFIED, AAUDIO_FORMAT_PCM_I16, AAUDIO_SHARING_MODE_EXCLUSIVE, AAUDIO_PERFORMANCE_MODE_LOW_LATENCY, false});
+    };
+    if (requestedSharingMode == AAUDIO_SHARING_MODE_EXCLUSIVE) {
+        if (forceMmapPolicy && setMMapPolicyFn_) {
+            pushFormatsForMode(safeRate, AAUDIO_SHARING_MODE_EXCLUSIVE, AAUDIO_PERFORMANCE_MODE_LOW_LATENCY, true);
+        }
+        pushFormatsForMode(safeRate, AAUDIO_SHARING_MODE_EXCLUSIVE, requestedPerfMode, false);
     }
-    // Always keep clean AAudio SHARED fallbacks if HAL declines EXCLUSIVE
-    attempts.push_back({safeRate, primaryFmt, AAUDIO_SHARING_MODE_SHARED, requestedPerfMode, false});
-    if (primaryFmt != AAUDIO_FORMAT_PCM_I16) {
-        attempts.push_back({safeRate, AAUDIO_FORMAT_PCM_I16, AAUDIO_SHARING_MODE_SHARED, requestedPerfMode, false});
+
+    // For SHARED fallback: on hi-res (>48 kHz) or non-native-rate external USB DAC, prefer PERFORMANCE_MODE_NONE first
+    // so AudioFlinger avoids squeezing hi-res / USB transfers through a 48 kHz LOW_LATENCY FastMixer path.
+    // When RAW PCM is enabled at the HAL's native mixer rate (<= 48 kHz), prefer LOW_LATENCY (FAST/RAW) first.
+    const int32_t effectiveHalRate = (halNativeRate > 0) ? halNativeRate : 48000;
+    const bool rawLowLatencySafe = isRawPcmEnabled &&
+        safeRate > 0 &&
+        safeRate <= 48000 &&
+        safeRate == effectiveHalRate;
+    const bool preferNormalSharedMixer =
+        (safeRate > 48000 || (preferredDeviceId > 0 && !rawLowLatencySafe));
+    const aaudio_performance_mode_t effectiveRawPerf =
+        rawLowLatencySafe ? AAUDIO_PERFORMANCE_MODE_LOW_LATENCY : requestedPerfMode;
+    const aaudio_performance_mode_t sharedPrimaryPerf =
+        preferNormalSharedMixer ? AAUDIO_PERFORMANCE_MODE_NONE : effectiveRawPerf;
+    pushFormatsForMode(safeRate, AAUDIO_SHARING_MODE_SHARED, sharedPrimaryPerf, false);
+    if (sharedPrimaryPerf != AAUDIO_PERFORMANCE_MODE_NONE) {
+        pushFormatsForMode(safeRate, AAUDIO_SHARING_MODE_SHARED, AAUDIO_PERFORMANCE_MODE_NONE, false);
     }
-    attempts.push_back({AAUDIO_UNSPECIFIED, AAUDIO_FORMAT_PCM_I16, AAUDIO_SHARING_MODE_SHARED, AAUDIO_PERFORMANCE_MODE_LOW_LATENCY, false});
+    if (sharedPrimaryPerf != requestedPerfMode && requestedPerfMode != AAUDIO_PERFORMANCE_MODE_NONE) {
+        pushFormatsForMode(safeRate, AAUDIO_SHARING_MODE_SHARED, requestedPerfMode, false);
+    }
+
+    // Last-resort safety fallback only if Android rejects the source sample rate completely
+    attempts.push_back({AAUDIO_UNSPECIFIED, AAUDIO_FORMAT_PCM_FLOAT, AAUDIO_SHARING_MODE_SHARED, AAUDIO_PERFORMANCE_MODE_NONE, false});
+    attempts.push_back({AAUDIO_UNSPECIFIED, AAUDIO_FORMAT_PCM_I16, AAUDIO_SHARING_MODE_SHARED, AAUDIO_PERFORMANCE_MODE_NONE, false});
+
+    auto scoreSharedCandidate = [&](AAudioStream* s) -> int32_t {
+        if (!s) return -1;
+        const int32_t r = AAudioStream_getSampleRate(s);
+        const auto f = AAudioStream_getFormat(s);
+        int32_t score = 0;
+        if (r == safeRate) score += 200;
+        if (f == primaryFmt) score += 50;
+        if (f == AAUDIO_FORMAT_PCM_I32) score += 30;
+        else if (f == AAUDIO_FORMAT_PCM_FLOAT) score += 25;
+        else if (f == AAUDIO_FORMAT_PCM_I24_PACKED) score += 20;
+        else if (f == AAUDIO_FORMAT_PCM_I16) score += 10;
+        return score;
+    };
+    const int32_t idealSharedScore = 250 + (primaryFmt != AAUDIO_FORMAT_PCM_I16 ? 20 : 10);
 
     AAudioStream* opened = nullptr;
     AAudioStream* fallbackShared = nullptr;
+    int32_t bestSharedScore = -1;
     aaudio_result_t lastErr = AAUDIO_OK;
     bool mmapPolicyForced = false;
 
     for (const auto& attempt : attempts) {
-        if (attempt.sharing == AAUDIO_SHARING_MODE_SHARED && fallbackShared != nullptr) {
+        if (attempt.sharing == AAUDIO_SHARING_MODE_SHARED &&
+            bestSharedScore >= idealSharedScore &&
+            fallbackShared != nullptr) {
             opened = fallbackShared;
             fallbackShared = nullptr;
             break;
         }
 
-        if (setMMapPolicyFn_) {
-            if (attempt.useForceMmapPolicy) {
-                setMMapPolicyFn_(kMMapPolicyAlways);
-                mmapPolicyForced = true;
-            } else if (mmapPolicyForced) {
-                setMMapPolicyFn_(kMMapPolicyAuto);
-                mmapPolicyForced = false;
-            }
+        if (setMMapPolicyFn_ && attempt.useForceMmapPolicy) {
+            setMMapPolicyFn_(kMMapPolicyAlways);
+            mmapPolicyForced = true;
         }
 
         AAudioStream* candidate = nullptr;
@@ -220,17 +276,67 @@ bool AurisAAudioEngine::openStream(
             preferredDeviceId,
             &candidate
         );
+        int openRetry = 0;
+        while ((lastErr == AAUDIO_ERROR_UNAVAILABLE || lastErr == AAUDIO_ERROR_TIMEOUT) &&
+            attempt.sharing == AAUDIO_SHARING_MODE_EXCLUSIVE &&
+            candidate == nullptr &&
+            openRetry < 2) {
+            openRetry++;
+            // Screen-off MMAP HAL wakeup or OEM teardown can briefly return UNAVAILABLE/TIMEOUT
+            std::this_thread::sleep_for(std::chrono::milliseconds(40));
+            lastErr = tryOpenStreamAttempt(
+                attempt.rate,
+                safeCh,
+                attempt.fmt,
+                attempt.sharing,
+                attempt.perf,
+                preferredDeviceId,
+                &candidate
+            );
+        }
+        // Always restore AUTO policy immediately after stream creation so kMMapPolicyAlways never leaks
+        if (setMMapPolicyFn_ && mmapPolicyForced) {
+            setMMapPolicyFn_(kMMapPolicyAuto);
+            mmapPolicyForced = false;
+        }
+
         if (lastErr == AAUDIO_OK && candidate != nullptr) {
             const auto grantedSharing = AAudioStream_getSharingMode(candidate);
+            const int32_t candidateRate = AAudioStream_getSampleRate(candidate);
+            const auto candidateFmt = AAudioStream_getFormat(candidate);
+            const int32_t hwRate = getHwRateFn_ ? getHwRateFn_(candidate) : 0;
+            const bool isMmapCand = isMMapUsedFn_ ? isMMapUsedFn_(candidate) : false;
+
+            if (!allowHiResIntFormats &&
+                (candidateFmt == AAUDIO_FORMAT_PCM_I32 || candidateFmt == AAUDIO_FORMAT_PCM_I24_PACKED)) {
+                AAudioStream_close(candidate);
+                continue;
+            }
+            // Reject MMAP streams whose hardware clock silently ignored the requested sample rate
+            const bool mmapClockMismatch = isMmapCand && hwRate > 0 && attempt.rate > 0 && hwRate != attempt.rate;
             if (attempt.sharing == AAUDIO_SHARING_MODE_EXCLUSIVE &&
-                grantedSharing != AAUDIO_SHARING_MODE_EXCLUSIVE) {
-                // AAudio silently downgraded EXCLUSIVE -> SHARED; hold as fallback and keep trying EXCLUSIVE formats
-                if (fallbackShared == nullptr) {
+                (grantedSharing != AAUDIO_SHARING_MODE_EXCLUSIVE ||
+                 (attempt.rate > 0 && candidateRate != attempt.rate) ||
+                 mmapClockMismatch)) {
+                // Keep highest-fidelity source-matched fallback if EXCLUSIVE downgraded sharing or sample rate
+                const int32_t candidateScore = scoreSharedCandidate(candidate);
+                if (fallbackShared == nullptr || candidateScore > bestSharedScore) {
+                    if (fallbackShared) AAudioStream_close(fallbackShared);
                     fallbackShared = candidate;
+                    bestSharedScore = candidateScore;
                 } else {
                     AAudioStream_close(candidate);
                 }
                 continue;
+            }
+            if (attempt.sharing == AAUDIO_SHARING_MODE_SHARED) {
+                const int32_t candidateScore = scoreSharedCandidate(candidate);
+                if (fallbackShared != nullptr && bestSharedScore >= candidateScore) {
+                    AAudioStream_close(candidate);
+                    opened = fallbackShared;
+                    fallbackShared = nullptr;
+                    break;
+                }
             }
             opened = candidate;
             break;
@@ -293,7 +399,7 @@ bool AurisAAudioEngine::openStream(
     framesPerBurst_.store(burst > 0 ? burst : 128, std::memory_order_release);
 
     // Tune buffer size to target multiple of framesPerBurst (Android Developer guide)
-    const int32_t safeMult = std::max(2, std::min(burstMultiplier, 16));
+    const int32_t safeMult = std::max(2, std::min(burstMultiplier, 64));
     if (burst > 0) {
         const int32_t capacity = AAudioStream_getBufferCapacityInFrames(stream_);
         const int32_t desired = std::min(capacity, burst * safeMult);
@@ -338,11 +444,16 @@ bool AurisAAudioEngine::openStream(
     return true;
 }
 
+const char* AurisAAudioEngine::errorCodeToText(int32_t code) {
+    return AAudio_convertResultToText(static_cast<aaudio_result_t>(code));
+}
+
 bool AurisAAudioEngine::start() {
     std::lock_guard<std::mutex> lock(streamMutex_);
-    if (!stream_) return false;
+    if (!stream_ || isDisconnected_.load(std::memory_order_acquire)) return false;
     abortWrites_.store(false, std::memory_order_release);
     isPaused_.store(false, std::memory_order_release);
+    armFadeInRampLocked();
     isRunning_.store(true, std::memory_order_release);
 
     const aaudio_result_t res = AAudioStream_requestStart(stream_);
@@ -352,6 +463,43 @@ bool AurisAAudioEngine::start() {
         ALOGE("AAudioStream_requestStart failed: %s", AAudio_convertResultToText(res));
         return false;
     }
+
+    aaudio_stream_state_t state = AAudioStream_getState(stream_);
+    int waitAttempt = 0;
+    while (state == AAUDIO_STREAM_STATE_STARTING && waitAttempt < 2) {
+        if (abortWrites_.load(std::memory_order_acquire) ||
+            isDisconnected_.load(std::memory_order_acquire)) {
+            break;
+        }
+        waitAttempt++;
+        aaudio_stream_state_t nextState = state;
+        const aaudio_result_t waitRes = AAudioStream_waitForStateChange(
+            stream_,
+            AAUDIO_STREAM_STATE_STARTING,
+            &nextState,
+            400 * 1000000LL
+        );
+        state = (waitRes == AAUDIO_OK) ? nextState : AAudioStream_getState(stream_);
+    }
+
+    if (state == AAUDIO_STREAM_STATE_DISCONNECTED) {
+        isDisconnected_.store(true, std::memory_order_release);
+        isRunning_.store(false, std::memory_order_release);
+        lastErrorCode_.store(AAUDIO_ERROR_DISCONNECTED, std::memory_order_release);
+        ALOGW("AAudio stream disconnected during startup transition");
+        return false;
+    }
+
+    if (state == AAUDIO_STREAM_STATE_CLOSED ||
+        state == AAUDIO_STREAM_STATE_CLOSING ||
+        state == AAUDIO_STREAM_STATE_STOPPED ||
+        state == AAUDIO_STREAM_STATE_UNINITIALIZED) {
+        isRunning_.store(false, std::memory_order_release);
+        ALOGW("AAudio stream failed to enter STARTED state (state=%d)", state);
+        return false;
+    }
+
+    ALOGI("AAudio stream transitioned to state=%d (pre-roll frames=%d)", state, getRingBufferFilledFrames());
     return true;
 }
 
@@ -382,14 +530,120 @@ bool AurisAAudioEngine::flush() {
     AAudioStream_waitForStateChange(stream_, AAUDIO_STREAM_STATE_PAUSING, &state, 80 * 1000000LL);
 
     ringBuffer_.reset();
-    AAudioStream_requestFlush(stream_);
-    AAudioStream_waitForStateChange(stream_, AAUDIO_STREAM_STATE_FLUSHING, &state, 80 * 1000000LL);
+    aaudio_stream_state_t postPauseState = AAudioStream_getState(stream_);
+    if (postPauseState == AAUDIO_STREAM_STATE_PAUSING) {
+        AAudioStream_waitForStateChange(stream_, AAUDIO_STREAM_STATE_PAUSING, &postPauseState, 60 * 1000000LL);
+    }
+    if (postPauseState == AAUDIO_STREAM_STATE_PAUSED || postPauseState == AAUDIO_STREAM_STATE_STOPPED) {
+        AAudioStream_requestFlush(stream_);
+        AAudioStream_waitForStateChange(stream_, AAUDIO_STREAM_STATE_FLUSHING, &state, 100 * 1000000LL);
+    }
 
     abortWrites_.store(false, std::memory_order_release);
     if (!wasPaused && isRunning_.load(std::memory_order_acquire)) {
+        armFadeInRampLocked();
         isPaused_.store(false, std::memory_order_release);
         AAudioStream_requestStart(stream_);
     }
+    return true;
+}
+
+bool AurisAAudioEngine::drain(int32_t timeoutMs) {
+    if (!isOpen_.load(std::memory_order_acquire) ||
+        !isRunning_.load(std::memory_order_acquire) ||
+        isDisconnected_.load(std::memory_order_acquire)) {
+        return false;
+    }
+
+    const int32_t safeTimeoutMs = (timeoutMs > 0) ? timeoutMs : 1500;
+    const auto startClock = std::chrono::steady_clock::now();
+    auto elapsedMs = [&]() -> int32_t {
+        return static_cast<int32_t>(
+            std::chrono::duration_cast<std::chrono::milliseconds>(
+                std::chrono::steady_clock::now() - startClock
+            ).count()
+        );
+    };
+
+    // Phase 1: Wait for the 1 MiB lock-free ring buffer to finish feeding onDataCallback
+    while (elapsedMs() < safeTimeoutMs) {
+        if (abortWrites_.load(std::memory_order_acquire) ||
+            !isOpen_.load(std::memory_order_acquire) ||
+            !isRunning_.load(std::memory_order_acquire) ||
+            isPaused_.load(std::memory_order_acquire) ||
+            isDisconnected_.load(std::memory_order_acquire)) {
+            return false;
+        }
+        const int32_t bpf = bytesPerFrame_.load(std::memory_order_acquire);
+        const size_t minFrameBytes = static_cast<size_t>(bpf > 0 ? bpf : 4);
+        if (ringBuffer_.availableRead() < minFrameBytes) {
+            break;
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
+
+    // Phase 2: Wait for already-written AAudio stream frames to play out completely
+    int64_t lastFramesRead = -1;
+    int32_t stagnantMs = 0;
+    int32_t tailSampleRate = actualSampleRate_.load(std::memory_order_acquire);
+    int32_t tailBurstFrames = framesPerBurst_.load(std::memory_order_acquire);
+    bool drainedToWritten = false;
+    while (elapsedMs() < safeTimeoutMs) {
+        if (abortWrites_.load(std::memory_order_acquire) ||
+            !isOpen_.load(std::memory_order_acquire) ||
+            !isRunning_.load(std::memory_order_acquire) ||
+            isPaused_.load(std::memory_order_acquire) ||
+            isDisconnected_.load(std::memory_order_acquire)) {
+            return false;
+        }
+
+        int64_t written = 0;
+        int64_t read = 0;
+        int32_t burst = 0;
+        aaudio_stream_state_t state = AAUDIO_STREAM_STATE_UNINITIALIZED;
+        {
+            std::lock_guard<std::mutex> lock(streamMutex_);
+            if (!stream_) break;
+            state = AAudioStream_getState(stream_);
+            written = AAudioStream_getFramesWritten(stream_);
+            read = AAudioStream_getFramesRead(stream_);
+            burst = AAudioStream_getFramesPerBurst(stream_);
+        }
+        if (burst > 0) tailBurstFrames = burst;
+        if (state != AAUDIO_STREAM_STATE_STARTED && state != AAUDIO_STREAM_STATE_STARTING) {
+            break;
+        }
+        if (read >= written) {
+            drainedToWritten = true;
+            break;
+        }
+        if (read == lastFramesRead) {
+            stagnantMs += 10;
+            if (stagnantMs >= 500) {
+                break;
+            }
+        } else {
+            lastFramesRead = read;
+            stagnantMs = 0;
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
+
+    // Allow the final DMA hardware FIFO burst to clear cleanly before stopping the stream
+    if (drainedToWritten && elapsedMs() < safeTimeoutMs) {
+        const int32_t sr = (tailSampleRate > 0) ? tailSampleRate : 48000;
+        const int32_t burstTailMs = std::max(15, std::min(120, static_cast<int32_t>((tailBurstFrames * 2000LL) / sr)));
+        const int32_t steps = burstTailMs / 10;
+        for (int s = 0; s < steps && elapsedMs() < safeTimeoutMs; ++s) {
+            if (abortWrites_.load(std::memory_order_acquire) ||
+                isPaused_.load(std::memory_order_acquire) ||
+                isDisconnected_.load(std::memory_order_acquire)) {
+                return false;
+            }
+            std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        }
+    }
+
     return true;
 }
 
@@ -405,6 +659,77 @@ bool AurisAAudioEngine::stop() {
     AAudioStream_waitForStateChange(stream_, AAUDIO_STREAM_STATE_STOPPING, &nextState, 100 * 1000000LL);
     ringBuffer_.reset();
     return res == AAUDIO_OK;
+}
+
+bool AurisAAudioEngine::prepareForReuse(int32_t burstMultiplier) {
+    std::lock_guard<std::mutex> lock(streamMutex_);
+    if (!stream_ || !isOpen_.load(std::memory_order_acquire) || isDisconnected_.load(std::memory_order_acquire)) {
+        return false;
+    }
+
+    aaudio_stream_state_t state = AAudioStream_getState(stream_);
+    if (state == AAUDIO_STREAM_STATE_DISCONNECTED ||
+        state == AAUDIO_STREAM_STATE_CLOSED ||
+        state == AAUDIO_STREAM_STATE_CLOSING ||
+        state == AAUDIO_STREAM_STATE_UNINITIALIZED) {
+        isDisconnected_.store(true, std::memory_order_release);
+        isOpen_.store(false, std::memory_order_release);
+        return false;
+    }
+
+    if (state == AAUDIO_STREAM_STATE_STARTED ||
+        state == AAUDIO_STREAM_STATE_STARTING ||
+        state == AAUDIO_STREAM_STATE_PAUSING ||
+        state == AAUDIO_STREAM_STATE_PAUSED ||
+        isRunning_.load(std::memory_order_acquire)) {
+        abortWrites_.store(true, std::memory_order_release);
+        isRunning_.store(false, std::memory_order_release);
+        isPaused_.store(false, std::memory_order_release);
+        AAudioStream_requestStop(stream_);
+        aaudio_stream_state_t nextState = state;
+        AAudioStream_waitForStateChange(stream_, AAUDIO_STREAM_STATE_STOPPING, &nextState, 80 * 1000000LL);
+        state = AAudioStream_getState(stream_);
+    }
+
+    if (state == AAUDIO_STREAM_STATE_DISCONNECTED ||
+        state == AAUDIO_STREAM_STATE_CLOSED ||
+        state == AAUDIO_STREAM_STATE_CLOSING) {
+        isDisconnected_.store(true, std::memory_order_release);
+        isOpen_.store(false, std::memory_order_release);
+        return false;
+    }
+
+    ringBuffer_.reset();
+    abortWrites_.store(false, std::memory_order_release);
+    isRunning_.store(false, std::memory_order_release);
+    isPaused_.store(false, std::memory_order_release);
+    lastErrorCode_.store(AAUDIO_OK, std::memory_order_release);
+    callbackUnderruns_.store(0, std::memory_order_release);
+    fadeRemainingFrames_.store(0, std::memory_order_release);
+    fadeTotalFrames_.store(0, std::memory_order_release);
+    lastXRunCount_.store(AAudioStream_getXRunCount(stream_), std::memory_order_release);
+
+    const int32_t burst = AAudioStream_getFramesPerBurst(stream_);
+    const int32_t safeMult = std::max(2, std::min(burstMultiplier, 64));
+    if (burst > 0) {
+        const int32_t capacity = AAudioStream_getBufferCapacityInFrames(stream_);
+        const int32_t desired = std::min(capacity, burst * safeMult);
+        if (desired > 0) {
+            AAudioStream_setBufferSizeInFrames(stream_, desired);
+        }
+    }
+    return true;
+}
+
+void AurisAAudioEngine::armFadeInRampLocked() {
+    const int32_t sr = std::max(8000, actualSampleRate_.load(std::memory_order_relaxed));
+    const int32_t rampFrames = std::clamp(sr / 200, 128, 512);
+    fadeTotalFrames_.store(rampFrames, std::memory_order_release);
+    fadeRemainingFrames_.store(rampFrames, std::memory_order_release);
+}
+
+void AurisAAudioEngine::abortWrites() {
+    abortWrites_.store(true, std::memory_order_release);
 }
 
 void AurisAAudioEngine::closeStream() {
@@ -488,6 +813,32 @@ void AurisAAudioEngine::tuneXRunsLocked() {
     }
 }
 
+int32_t AurisAAudioEngine::getOutputLatencyMs() {
+    std::lock_guard<std::mutex> lock(streamMutex_);
+    if (!stream_) return 0;
+    const int32_t sr = std::max(8000, actualSampleRate_.load(std::memory_order_acquire));
+    const int32_t ringFrames = getRingBufferFilledFrames();
+    const int64_t written = AAudioStream_getFramesWritten(stream_);
+    const int64_t read = AAudioStream_getFramesRead(stream_);
+    const int32_t cap = std::max(0, AAudioStream_getBufferCapacityInFrames(stream_));
+    int64_t hwQueuedFrames = std::max<int64_t>(0, written - read);
+    if (cap > 0) {
+        hwQueuedFrames = std::min<int64_t>(hwQueuedFrames, static_cast<int64_t>(cap));
+    }
+
+    int64_t tsFramePos = 0;
+    int64_t tsTimeNs = 0;
+    if (AAudioStream_getTimestamp(stream_, CLOCK_MONOTONIC, &tsFramePos, &tsTimeNs) == AAUDIO_OK &&
+        written >= tsFramePos) {
+        const int64_t tsDelta = std::min<int64_t>(written - tsFramePos, static_cast<int64_t>(std::max(cap, 4096)));
+        hwQueuedFrames = std::max(hwQueuedFrames, tsDelta);
+    }
+
+    const int64_t totalFrames = static_cast<int64_t>(ringFrames) + hwQueuedFrames;
+    const int64_t latencyMs = (totalFrames * 1000LL) / sr;
+    return static_cast<int32_t>(std::max<int64_t>(0, std::min<int64_t>(latencyMs, 5000)));
+}
+
 AAudioTelemetrySnapshot AurisAAudioEngine::getTelemetry() {
     std::lock_guard<std::mutex> lock(streamMutex_);
     AAudioTelemetrySnapshot snap;
@@ -526,6 +877,22 @@ AAudioTelemetrySnapshot AurisAAudioEngine::getTelemetry() {
         if (getHwFormatFn_) {
             snap.hardwareFormat = getHwFormatFn_(stream_);
         }
+        const int32_t sr = std::max(8000, snap.sampleRate);
+        const int32_t ringFrames = getRingBufferFilledFrames();
+        int64_t hwQueued = std::max<int64_t>(0, snap.framesWrittenToStream - snap.framesReadByHal);
+        if (snap.bufferCapacityInFrames > 0) {
+            hwQueued = std::min<int64_t>(hwQueued, static_cast<int64_t>(snap.bufferCapacityInFrames));
+        }
+        int64_t tsPos = 0;
+        int64_t tsNs = 0;
+        if (AAudioStream_getTimestamp(stream_, CLOCK_MONOTONIC, &tsPos, &tsNs) == AAUDIO_OK &&
+            snap.framesWrittenToStream >= tsPos) {
+            const int64_t tsDelta = std::min<int64_t>(snap.framesWrittenToStream - tsPos, static_cast<int64_t>(std::max(snap.bufferCapacityInFrames, 4096)));
+            hwQueued = std::max(hwQueued, tsDelta);
+        }
+        snap.outputLatencyMs = static_cast<int32_t>(
+            std::max<int64_t>(0, std::min<int64_t>(((ringFrames + hwQueued) * 1000LL) / sr, 5000))
+        );
     }
     return snap;
 }
@@ -552,7 +919,7 @@ aaudio_data_callback_result_t AurisAAudioEngine::onDataCallback(
         return AAUDIO_CALLBACK_RESULT_CONTINUE;
     }
 
-    const size_t readBytes = engine->ringBuffer_.read(out, bytesNeeded);
+    const size_t readBytes = engine->ringBuffer_.readAligned(out, bytesNeeded, static_cast<size_t>(bpf));
     if (readBytes < bytesNeeded) {
         std::memset(out + readBytes, 0, bytesNeeded - readBytes);
         if (readBytes > 0) {
@@ -560,38 +927,87 @@ aaudio_data_callback_result_t AurisAAudioEngine::onDataCallback(
         }
     }
 
-    // Unity gain (0.0 dBFS) bypasses sample scaling completely for bit-perfect pass-through.
+    // Unity gain (0.0 dBFS) with completed fade-in ramp bypasses sample scaling for bit-perfect pass-through.
     const float gain = engine->duckGain_.load(std::memory_order_relaxed);
-    if (gain < 0.999f && readBytes > 0) {
+    int32_t fadeRem = engine->fadeRemainingFrames_.load(std::memory_order_acquire);
+    const int32_t fadeTot = engine->fadeTotalFrames_.load(std::memory_order_relaxed);
+    const bool applyRamp = (fadeRem > 0 && fadeTot > 0);
+    const size_t readFrames = (bpf > 0) ? (readBytes / static_cast<size_t>(bpf)) : 0;
+
+    if ((gain < 0.999f || applyRamp) && readFrames > 0) {
         const auto fmt = static_cast<aaudio_format_t>(engine->actualFormat_.load(std::memory_order_relaxed));
-        const int32_t ch = engine->actualChannelCount_.load(std::memory_order_relaxed);
-        const size_t totalSamples = (readBytes / static_cast<size_t>(bytesPerSample(fmt)));
+        const int32_t ch = std::max(1, engine->actualChannelCount_.load(std::memory_order_relaxed));
+        const size_t maxSamples = readBytes / static_cast<size_t>(bytesPerSample(fmt));
 
         if (fmt == AAUDIO_FORMAT_PCM_FLOAT) {
             auto* samples = static_cast<float*>(audioData);
-            for (size_t i = 0; i < totalSamples; ++i) {
-                samples[i] *= gain;
+            for (size_t f = 0; f < readFrames; ++f) {
+                float frameScale = gain;
+                if (fadeRem > 0 && fadeTot > 0) {
+                    const float ramp = static_cast<float>(fadeTot - fadeRem + 1) / static_cast<float>(fadeTot);
+                    frameScale *= std::clamp(ramp, 0.0f, 1.0f);
+                    --fadeRem;
+                }
+                const size_t base = f * static_cast<size_t>(ch);
+                for (int32_t c = 0; c < ch && (base + static_cast<size_t>(c)) < maxSamples; ++c) {
+                    samples[base + static_cast<size_t>(c)] *= frameScale;
+                }
             }
         } else if (fmt == AAUDIO_FORMAT_PCM_I16) {
             auto* samples = static_cast<int16_t*>(audioData);
-            for (size_t i = 0; i < totalSamples; ++i) {
-                samples[i] = static_cast<int16_t>(static_cast<float>(samples[i]) * gain);
+            for (size_t f = 0; f < readFrames; ++f) {
+                float frameScale = gain;
+                if (fadeRem > 0 && fadeTot > 0) {
+                    const float ramp = static_cast<float>(fadeTot - fadeRem + 1) / static_cast<float>(fadeTot);
+                    frameScale *= std::clamp(ramp, 0.0f, 1.0f);
+                    --fadeRem;
+                }
+                const size_t base = f * static_cast<size_t>(ch);
+                for (int32_t c = 0; c < ch && (base + static_cast<size_t>(c)) < maxSamples; ++c) {
+                    samples[base + static_cast<size_t>(c)] =
+                        static_cast<int16_t>(static_cast<float>(samples[base + static_cast<size_t>(c)]) * frameScale);
+                }
             }
         } else if (fmt == AAUDIO_FORMAT_PCM_I32) {
             auto* samples = static_cast<int32_t*>(audioData);
-            for (size_t i = 0; i < totalSamples; ++i) {
-                samples[i] = static_cast<int32_t>(static_cast<double>(samples[i]) * gain);
+            for (size_t f = 0; f < readFrames; ++f) {
+                double frameScale = static_cast<double>(gain);
+                if (fadeRem > 0 && fadeTot > 0) {
+                    const double ramp = static_cast<double>(fadeTot - fadeRem + 1) / static_cast<double>(fadeTot);
+                    frameScale *= std::clamp(ramp, 0.0, 1.0);
+                    --fadeRem;
+                }
+                const size_t base = f * static_cast<size_t>(ch);
+                for (int32_t c = 0; c < ch && (base + static_cast<size_t>(c)) < maxSamples; ++c) {
+                    samples[base + static_cast<size_t>(c)] =
+                        static_cast<int32_t>(static_cast<double>(samples[base + static_cast<size_t>(c)]) * frameScale);
+                }
             }
-        } else if (fmt == AAUDIO_FORMAT_PCM_I24_PACKED && ch > 0) {
-            for (size_t i = 0; i + 2 < readBytes; i += 3) {
-                int32_t v = (static_cast<int32_t>(static_cast<int8_t>(out[i + 2])) << 16) |
-                            (static_cast<int32_t>(out[i + 1]) << 8) |
-                            static_cast<int32_t>(out[i]);
-                v = static_cast<int32_t>(static_cast<float>(v) * gain);
-                out[i] = static_cast<uint8_t>(v & 0xFF);
-                out[i + 1] = static_cast<uint8_t>((v >> 8) & 0xFF);
-                out[i + 2] = static_cast<uint8_t>((v >> 16) & 0xFF);
+        } else if (fmt == AAUDIO_FORMAT_PCM_I24_PACKED) {
+            for (size_t f = 0; f < readFrames; ++f) {
+                float frameScale = gain;
+                if (fadeRem > 0 && fadeTot > 0) {
+                    const float ramp = static_cast<float>(fadeTot - fadeRem + 1) / static_cast<float>(fadeTot);
+                    frameScale *= std::clamp(ramp, 0.0f, 1.0f);
+                    --fadeRem;
+                }
+                const size_t frameByteBase = f * static_cast<size_t>(ch) * 3u;
+                for (int32_t c = 0; c < ch; ++c) {
+                    const size_t i = frameByteBase + static_cast<size_t>(c) * 3u;
+                    if (i + 2 >= readBytes) break;
+                    int32_t v = (static_cast<int32_t>(static_cast<int8_t>(out[i + 2])) << 16) |
+                                (static_cast<int32_t>(out[i + 1]) << 8) |
+                                static_cast<int32_t>(out[i]);
+                    v = static_cast<int32_t>(static_cast<float>(v) * frameScale);
+                    out[i] = static_cast<uint8_t>(v & 0xFF);
+                    out[i + 1] = static_cast<uint8_t>((v >> 8) & 0xFF);
+                    out[i + 2] = static_cast<uint8_t>((v >> 16) & 0xFF);
+                }
             }
+        }
+
+        if (applyRamp) {
+            engine->fadeRemainingFrames_.store(std::max(0, fadeRem), std::memory_order_release);
         }
     }
 
@@ -607,8 +1023,12 @@ void AurisAAudioEngine::onErrorCallback(
     if (!engine) return;
     ALOGW("AAudio errorCallback fired: %d (%s)", error, AAudio_convertResultToText(error));
     engine->lastErrorCode_.store(error, std::memory_order_release);
-    if (error == AAUDIO_ERROR_DISCONNECTED) {
+    if (error == AAUDIO_ERROR_DISCONNECTED ||
+        error == AAUDIO_ERROR_TIMEOUT ||
+        error == AAUDIO_ERROR_NO_SERVICE ||
+        error == AAUDIO_ERROR_INVALID_STATE) {
         engine->isDisconnected_.store(true, std::memory_order_release);
+        engine->abortWrites_.store(true, std::memory_order_release);
         engine->recoveryEvents_.fetch_add(1, std::memory_order_relaxed);
     }
 }

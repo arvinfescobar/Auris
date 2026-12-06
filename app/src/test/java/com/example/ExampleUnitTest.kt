@@ -73,10 +73,16 @@ class ExampleUnitTest {
         assertEquals("SHARED+DSP", PlaybackTransportBadge.SHARED_DSP.badgeText)
         assertEquals("STANDARD", PlaybackTransportBadge.STANDARD.badgeText)
         assertEquals("STANDARD+DSP", PlaybackTransportBadge.STANDARD_DSP.badgeText)
+        assertEquals("USB BIT-PERFECT", PlaybackTransportBadge.USB_BIT_PERFECT.badgeText)
+        assertEquals("USB STANDARD", PlaybackTransportBadge.USB_STANDARD.badgeText)
+        assertEquals("USB BIT-PERFECT UNAVAILABLE", PlaybackTransportBadge.USB_BIT_PERFECT_UNAVAILABLE.badgeText)
+        assertEquals("USB BIT-PERFECT FALLBACK", PlaybackTransportBadge.USB_BIT_PERFECT_FALLBACK.badgeText)
+        assertTrue(PlaybackTransportBadge.entries.none { it.badgeText.contains("USB EXCLUSIVE", ignoreCase = true) })
         assertTrue(PlaybackTransportBadge.EXCLUSIVE.isExclusiveHardware)
         assertFalse(PlaybackTransportBadge.EXCLUSIVE_DSP.isExclusiveHardware)
         assertFalse(PlaybackTransportBadge.SHARED.isExclusiveHardware)
         assertFalse(PlaybackTransportBadge.STANDARD.isExclusiveHardware)
+        assertFalse(PlaybackTransportBadge.USB_BIT_PERFECT.isExclusiveHardware)
     }
 
     @Test
@@ -168,5 +174,62 @@ class ExampleUnitTest {
         assertEquals(15500L, parsed[1].timeMs)
         assertEquals("Second line at fifteen seconds", parsed[1].text)
         assertEquals(62345L, parsed[2].timeMs)
+    }
+
+    @Test
+    fun `testLatencyProfilesInclude1024And2048UpTo32768Frames`() {
+        val frames = com.example.audio.engine.LatencyProfile.entries.map { it.frames }
+        assertEquals(listOf(64, 128, 256, 512, 1024, 2048, 4096, 8192, 16384, 32768), frames)
+        assertEquals(1024, com.example.audio.engine.LatencyProfile.EXCLUSIVE_HIGH.frames)
+        assertEquals(2048, com.example.audio.engine.LatencyProfile.EXTENDED_BUFFER.frames)
+        assertEquals(4096, com.example.audio.engine.LatencyProfile.STUDIO_4K.frames)
+        assertEquals(8192, com.example.audio.engine.LatencyProfile.DEEP_8K.frames)
+        assertEquals(16384, com.example.audio.engine.LatencyProfile.ULTRA_16K.frames)
+        assertEquals(32768, com.example.audio.engine.LatencyProfile.MAX_32K.frames)
+    }
+
+    @Test
+    fun testDspBiquadResponseCurveMatchesMultiBandPresetAndClippingTelemetry() {
+        val bands = listOf(
+            com.example.audio.dsp.PeqBand(1, 32f, 3.0f, 0.8f, com.example.audio.dsp.PeqFilterType.LOW_SHELF, true),
+            com.example.audio.dsp.PeqBand(2, 64f, 0.0f, 1.4f, com.example.audio.dsp.PeqFilterType.PEAKING, true),
+            com.example.audio.dsp.PeqBand(3, 250f, 0.0f, 1.4f, com.example.audio.dsp.PeqFilterType.PEAKING, true),
+            com.example.audio.dsp.PeqBand(4, 1000f, 6.0f, 1.2f, com.example.audio.dsp.PeqFilterType.PEAKING, true),
+            com.example.audio.dsp.PeqBand(5, 3000f, 0.0f, 1.4f, com.example.audio.dsp.PeqFilterType.PEAKING, true),
+            com.example.audio.dsp.PeqBand(6, 6000f, 0.0f, 1.4f, com.example.audio.dsp.PeqFilterType.PEAKING, true),
+            com.example.audio.dsp.PeqBand(7, 12000f, 2.0f, 0.9f, com.example.audio.dsp.PeqFilterType.HIGH_SHELF, true),
+            com.example.audio.dsp.PeqBand(8, 25f, 0.0f, 0.707f, com.example.audio.dsp.PeqFilterType.HIGH_PASS, true),
+            com.example.audio.dsp.PeqBand(9, 14000f, 0.0f, 0.707f, com.example.audio.dsp.PeqFilterType.LOW_PASS, true)
+        )
+
+        // At 1 kHz, peaking +6dB band dominates total curve
+        val dbAt1k = DspProcessor.evaluateTotalCurveDb(bands, 1000.0, 48000)
+        assertTrue("Expected >= 5.5dB boost at 1kHz, got $dbAt1k", dbAt1k >= 5.5f)
+
+        // Above 14 kHz LPF cutoff, 20kHz should be attenuated relative to 1kHz
+        val dbAt20k = DspProcessor.evaluateTotalCurveDb(bands, 20000.0, 48000)
+        assertTrue("Expected attenuation at 20kHz below 0dB, got $dbAt20k", dbAt20k < 0.0f)
+
+        val settings = DspSettings(isMasterDspEnabled = true, peqBands = bands)
+        val (maxBoostDb, recPreampDb) = DspProcessor.computePresetClipHeadroom(settings, 48000)
+        assertTrue("Expected predicted boost >= 5.5dB, got $maxBoostDb", maxBoostDb >= 5.5f)
+        assertTrue("Expected negative recommended preamp <= -5.5dB, got $recPreampDb", recPreampDb <= -5.5f)
+
+        // Verify processPcm16 triggers clip telemetry on loud 1kHz tone under +6dB boost
+        val dsp = DspProcessor()
+        var latestTelemetry = com.example.audio.dsp.DspClipTelemetry()
+        dsp.onClipTelemetry = { latestTelemetry = it }
+        dsp.updateFilters(settings, 48000)
+
+        val buf = ShortArray(2048)
+        for (i in 0 until 1024) {
+            val s = (kotlin.math.sin(2.0 * kotlin.math.PI * 1000.0 * i / 48000.0) * 28000.0).toInt().toShort()
+            buf[i * 2] = s
+            buf[i * 2 + 1] = s
+        }
+        dsp.processPcm16(buf, buf.size, settings)
+        assertTrue("Expected clipping telemetry on +6dB boosted hot PCM", latestTelemetry.isClipping)
+        assertTrue("Expected clipCount > 0", latestTelemetry.clipCount > 0)
+        assertTrue("Expected negative recommendedPreampDb", latestTelemetry.recommendedPreampDb < 0f)
     }
 }

@@ -2,19 +2,21 @@ package com.example.ui.components
 
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -24,20 +26,13 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.example.ui.theme.BitPerfectEmerald
-import com.example.ui.theme.BorderSubtle
-import com.example.ui.theme.HiResGold
-import com.example.ui.theme.SurfaceCard
-import com.example.ui.theme.SurfaceDark
-import com.example.ui.theme.TextSecondary
-import com.example.ui.theme.TextTertiary
-import com.example.ui.theme.VacuumTubeAmber
+import com.example.ui.theme.AurisColors
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun SpectrumVisualizer(
     bands: FloatArray,
@@ -46,24 +41,26 @@ fun SpectrumVisualizer(
     modifier: Modifier = Modifier,
     barCount: Int = 48
 ) {
+    val palette = AurisColors
     Box(
         modifier = modifier
             .fillMaxWidth()
-            .height(130.dp)
+            .heightIn(min = 130.dp)
             .clip(RoundedCornerShape(14.dp))
-            .background(SurfaceDark)
+            .background(palette.elevatedSurface)
+            .border(1.dp, palette.glassBorder, RoundedCornerShape(14.dp))
             .padding(10.dp)
     ) {
-        Column(modifier = Modifier.fillMaxSize()) {
+        Column(modifier = Modifier.fillMaxWidth()) {
             // Header: Frequency Range & Peak Meters
-            Row(
+            FlowRow(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
+                verticalArrangement = Arrangement.spacedBy(4.dp)
             ) {
                 Text(
                     text = "FFT SPECTRUM (20Hz - 96kHz)",
-                    color = TextTertiary,
+                    color = palette.textTertiary,
                     fontSize = 10.sp,
                     fontWeight = FontWeight.SemiBold,
                     fontFamily = FontFamily.Monospace,
@@ -85,7 +82,7 @@ fun SpectrumVisualizer(
             Canvas(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .weight(1f)
+                    .height(74.dp)
             ) {
                 val canvasWidth = size.width
                 val canvasHeight = size.height
@@ -100,19 +97,19 @@ fun SpectrumVisualizer(
                 val gridY1 = canvasHeight * 0.50f
                 val gridY2 = canvasHeight * 0.75f
                 drawLine(
-                    color = BorderSubtle.copy(alpha = 0.4f),
+                    color = palette.glassBorderSubtle,
                     start = Offset(0f, gridY0),
                     end = Offset(canvasWidth, gridY0),
                     strokeWidth = 1f
                 )
                 drawLine(
-                    color = BorderSubtle.copy(alpha = 0.4f),
+                    color = palette.glassBorderSubtle,
                     start = Offset(0f, gridY1),
                     end = Offset(canvasWidth, gridY1),
                     strokeWidth = 1f
                 )
                 drawLine(
-                    color = BorderSubtle.copy(alpha = 0.4f),
+                    color = palette.glassBorderSubtle,
                     start = Offset(0f, gridY2),
                     end = Offset(canvasWidth, gridY2),
                     strokeWidth = 1f
@@ -126,9 +123,9 @@ fun SpectrumVisualizer(
 
                     val gradient = Brush.verticalGradient(
                         colors = listOf(
-                            HiResGold,
-                            VacuumTubeAmber,
-                            BitPerfectEmerald.copy(alpha = 0.85f)
+                            palette.electricCyan,
+                            palette.tubeAmber,
+                            palette.bitPerfectEmerald.copy(alpha = 0.85f)
                         ),
                         startY = y,
                         endY = canvasHeight
@@ -143,7 +140,7 @@ fun SpectrumVisualizer(
 
                     // Peak cap marker
                     drawRoundRect(
-                        color = HiResGold,
+                        color = palette.electricCyan,
                         topLeft = Offset(x, (y - 3f).coerceAtLeast(0f)),
                         size = Size(barWidth, 2f),
                         cornerRadius = CornerRadius(1f, 1f)
@@ -158,12 +155,12 @@ fun SpectrumVisualizer(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                Text("20Hz", color = TextTertiary, fontSize = 9.sp, fontFamily = FontFamily.Monospace)
-                Text("250Hz", color = TextTertiary, fontSize = 9.sp, fontFamily = FontFamily.Monospace)
-                Text("1kHz", color = TextTertiary, fontSize = 9.sp, fontFamily = FontFamily.Monospace)
-                Text("10kHz", color = TextTertiary, fontSize = 9.sp, fontFamily = FontFamily.Monospace)
-                Text("48kHz", color = TextTertiary, fontSize = 9.sp, fontFamily = FontFamily.Monospace)
-                Text("96kHz", color = HiResGold, fontSize = 9.sp, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold)
+                Text("20Hz", color = palette.textTertiary, fontSize = 9.sp, fontFamily = FontFamily.Monospace)
+                Text("250Hz", color = palette.textTertiary, fontSize = 9.sp, fontFamily = FontFamily.Monospace)
+                Text("1kHz", color = palette.textTertiary, fontSize = 9.sp, fontFamily = FontFamily.Monospace)
+                Text("10kHz", color = palette.textTertiary, fontSize = 9.sp, fontFamily = FontFamily.Monospace)
+                Text("48kHz", color = palette.textTertiary, fontSize = 9.sp, fontFamily = FontFamily.Monospace)
+                Text("96kHz", color = palette.electricCyan, fontSize = 9.sp, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold)
             }
         }
     }
@@ -171,8 +168,9 @@ fun SpectrumVisualizer(
 
 @Composable
 private fun VuMeterLabel(channel: String, db: Float) {
+    val palette = AurisColors
     val isClip = db >= -1.0f
-    val meterColor = if (isClip) VacuumTubeAmber else if (db > -12f) BitPerfectEmerald else TextSecondary
+    val meterColor = if (isClip) palette.tubeAmber else if (db > -12f) palette.bitPerfectEmerald else palette.textSecondary
 
     Row(
         verticalAlignment = Alignment.CenterVertically,
@@ -180,7 +178,7 @@ private fun VuMeterLabel(channel: String, db: Float) {
     ) {
         Text(
             text = channel,
-            color = TextTertiary,
+            color = palette.textTertiary,
             fontSize = 10.sp,
             fontWeight = FontWeight.Bold,
             fontFamily = FontFamily.Monospace
@@ -192,7 +190,7 @@ private fun VuMeterLabel(channel: String, db: Float) {
                 .width(36.dp)
                 .height(6.dp)
                 .clip(RoundedCornerShape(3.dp))
-                .background(SurfaceCard)
+                .background(palette.secondarySurface)
         ) {
             val fillRatio = ((db + 60f) / 60f).coerceIn(0.05f, 1.0f)
             Box(

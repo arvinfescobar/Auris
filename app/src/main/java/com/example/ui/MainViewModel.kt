@@ -3,21 +3,45 @@ package com.example.ui
 import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.grid.LazyGridState
+import com.example.audio.dsp.AudioAnalysisSnapshot
+import com.example.audio.dsp.DspClipTelemetry
 import com.example.audio.dsp.DspPresetEntity
 import com.example.audio.dsp.DspPresetRepository
+import com.example.audio.dsp.DspProcessorStage
 import com.example.audio.dsp.DspSettings
+import com.example.audio.dsp.DynamicsTelemetry
+import com.example.audio.dsp.FirEngineDiagnostics
+import com.example.audio.dsp.FirImpulseSummary
+import com.example.audio.engine.AppThemeMode
 import com.example.audio.engine.AudioEngine
+import com.example.audio.engine.AudioRoutingPreference
 import com.example.audio.engine.AudiophileSettings
+import com.example.audio.engine.BookmarkPlaybackState
 import com.example.audio.engine.LatencyProfile
 import com.example.audio.engine.OutputEngineType
 import com.example.audio.engine.SignalPathInfo
+import com.example.audio.engine.StreamLockdownStatus
+import com.example.audio.engine.TransferEngineMode
 import com.example.audio.stems.StemSettings
+import com.example.audio.usb.UsbAudioDeviceInfo
+import com.example.data.art.RawArtworkCapabilityReport
 import android.content.Context
+import android.net.Uri
+import com.example.audio.spatial.SpatialRuntimeState
 import com.example.data.db.AppDatabase
 import com.example.data.model.Track
 import com.example.data.model.TrackBookmark
 import com.example.data.repository.MediaRepository
 import com.example.data.repository.ScanResult
+import com.example.data.scanner.HybridScanProgress
+import com.example.data.scanner.ScanStage
+import com.example.data.scanner.StageStatus
+import com.example.ui.screens.LibraryCategory
+import com.example.ui.screens.LibraryDetailScreen
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -40,6 +64,15 @@ enum class LibraryFilter {
     HI_RES_ONLY
 }
 
+enum class LibrarySortOption(val label: String) {
+    TITLE("Title"),
+    ARTIST("Artist"),
+    ALBUM("Album"),
+    SAMPLE_RATE("Sample Rate"),
+    DURATION("Duration"),
+    TRACK_NUMBER("Track #")
+}
+
 data class ScanProgressState(
     val isScanning: Boolean = false,
     val filesScanned: Int = 0,
@@ -49,8 +82,14 @@ data class ScanProgressState(
 class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     private val database = AppDatabase.getDatabase(application)
-    private val repository = MediaRepository(application, database.trackDao(), database.playlistDao(), database.trackBookmarkDao())
     val audioEngine = AudioEngine(application)
+    private val repository = MediaRepository(
+        context = application,
+        trackDao = database.trackDao(),
+        playlistDao = database.playlistDao(),
+        bookmarkDao = database.trackBookmarkDao(),
+        isPlaybackActive = { audioEngine.isPlaying.value }
+    )
     val dspPresetRepository = DspPresetRepository(database.dspPresetDao())
 
     private val prefs = application.getSharedPreferences("auris_preferences", Context.MODE_PRIVATE)
@@ -64,8 +103,56 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val _searchQuery = MutableStateFlow("")
     val searchQuery: StateFlow<String> = _searchQuery.asStateFlow()
 
+    // Hoisted Library Navigation & View State (survives detail navigation & bottom tab switching)
+    private val _selectedLibraryCategory = MutableStateFlow(LibraryCategory.TRACKS)
+    val selectedLibraryCategory: StateFlow<LibraryCategory> = _selectedLibraryCategory.asStateFlow()
+
+    private val _librarySortOption = MutableStateFlow(LibrarySortOption.TITLE)
+    val librarySortOption: StateFlow<LibrarySortOption> = _librarySortOption.asStateFlow()
+
+    private val _isLibrarySortAscending = MutableStateFlow(true)
+    val isLibrarySortAscending: StateFlow<Boolean> = _isLibrarySortAscending.asStateFlow()
+
+    private val _categoryGridLayouts = MutableStateFlow(
+        mapOf(
+            LibraryCategory.TRACKS to false,
+            LibraryCategory.ALBUMS to true,
+            LibraryCategory.ARTISTS to false,
+            LibraryCategory.PLAYLISTS to false,
+            LibraryCategory.FOLDERS to false
+        )
+    )
+    val categoryGridLayouts: StateFlow<Map<LibraryCategory, Boolean>> = _categoryGridLayouts.asStateFlow()
+
+    private val _libraryBackStack = MutableStateFlow<List<LibraryDetailScreen>>(emptyList())
+    val libraryBackStack: StateFlow<List<LibraryDetailScreen>> = _libraryBackStack.asStateFlow()
+
+    // Persistent scroll positions keyed by category and detail route
+    private val categoryListStates = mutableMapOf<LibraryCategory, LazyListState>()
+    private val categoryGridStates = mutableMapOf<LibraryCategory, LazyGridState>()
+    private val detailListStates = mutableMapOf<String, LazyListState>()
+
+    fun getCategoryListState(category: LibraryCategory): LazyListState =
+        categoryListStates.getOrPut(category) { LazyListState() }
+
+    fun getCategoryGridState(category: LibraryCategory): LazyGridState =
+        categoryGridStates.getOrPut(category) { LazyGridState() }
+
+    fun getDetailListState(detailKey: String): LazyListState =
+        detailListStates.getOrPut(detailKey) { LazyListState() }
+
     private val _isScanning = MutableStateFlow(false)
     val isScanning: StateFlow<Boolean> = _isScanning.asStateFlow()
+
+    private val _hybridScanProgress = MutableStateFlow(HybridScanProgress())
+    val hybridScanProgress: StateFlow<HybridScanProgress> = _hybridScanProgress.asStateFlow()
+
+    private val _safTreeUris = MutableStateFlow<List<String>>(
+        (prefs.getStringSet("saf_tree_uris", emptySet()) ?: emptySet()).sorted()
+    )
+    val safTreeUris: StateFlow<List<String>> = _safTreeUris.asStateFlow()
+
+    private var activeScanJob: Job? = null
 
     private val _lastScanResult = MutableStateFlow<ScanResult?>(null)
     val lastScanResult: StateFlow<ScanResult?> = _lastScanResult.asStateFlow()
@@ -87,6 +174,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     // Observable audio engine state
     val currentTrack: StateFlow<Track?> = audioEngine.currentTrack
     val isPlaying: StateFlow<Boolean> = audioEngine.isPlaying
+    val playbackLifecycleState: StateFlow<com.example.audio.engine.PlaybackLifecycleState> = audioEngine.lifecycleState
+    val statusPresentation: StateFlow<com.example.audio.engine.PlaybackStatusPresentation> = audioEngine.statusPresentation
     val playbackPositionMs: StateFlow<Long> = audioEngine.playbackPositionMs
     val durationMs: StateFlow<Long> = audioEngine.durationMs
     val spectrumBands: StateFlow<FloatArray> = audioEngine.spectrumBands
@@ -94,10 +183,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val vuMeterRightDb: StateFlow<Float> = audioEngine.vuMeterRightDb
     val signalPath: StateFlow<SignalPathInfo> = audioEngine.signalPath
     val streamDiagnostics: StateFlow<com.example.audio.engine.AudioEngineDiagnostics> = audioEngine.streamDiagnostics
+    val capabilityReport: StateFlow<com.example.audio.capabilities.DeviceAudioCapabilityReport> = audioEngine.capabilityReport
+    fun refreshDeviceCapabilities() = audioEngine.refreshDeviceCapabilities()
     val audioFocusState: StateFlow<String> = audioEngine.audioFocusState
     val audiophileSettings: StateFlow<AudiophileSettings> = audioEngine.settings
     val isGaplessPreloaded: StateFlow<Boolean> = audioEngine.isGaplessPreloaded
     val playbackQueue: StateFlow<List<Track>> = audioEngine.playbackQueue
+    val playedQueueTrackIds: StateFlow<Set<Long>> = audioEngine.playedQueueTrackIds
     val playbackError: StateFlow<String?> = audioEngine.playbackError
     fun clearPlaybackError() = audioEngine.clearPlaybackError()
 
@@ -107,11 +199,25 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val sleepTimerRemainingSec = audioEngine.sleepTimerRemainingSec
     val analogVolumeFraction = audioEngine.analogVolumeFraction
     val analogVolumeDb = audioEngine.analogVolumeDb
+    val volumeGuardAttenuationDb = audioEngine.volumeGuardAttenuationDb
 
-    // A/B Playback Loop
+    // Lyrics Modal Visibility (hoisted so BottomNavBar hides during modal lyrics)
+    private val _isLyricsVisible = MutableStateFlow(false)
+    val isLyricsVisible: StateFlow<Boolean> = _isLyricsVisible.asStateFlow()
+    fun setLyricsVisible(visible: Boolean) {
+        _isLyricsVisible.value = visible
+    }
+
+    // Stream Lockdown & Raw Cover Art hardware evaluation
+    val streamLockdownStatus: StateFlow<StreamLockdownStatus> = audioEngine.streamLockdownStatus
+    val rawCoverArtReport: StateFlow<RawArtworkCapabilityReport> = audioEngine.rawCoverArtReport
+    fun refreshRawArtworkCapability() = audioEngine.refreshRawArtworkCapability()
+
+    // A/B Playback Loop & Sequential Bookmark Playback
     val isLoopActive = audioEngine.isLoopActive
     val loopStartMs = audioEngine.loopStartMs
     val loopEndMs = audioEngine.loopEndMs
+    val bookmarkPlaybackState: StateFlow<BookmarkPlaybackState> = audioEngine.bookmarkPlaybackState
 
     fun setLoopA(timeMs: Long) = audioEngine.setLoopA(timeMs)
     fun setLoopB(timeMs: Long) = audioEngine.setLoopB(timeMs)
@@ -119,6 +225,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun clearLoop() = audioEngine.clearLoop()
     fun nudgeLoopA(deltaMs: Long) = audioEngine.nudgeLoopA(deltaMs)
     fun nudgeLoopB(deltaMs: Long) = audioEngine.nudgeLoopB(deltaMs)
+    fun setAbLoopPreampDb(db: Float) = audioEngine.setAbLoopPreampDb(db)
+    fun playAllBookmarks(bookmarks: List<TrackBookmark>) = audioEngine.playAllBookmarks(bookmarks)
+    fun stopBookmarkPlayback() = audioEngine.stopBookmarkPlayback()
 
     // Playback Speed with Pitch Lock
     val playbackSpeed = audioEngine.playbackSpeed
@@ -130,15 +239,22 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     // 4-Stem Audio Source Separation
     val stemSettings: StateFlow<StemSettings> = audioEngine.stemSettings
+    val adaptiveDmaPlan = audioEngine.adaptiveDmaPlan
     fun updateStemSettings(settings: StemSettings) = audioEngine.updateStemSettings(settings)
     fun resetStemSettingsNeutral() = audioEngine.resetStemSettingsNeutral()
 
     // Track Bookmarks
     fun getBookmarksForTrack(signatureHash: String) = repository.getBookmarksForTrack(signatureHash)
 
-    fun saveBookmark(trackId: Long, signatureHash: String, name: String, timestampMs: Long) {
+    fun saveBookmark(
+        trackId: Long,
+        signatureHash: String,
+        name: String,
+        timestampMs: Long,
+        endTimestampMs: Long? = null
+    ) {
         viewModelScope.launch {
-            repository.saveBookmark(trackId, signatureHash, name, timestampMs)
+            repository.saveBookmark(trackId, signatureHash, name, timestampMs, endTimestampMs)
         }
     }
 
@@ -175,6 +291,35 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     // DSP Engine State & Presets
     val dspSettings: StateFlow<DspSettings> = audioEngine.dspSettings
+    val dspClipTelemetry: StateFlow<DspClipTelemetry> = audioEngine.dspClipTelemetry
+    val dynamicsTelemetry: StateFlow<DynamicsTelemetry> = audioEngine.dynamicsTelemetry
+    val analysisSnapshot: StateFlow<AudioAnalysisSnapshot> = audioEngine.analysisSnapshot
+    val spectralTelemetry = audioEngine.spectralObservatory.telemetry
+    val spectralConfig = audioEngine.spectralObservatory.config
+    val spectralFrozen = audioEngine.spectralObservatory.isFrozen
+
+    fun updateSpectralConfig(transform: (com.example.audio.analysis.SpectralConfig) -> com.example.audio.analysis.SpectralConfig) {
+        audioEngine.spectralObservatory.updateConfig(transform)
+    }
+
+    fun setSpectralFrozen(frozen: Boolean) {
+        audioEngine.spectralObservatory.setFrozen(frozen)
+    }
+
+    fun resetSpectralPeakHold() {
+        audioEngine.spectralObservatory.resetPeakHold()
+    }
+
+    fun copySpectralWaterfallPixels(outPixels: IntArray): Boolean {
+        return audioEngine.spectralObservatory.copyWaterfallArgbPixels(outPixels)
+    }
+
+    fun sampleSpectralCursor(normX: Float, normY: Float): com.example.audio.analysis.SpectralObservatoryEngine.CursorMeasurement {
+        return audioEngine.spectralObservatory.sampleCursorMeasurement(normX, normY)
+    }
+    val firSummary: StateFlow<FirImpulseSummary> = audioEngine.firSummary
+    val firDiagnostics: StateFlow<FirEngineDiagnostics> = audioEngine.firDiagnostics
+    val presetNotes: StateFlow<Map<String, String>> = audioEngine.presetNotes
     val dspPresets: StateFlow<List<DspPresetEntity>> = dspPresetRepository.allPresets.stateIn(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(5000),
@@ -186,18 +331,81 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun clearQueue() = audioEngine.clearQueue()
     fun cycleRepeatMode() = audioEngine.cycleRepeatMode()
     fun toggleShuffle() = audioEngine.toggleShuffle()
+    fun shuffleCurrentPlaylist(triggeredByMotion: Boolean = false) = audioEngine.shuffleCurrentPlaylist(triggeredByMotion)
+    val shuffleEventNotice = audioEngine.shuffleEventNotice
+    val isAccelerometerAvailable: Boolean get() = audioEngine.isAccelerometerAvailable
+    fun toggleShakeToShuffle(enabled: Boolean) = audioEngine.toggleShakeToShuffle(enabled)
+    fun setShakeSensitivity(sensitivity: com.example.audio.engine.ShakeSensitivity) = audioEngine.setShakeSensitivity(sensitivity)
+    fun setShakeMotionActive(active: Boolean) = audioEngine.setMotionDetectionActive(active)
     fun setSleepTimer(minutes: Int?) = audioEngine.setSleepTimer(minutes)
     fun setSleepTimerEndOfTrack() = audioEngine.setSleepTimerEndOfTrack()
     fun setAnalogVolume(fraction: Float) = audioEngine.setAnalogVolume(fraction)
+    fun toggleVolumeAntiClippingGuard(enabled: Boolean) = audioEngine.toggleVolumeAntiClippingGuard(enabled)
 
     // DSP mutations
     fun updateDspSettings(settings: DspSettings) {
         audioEngine.updateDspSettings(settings)
     }
 
-    fun saveCustomPreset(name: String, settings: DspSettings) {
+    fun toggleAntiClipping(enabled: Boolean) {
+        audioEngine.toggleAntiClipping(enabled)
+    }
+
+    fun saveCustomPreset(
+        name: String,
+        settings: DspSettings,
+        category: String = "Custom",
+        notes: String = ""
+    ) {
         viewModelScope.launch {
-            dspPresetRepository.saveCustomPreset(name, "Custom", settings)
+            val newId = dspPresetRepository.saveCustomPreset(name, category, settings, notes)
+            val trimmed = name.trim().ifEmpty { "Custom Preset" }
+            if (notes.isNotBlank()) {
+                audioEngine.updatePresetNote(trimmed, notes)
+            }
+            audioEngine.updateDspSettings(
+                audioEngine.dspSettings.value.copy(
+                    activePresetId = newId,
+                    activePresetName = trimmed
+                )
+            )
+        }
+    }
+
+    fun renameCustomPreset(id: Long, newName: String) {
+        viewModelScope.launch {
+            dspPresetRepository.renameCustomPreset(id, newName)
+            val trimmed = newName.trim()
+            if (trimmed.isNotEmpty() && audioEngine.dspSettings.value.activePresetId == id) {
+                audioEngine.updateDspSettings(
+                    audioEngine.dspSettings.value.copy(activePresetName = trimmed)
+                )
+            }
+        }
+    }
+
+    fun duplicatePreset(source: DspPresetEntity, newName: String) {
+        viewModelScope.launch {
+            val newId = dspPresetRepository.duplicatePreset(source, newName)
+            val resolvedName = newName.trim().ifEmpty { "${source.name} Copy" }
+            val applied = DspPresetRepository.resolvePresetSettings(
+                source.copy(id = newId, name = resolvedName, isBuiltIn = false),
+                dspSettings.value
+            )
+            updateDspSettings(applied)
+        }
+    }
+
+    fun updatePresetNotes(preset: DspPresetEntity, notes: String) {
+        viewModelScope.launch {
+            dspPresetRepository.updatePresetNotes(preset.id, notes)
+            audioEngine.updatePresetNote(preset.name, notes)
+        }
+    }
+
+    fun restoreFactoryPresets() {
+        viewModelScope.launch {
+            dspPresetRepository.restoreFactoryPresets()
         }
     }
 
@@ -211,6 +419,34 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val updated = dspPresetRepository.applyPresetToSettings(preset, dspSettings.value)
         updateDspSettings(updated)
     }
+
+    fun importCustomFirWav(uriStr: String, displayName: String) {
+        audioEngine.importCustomFirWav(uriStr, displayName)
+    }
+
+    fun retryPendingCustomFirImport() = audioEngine.retryPendingCustomFirImport()
+    fun confirmResampledCustomFirCopy() = audioEngine.confirmResampledCustomFirCopy()
+    fun dismissCustomFirWarning() = audioEngine.dismissCustomFirWarning()
+    fun rerunAdaptiveFirBenchmark() = audioEngine.rerunAdaptiveFirBenchmark()
+
+    val spatialRuntimeState: StateFlow<SpatialRuntimeState> = audioEngine.spatialRuntimeState
+
+    fun loadCustomSofaUri(uri: Uri, displayName: String?) =
+        audioEngine.loadCustomSofaUri(uri, displayName)
+
+    fun clearCustomSofa() = audioEngine.clearCustomSofa()
+
+    fun recenterHeadTracking() = audioEngine.recenterHeadTracking()
+
+    fun resetDspEqBands() = audioEngine.resetDspEqBands()
+    fun resetDspFirConfiguration() = audioEngine.resetDspFirConfiguration()
+    fun resetDspDynamics() = audioEngine.resetDspDynamics()
+    fun resetDspSpatial() = audioEngine.resetDspSpatial()
+    fun resetDspHarmonic() = audioEngine.resetDspHarmonic()
+    fun resetDspMastering() = audioEngine.resetDspMastering()
+    fun resetDspSelectedProcessor(stage: DspProcessorStage) = audioEngine.resetDspSelectedProcessor(stage)
+    fun resetDspCurrentPresetParameters() = audioEngine.resetDspCurrentPresetParameters(dspPresets.value)
+    fun resetAllDspSettings() = audioEngine.resetAllDspSettings()
 
     // Playlists
     val playlists = repository.allPlaylists.stateIn(
@@ -297,8 +533,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    // Reactive track list with filtering, search, folder toggles, and format toggles
-    val displayedTracks: StateFlow<List<Track>> = combine(
+    private val filteredTracksFlow = combine(
         repository.allTracks,
         _libraryFilter,
         _searchQuery,
@@ -331,6 +566,33 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             }
         }
         list
+    }
+
+    // Reactive track list with filtering, search, folder/format toggles, and preserved sort order
+    val displayedTracks: StateFlow<List<Track>> = combine(
+        filteredTracksFlow,
+        _librarySortOption,
+        _isLibrarySortAscending
+    ) { list, sortOpt, sortAsc ->
+        val comparator = when (sortOpt) {
+            LibrarySortOption.TITLE -> compareBy<Track> { it.title.lowercase() }
+            LibrarySortOption.ARTIST -> compareBy<Track> { it.artist.lowercase() }
+                .thenBy { it.album.lowercase() }
+                .thenBy { if (it.trackNumber > 0) it.trackNumber else Int.MAX_VALUE }
+            LibrarySortOption.ALBUM -> compareBy<Track> { it.album.lowercase() }
+                .thenBy { it.discNumber }
+                .thenBy { if (it.trackNumber > 0) it.trackNumber else Int.MAX_VALUE }
+                .thenBy { it.title.lowercase() }
+            LibrarySortOption.SAMPLE_RATE -> compareBy<Track> { it.sampleRate }
+                .thenBy { it.bitDepth }
+                .thenBy { it.title.lowercase() }
+            LibrarySortOption.DURATION -> compareBy<Track> { it.durationMs }
+                .thenBy { it.title.lowercase() }
+            LibrarySortOption.TRACK_NUMBER -> compareBy<Track> { if (it.trackNumber > 0) it.trackNumber else Int.MAX_VALUE }
+                .thenBy { it.title.lowercase() }
+        }
+        val sorted = list.sortedWith(comparator)
+        if (sortAsc) sorted else sorted.reversed()
     }.stateIn(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(5000),
@@ -364,6 +626,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun setAutoReconnect(enabled: Boolean) = bluetoothManager.setAutoReconnect(enabled)
     fun refreshBluetooth() = bluetoothManager.refreshBluetoothState()
 
+    // USB DAC Bit-Perfect Engine State (Android 14+ AudioMixerAttributes)
+    val usbAudioManager = audioEngine.usbAudioManager
+    val usbAudioDeviceState: StateFlow<UsbAudioDeviceInfo> = usbAudioManager.usbDeviceState
+    fun refreshUsbAudio() = usbAudioManager.refreshUsbState()
+    fun restoreUnityVolume() = audioEngine.setUnityVolume()
+
     val adaptiveVolumeLabel: StateFlow<String> = audioEngine.adaptiveVolumeLabel
 
     private val _scanProgress = MutableStateFlow(ScanProgressState())
@@ -373,20 +641,60 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         com.example.audio.service.AudioEngineHolder.instance = audioEngine
 
         audioEngine.onGhostTrackDetected = { ghostTrack ->
-            viewModelScope.launch {
-                repository.deleteTrack(ghostTrack.id)
-                _scanBannerText.value = "File '${ghostTrack.title}' no longer exists on disk and was removed from library"
-            }
+            _scanBannerText.value = "Skipped '${ghostTrack.title}' (temporarily unreadable or storage unmounted; library record kept)"
         }
 
         viewModelScope.launch {
             repository.purgeTestTracksAndPlaylists()
             dspPresetRepository.seedBuiltInPresetsIfEmpty()
+            dspPresetRepository.syncBuiltInPresets()
+            if (repository.hasPendingEnrichment()) {
+                resumePendingEnrichmentInBackground()
+            }
         }
     }
 
     fun selectTab(tab: ScreenTab) {
         _currentTab.value = tab
+    }
+
+    fun selectLibraryCategory(category: LibraryCategory) {
+        _selectedLibraryCategory.value = category
+    }
+
+    fun setLibrarySortOption(option: LibrarySortOption) {
+        if (_librarySortOption.value == option) {
+            _isLibrarySortAscending.value = !_isLibrarySortAscending.value
+        } else {
+            _librarySortOption.value = option
+            _isLibrarySortAscending.value = true
+        }
+    }
+
+    fun toggleLibrarySortDirection() {
+        _isLibrarySortAscending.value = !_isLibrarySortAscending.value
+    }
+
+    fun toggleLibraryLayout(category: LibraryCategory) {
+        val currentMap = _categoryGridLayouts.value.toMutableMap()
+        val cur = currentMap[category] ?: (category == LibraryCategory.ALBUMS)
+        currentMap[category] = !cur
+        _categoryGridLayouts.value = currentMap
+    }
+
+    fun pushLibraryDetail(detail: LibraryDetailScreen) {
+        _libraryBackStack.value = _libraryBackStack.value + detail
+    }
+
+    fun popLibraryDetail(): Boolean {
+        val cur = _libraryBackStack.value
+        if (cur.isEmpty()) return false
+        _libraryBackStack.value = cur.dropLast(1)
+        return true
+    }
+
+    fun clearLibraryBackStack() {
+        _libraryBackStack.value = emptyList()
     }
 
     fun setLibraryFilter(filter: LibraryFilter) {
@@ -427,22 +735,172 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun seekTo(positionMs: Long) = audioEngine.seekTo(positionMs)
 
-    fun startMediaScan(customFolders: List<String>? = null) {
-        viewModelScope.launch {
-            _isScanning.value = true
-            _scanProgress.value = ScanProgressState(isScanning = true, filesScanned = 0, currentFile = "Preparing storage scanner...")
-            _scanBannerText.value = if (!customFolders.isNullOrEmpty()) "Scanning selected folder(s)..." else "Scanning storage for high-res media..."
-            val result = repository.scanMediaLibrary(
-                customFolders = customFolders,
-                onProgress = { scanned, current ->
-                    _scanProgress.value = ScanProgressState(isScanning = true, filesScanned = scanned, currentFile = current)
+    fun addSafTreeUri(uriString: String) {
+        if (uriString.isBlank()) return
+        val updated = (_safTreeUris.value + uriString).distinct().sorted()
+        _safTreeUris.value = updated
+        prefs.edit().putStringSet("saf_tree_uris", updated.toSet()).apply()
+    }
+
+    fun removeSafTreeUri(uriString: String) {
+        val updated = _safTreeUris.value.filter { it != uriString }
+        _safTreeUris.value = updated
+        prefs.edit().putStringSet("saf_tree_uris", updated.toSet()).apply()
+    }
+
+    private fun resumePendingEnrichmentInBackground() {
+        if (activeScanJob?.isActive == true) return
+        activeScanJob = viewModelScope.launch {
+            try {
+                val baseProgress = HybridScanProgress(
+                    isScanning = false,
+                    isBackgroundEnriching = true,
+                    activeStage = ScanStage.METADATA,
+                    discoveryStatus = StageStatus.DONE,
+                    indexingStatus = StageStatus.DONE
+                )
+                repository.runPendingEnrichment(initialProgress = baseProgress) { p ->
+                    _hybridScanProgress.value = p
+                    _scanProgress.value = ScanProgressState(
+                        isScanning = p.isScanning || p.isBackgroundEnriching,
+                        filesScanned = maxOf(p.metadataProcessed, p.discoveredCount),
+                        currentFile = p.currentDetail
+                    )
                 }
-            )
-            _lastScanResult.value = result
-            _isScanning.value = false
-            _scanProgress.value = ScanProgressState(isScanning = false, filesScanned = result.totalDiscovered, currentFile = "Completed")
-            _scanBannerText.value = "Indexed ${result.totalDiscovered} files • ${result.duplicatesSkipped} duplicates skipped • ${result.ghostFilesPruned} ghost files pruned (${result.scanDurationMs}ms)"
+            } catch (_: CancellationException) {
+            } catch (_: Exception) {}
         }
+    }
+
+    fun startMediaScan(
+        customFolders: List<String>? = null,
+        safTreeUris: List<String> = emptyList()
+    ) {
+        activeScanJob?.cancel()
+        activeScanJob = viewModelScope.launch {
+            val totalStartMs = System.currentTimeMillis()
+            val isScoped = !customFolders.isNullOrEmpty() || safTreeUris.isNotEmpty()
+            _isScanning.value = true
+            _scanProgress.value = ScanProgressState(
+                isScanning = true,
+                filesScanned = 0,
+                currentFile = if (isScoped) "Scanning selected folder(s)..." else "Querying MediaStore..."
+            )
+            _hybridScanProgress.value = HybridScanProgress(
+                isScanning = true,
+                activeStage = ScanStage.DISCOVERY,
+                discoveryStatus = StageStatus.RUNNING,
+                currentDetail = if (isScoped) "Scanning selected folder(s)..." else "Querying MediaStore..."
+            )
+            _scanBannerText.value = if (isScoped) "Discovering audio in selected folder(s)..." else "Discovering high-res library..."
+
+            try {
+                // Stage A + Stage B: Rapid discovery & bulk Room indexing (library usable immediately afterward)
+                val discIdx = repository.discoverAndIndexLibrary(
+                    customFolders = customFolders,
+                    safTreeUris = safTreeUris,
+                    requireStoragePermissionCheck = !isScoped,
+                    onHybridProgress = { p ->
+                        _hybridScanProgress.value = p
+                        _scanProgress.value = ScanProgressState(
+                            isScanning = true,
+                            filesScanned = p.discoveredCount,
+                            currentFile = p.currentDetail
+                        )
+                    }
+                )
+
+                if (discIdx.permissionMissing) {
+                    _isScanning.value = false
+                    _scanProgress.value = ScanProgressState(
+                        isScanning = false,
+                        filesScanned = 0,
+                        currentFile = "Storage permission required"
+                    )
+                    _scanBannerText.value = "Storage permission missing — grant Audio access to run Full Storage scan"
+                    return@launch
+                }
+
+                // Stage B committed: unlock library browsing/playback immediately while Stages C & D proceed
+                _isScanning.value = false
+                val stageBMs = System.currentTimeMillis() - totalStartMs
+                val dupStr = if (discIdx.duplicatesSkipped > 0) " • ${discIdx.duplicatesSkipped} duplicates skipped" else ""
+                _scanBannerText.value = "Discovered ${discIdx.discoveredCount} (${stageBMs}ms) • ${discIdx.newAdded} new • ${discIdx.alreadyIndexedSkipped} unchanged$dupStr — enriching tags & artwork..."
+
+                val afterStageBProgress = HybridScanProgress(
+                    isScanning = false,
+                    isBackgroundEnriching = true,
+                    isFullyComplete = false,
+                    activeStage = ScanStage.METADATA,
+                    discoveryStatus = StageStatus.DONE,
+                    discoveredCount = discIdx.discoveredCount,
+                    indexingStatus = StageStatus.DONE,
+                    indexedCount = discIdx.newAdded + discIdx.updatedCount + discIdx.ghostFilesPruned,
+                    indexingTotal = discIdx.newAdded + discIdx.updatedCount + discIdx.ghostFilesPruned
+                )
+                _hybridScanProgress.value = afterStageBProgress
+
+                // Stage C + Stage D: Bounded background tag extraction & downsampled artwork thumbnails
+                val enrichTimings = repository.runPendingEnrichment(
+                    initialProgress = afterStageBProgress,
+                    albumIdHintsByUri = discIdx.albumIdHintsByUri,
+                    onHybridProgress = { p ->
+                        _hybridScanProgress.value = p
+                        _scanProgress.value = ScanProgressState(
+                            isScanning = p.isScanning || p.isBackgroundEnriching,
+                            filesScanned = p.discoveredCount,
+                            currentFile = p.currentDetail
+                        )
+                    }
+                )
+
+                val totalWallMs = System.currentTimeMillis() - totalStartMs
+                val finalNew = (discIdx.newAdded - enrichTimings.duplicatesRemoved).coerceAtLeast(0)
+                val totalDups = discIdx.duplicatesSkipped + enrichTimings.duplicatesRemoved
+                val finalResult = ScanResult(
+                    totalDiscovered = discIdx.discoveredCount,
+                    newAdded = finalNew,
+                    duplicatesSkipped = totalDups,
+                    ghostFilesPruned = discIdx.ghostFilesPruned,
+                    scanDurationMs = totalWallMs,
+                    alreadyIndexedSkipped = discIdx.alreadyIndexedSkipped,
+                    updatedCount = discIdx.updatedCount
+                )
+                _lastScanResult.value = finalResult
+                _scanProgress.value = ScanProgressState(
+                    isScanning = false,
+                    filesScanned = finalResult.totalDiscovered,
+                    currentFile = "Completed"
+                )
+                val finalDupSuffix = if (totalDups > 0) " • $totalDups duplicates skipped" else ""
+                val updatedSuffix = if (discIdx.updatedCount > 0) " • ${discIdx.updatedCount} updated" else ""
+                _scanBannerText.value = "Scan complete: ${finalResult.totalDiscovered} tracks • $finalNew new$updatedSuffix • ${finalResult.alreadyIndexedSkipped} unchanged • ${finalResult.ghostFilesPruned} removed$finalDupSuffix (${discIdx.discoveryMs + discIdx.indexingMs}ms discovery, ${totalWallMs}ms total)"
+            } catch (_: CancellationException) {
+                _isScanning.value = false
+                _hybridScanProgress.value = _hybridScanProgress.value.copy(
+                    isScanning = false,
+                    isBackgroundEnriching = false,
+                    activeStage = ScanStage.CANCELLED,
+                    currentDetail = "Scan paused — partial index preserved"
+                )
+                _scanProgress.value = _scanProgress.value.copy(isScanning = false, currentFile = "Cancelled")
+                _scanBannerText.value = "Scan paused — discovered tracks remain saved in library"
+            } catch (t: Throwable) {
+                _isScanning.value = false
+                _hybridScanProgress.value = _hybridScanProgress.value.copy(
+                    isScanning = false,
+                    isBackgroundEnriching = false,
+                    activeStage = ScanStage.ERROR,
+                    errorMessage = t.message ?: "Scan error"
+                )
+                _scanProgress.value = _scanProgress.value.copy(isScanning = false, currentFile = "Error")
+                _scanBannerText.value = "Scan encountered an issue: ${t.message ?: "unknown error"}"
+            }
+        }
+    }
+
+    fun cancelMediaScan() {
+        activeScanJob?.cancel()
     }
 
     fun dismissScanBanner() {
@@ -465,6 +923,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         audioEngine.updateSettings(audioEngine.settings.value.copy(isBitPerfectEnabled = enabled))
     }
 
+    fun toggleRawPcm(enabled: Boolean) {
+        audioEngine.updateSettings(audioEngine.settings.value.copy(isRawPcmEnabled = enabled))
+    }
+
     fun toggleMmapExclusive(enabled: Boolean) {
         audioEngine.updateSettings(audioEngine.settings.value.copy(isMmapExclusiveEnabled = enabled))
     }
@@ -481,9 +943,46 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         audioEngine.updateSettings(audioEngine.settings.value.copy(latencyProfile = profile))
     }
 
+    fun toggleAdaptiveDmaBuffer(enabled: Boolean) = audioEngine.toggleAdaptiveDmaBuffer(enabled)
+
     fun toggleBypassAndroidVolume(enabled: Boolean) {
         audioEngine.updateSettings(audioEngine.settings.value.copy(bypassAndroidVolume = enabled))
     }
+
+    fun setTransferEngineEnabled(enabled: Boolean) {
+        audioEngine.updateSettings(audioEngine.settings.value.copy(isTransferEngineEnabled = enabled))
+    }
+
+    fun setTransferEngineMode(mode: TransferEngineMode) {
+        audioEngine.updateSettings(audioEngine.settings.value.copy(transferEngineMode = mode))
+    }
+
+    fun setAudioRoutingPreference(pref: AudioRoutingPreference) {
+        audioEngine.updateSettings(audioEngine.settings.value.copy(routingPreference = pref))
+    }
+
+    fun setThemeMode(mode: AppThemeMode) = audioEngine.setThemeMode(mode)
+    fun toggleRawCoverArt(enabled: Boolean) = audioEngine.toggleRawCoverArt(enabled)
+    fun toggleStreamLockdown(enabled: Boolean) = audioEngine.toggleStreamLockdown(enabled)
+    fun toggleStreamLockdownMuteAlarms(muteAlarms: Boolean) = audioEngine.toggleStreamLockdownMuteAlarms(muteAlarms)
+    fun refreshStreamLockdownPermission() = audioEngine.refreshStreamLockdownPermission()
+    fun setLyricsAutoMmapSync(enabled: Boolean) = audioEngine.setLyricsAutoMmapSync(enabled)
+    fun adjustLyricsManualOffsetMs(deltaMs: Long) = audioEngine.adjustLyricsManualOffsetMs(deltaMs)
+    fun resetLyricsManualOffset() = audioEngine.resetLyricsManualOffset()
+    fun adjustLyricsFontSizeSp(deltaSp: Float) = audioEngine.adjustLyricsFontSizeSp(deltaSp)
+    fun resetLyricsFontSizeSp() = audioEngine.resetLyricsFontSizeSp()
+    fun toggleNowPlayingSpectrum(enabled: Boolean) = audioEngine.toggleNowPlayingSpectrum(enabled)
+    fun setSpectrumVisualizerStyle(style: com.example.audio.engine.SpectrumVisualizerStyle) =
+        audioEngine.setSpectrumVisualizerStyle(style)
+    fun setSpectrumVisualizerDamping(damping: com.example.audio.engine.SpectrumVisualizerDamping) =
+        audioEngine.setSpectrumVisualizerDamping(damping)
+    fun toggleSpectrumVisualizerShowPeaks(show: Boolean) = audioEngine.toggleSpectrumVisualizerShowPeaks(show)
+
+    fun resetBufferConfiguration() = audioEngine.resetBufferConfiguration()
+    fun resetAudioRoutingPreferences() = audioEngine.resetAudioRoutingPreferences()
+    fun resetTransferEngineConfiguration() = audioEngine.resetTransferEngineConfiguration()
+    fun resetAndroidBypassRequests() = audioEngine.resetAndroidBypassRequests()
+    fun resetAllEngineSettings() = audioEngine.resetAllEngineSettings()
 
     override fun onCleared() {
         super.onCleared()

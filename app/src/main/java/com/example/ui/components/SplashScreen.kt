@@ -19,6 +19,8 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Text
@@ -41,10 +43,8 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
-import com.example.ui.theme.ElectricCyan
-import com.example.ui.theme.NoirPitchBlack
+import com.example.ui.theme.AurisColors
 import com.example.ui.theme.PlusJakartaSans
-import com.example.ui.theme.TextPrimary
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.math.cos
@@ -65,6 +65,7 @@ fun SplashScreen(
     onSplashFinished: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val palette = AurisColors
     // 5-second choreographed cinematic splash
     val brushAlpha = remember { Animatable(0f) }
     val brushScale = remember { Animatable(0.85f) }
@@ -72,18 +73,28 @@ fun SplashScreen(
     val coalesceProgress = remember { Animatable(0f) }
     val wordmarkAlpha = remember { Animatable(0f) }
 
-    // Particle field
-    val particles = remember {
+    // Particle field adapted cleanly for Dark Noir and Daylight Glass themes
+    val particles = remember(palette.isDark) {
         val list = mutableListOf<SparkleParticle>()
-        val colors = listOf(
-            Color(0xFF00D9F5), // Electric Cyan
-            Color(0xFF287BFF), // Aurora Blue
-            Color(0xFF873CFF), // Electric Violet
-            Color(0xFFE2E8F0), // Platinum silver
-            Color(0xFF38BDF8)
-        )
+        val colors = if (palette.isDark) {
+            listOf(
+                Color(0xFF00D9F5),
+                Color(0xFF287BFF),
+                Color(0xFF873CFF),
+                Color(0xFFE2E8F0),
+                Color(0xFF38BDF8)
+            )
+        } else {
+            listOf(
+                Color(0xFF008CA8),
+                Color(0xFF287BFF),
+                Color(0xFF6D28D9),
+                Color(0xFF0F172A),
+                Color(0xFF0284C7)
+            )
+        }
         val rnd = Random(42)
-        val wordPositions = listOf(-100f, -50f, 0f, 50f, 100f) // positions for A, U, R, I, S
+        val wordPositions = listOf(-100f, -50f, 0f, 50f, 100f)
         for (i in 0 until 90) {
             val angle = rnd.nextFloat() * 2f * Math.PI.toFloat()
             val maxR = 140f + rnd.nextFloat() * 160f
@@ -98,40 +109,21 @@ fun SplashScreen(
     }
 
     LaunchedEffect(Unit) {
-        // 0.0s - 1.2s: Brush 'A' fades in and scales gently
-        launch {
-            brushAlpha.animateTo(1f, tween(1100, easing = FastOutSlowInEasing))
-        }
-        launch {
-            brushScale.animateTo(1.05f, tween(1200, easing = FastOutSlowInEasing))
-        }
-
+        launch { brushAlpha.animateTo(1f, tween(1100, easing = FastOutSlowInEasing)) }
+        launch { brushScale.animateTo(1.05f, tween(1200, easing = FastOutSlowInEasing)) }
         delay(1200)
-
-        // 1.2s - 2.8s: Glitter particles scatter outward from 'A'
-        launch {
-            explosionProgress.animateTo(1f, tween(1600, easing = FastOutSlowInEasing))
-        }
-
+        launch { explosionProgress.animateTo(1f, tween(1600, easing = FastOutSlowInEasing)) }
         delay(1600)
-
-        // 2.8s - 4.2s: Particles coalesce into 'AURIS' wordmark, brush fades gracefully
-        launch {
-            brushAlpha.animateTo(0.2f, tween(800, easing = LinearEasing))
-        }
-        launch {
-            coalesceProgress.animateTo(1f, tween(1400, easing = FastOutSlowInEasing))
-        }
+        launch { brushAlpha.animateTo(0.2f, tween(800, easing = LinearEasing)) }
+        launch { coalesceProgress.animateTo(1f, tween(1400, easing = FastOutSlowInEasing)) }
         launch {
             delay(400)
             wordmarkAlpha.animateTo(1f, tween(1000, easing = FastOutSlowInEasing))
         }
-
-        delay(2200) // Reaches ~5.0 seconds total hold
+        delay(2200)
         onSplashFinished()
     }
 
-    // Ambient background subtle pulse
     val infiniteTransition = rememberInfiniteTransition(label = "aurora_ambient")
     val pulse by infiniteTransition.animateFloat(
         initialValue = 0.8f,
@@ -146,24 +138,23 @@ fun SplashScreen(
     Box(
         modifier = modifier
             .fillMaxSize()
-            .background(NoirPitchBlack)
+            .background(palette.pitchBlack)
             .clickable(
                 interactionSource = remember { MutableInteractionSource() },
                 indication = null
-            ) { onSplashFinished() } // Allow instantaneous skip on tap
+            ) { onSplashFinished() }
             .testTag("auris_splash_screen"),
         contentAlignment = Alignment.Center
     ) {
-        // Ambient Aurora background aura
         Box(
             modifier = Modifier
                 .size(380.dp)
                 .scale(pulse)
-                .alpha(0.16f)
+                .alpha(if (palette.isDark) 0.16f else 0.22f)
                 .background(
                     brush = Brush.radialGradient(
                         colors = listOf(
-                            ElectricCyan,
+                            palette.electricCyan,
                             Color(0xFF287BFF),
                             Color(0xFF873CFF),
                             Color.Transparent
@@ -173,7 +164,6 @@ fun SplashScreen(
                 )
         )
 
-        // Canvas for the scatter & coalesce glittering particles
         Canvas(modifier = Modifier.size(360.dp)) {
             val center = Offset(size.width / 2f, size.height / 2f)
             val exp = explosionProgress.value
@@ -187,7 +177,6 @@ fun SplashScreen(
                 val wordCenterX = center.x + p.targetWordOffsetX
                 val wordCenterY = center.y + 110f + p.targetWordOffsetY
 
-                // Interpolate from outward scatter to assembled word position
                 val currentX = startX + (wordCenterX - startX) * coal
                 val currentY = startY + (wordCenterY - startY) * coal
 
@@ -206,10 +195,12 @@ fun SplashScreen(
         }
 
         Column(
+            modifier = Modifier
+                .safeDrawingPadding()
+                .padding(horizontal = 24.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.Center
         ) {
-            // Showcased Auris Music Logo directly floating with no enclosing square (enlarged)
             Box(
                 modifier = Modifier
                     .size(200.dp)
@@ -227,10 +218,9 @@ fun SplashScreen(
 
             Spacer(modifier = Modifier.height(28.dp))
 
-            // Coalesced Minimal Wordmark: 'A U R I S' (No progress bar, no tagline)
             Text(
                 text = "A U R I S",
-                color = TextPrimary,
+                color = palette.textPrimary,
                 fontSize = 26.sp,
                 fontWeight = FontWeight.Bold,
                 fontFamily = PlusJakartaSans,

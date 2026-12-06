@@ -1,16 +1,111 @@
 cmake_minimum_required(VERSION 3.22.1)
-project(auris_aaudio LANGUAGES CXX)
+project(auris_aaudio LANGUAGES C CXX)
+
+set(CMAKE_C_STANDARD 11)
+set(CMAKE_C_STANDARD_REQUIRED ON)
+set(CMAKE_C_EXTENSIONS ON)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
+set(SAF_DIR ${CMAKE_CURRENT_SOURCE_DIR}/third_party/saf)
+set(SAF_BLAS_DIR ${CMAKE_CURRENT_SOURCE_DIR}/third_party/saf_blas)
+set(EIGEN_DIR ${CMAKE_CURRENT_SOURCE_DIR}/third_party/eigen)
+
+# Clean ISC / BSD-3-Clause / Zlib SAF modules ONLY (NO GPLv2 saf_tracker / saf_hades)
+set(SAF_SOURCES
+    ${SAF_DIR}/framework/modules/saf_cdf4sap/saf_cdf4sap.c
+    ${SAF_DIR}/framework/modules/saf_hoa/saf_hoa.c
+    ${SAF_DIR}/framework/modules/saf_hoa/saf_hoa_internal.c
+    ${SAF_DIR}/framework/modules/saf_hrir/saf_default_hrirs.c
+    ${SAF_DIR}/framework/modules/saf_hrir/saf_hrir.c
+    ${SAF_DIR}/framework/modules/saf_reverb/saf_reverb.c
+    ${SAF_DIR}/framework/modules/saf_reverb/saf_reverb_internal.c
+    ${SAF_DIR}/framework/modules/saf_sh/saf_sh.c
+    ${SAF_DIR}/framework/modules/saf_sh/saf_sh_internal.c
+    ${SAF_DIR}/framework/modules/saf_sofa_reader/saf_sofa_reader.c
+    ${SAF_DIR}/framework/modules/saf_sofa_reader/libmysofa/mysofa.c
+    ${SAF_DIR}/framework/modules/saf_sofa_reader/libmysofa/internal/hdf_dataobject.c
+    ${SAF_DIR}/framework/modules/saf_sofa_reader/libmysofa/internal/hdf_fractalhead.c
+    ${SAF_DIR}/framework/modules/saf_sofa_reader/libmysofa/internal/hdf_reader.c
+    ${SAF_DIR}/framework/modules/saf_sofa_reader/libmysofa/internal/kdtree.c
+    ${SAF_DIR}/framework/modules/saf_sofa_reader/libmysofa/internal/mysofa_internal.c
+    ${SAF_DIR}/framework/modules/saf_utilities/saf_utility_bessel.c
+    ${SAF_DIR}/framework/modules/saf_utilities/saf_utility_complex.c
+    ${SAF_DIR}/framework/modules/saf_utilities/saf_utility_decor.c
+    ${SAF_DIR}/framework/modules/saf_utilities/saf_utility_dvf.c
+    ${SAF_DIR}/framework/modules/saf_utilities/saf_utility_fft.c
+    ${SAF_DIR}/framework/modules/saf_utilities/saf_utility_filters.c
+    ${SAF_DIR}/framework/modules/saf_utilities/saf_utility_geometry.c
+    ${SAF_DIR}/framework/modules/saf_utilities/saf_utility_latticeCoeffs.c
+    ${SAF_DIR}/framework/modules/saf_utilities/saf_utility_loudspeaker_presets.c
+    ${SAF_DIR}/framework/modules/saf_utilities/saf_utility_matrixConv.c
+    ${SAF_DIR}/framework/modules/saf_utilities/saf_utility_misc.c
+    ${SAF_DIR}/framework/modules/saf_utilities/saf_utility_pitch.c
+    ${SAF_DIR}/framework/modules/saf_utilities/saf_utility_qmf.c
+    ${SAF_DIR}/framework/modules/saf_utilities/saf_utility_sensorarray_presets.c
+    ${SAF_DIR}/framework/modules/saf_utilities/saf_utility_sort.c
+    ${SAF_DIR}/framework/modules/saf_utilities/saf_utility_veclib.c
+    ${SAF_DIR}/framework/modules/saf_vbap/saf_vbap.c
+    ${SAF_DIR}/framework/modules/saf_vbap/saf_vbap_internal.c
+    ${SAF_DIR}/framework/resources/afSTFT/afSTFT_internal.c
+    ${SAF_DIR}/framework/resources/afSTFT/afSTFTlib.c
+    ${SAF_DIR}/framework/resources/convhull_3d/convhull_3d.c
+    ${SAF_DIR}/framework/resources/kissFFT/kiss_fft.c
+    ${SAF_DIR}/framework/resources/kissFFT/kiss_fftr.c
+    ${SAF_DIR}/framework/resources/md_malloc/md_malloc.c
+    ${SAF_DIR}/framework/resources/speex_resampler/resample.c
+    ${SAF_DIR}/framework/resources/zlib/adler32.c
+    ${SAF_DIR}/framework/resources/zlib/compress.c
+    ${SAF_DIR}/framework/resources/zlib/crc32.c
+    ${SAF_DIR}/framework/resources/zlib/deflate.c
+    ${SAF_DIR}/framework/resources/zlib/infback.c
+    ${SAF_DIR}/framework/resources/zlib/inffast.c
+    ${SAF_DIR}/framework/resources/zlib/inflate.c
+    ${SAF_DIR}/framework/resources/zlib/inftrees.c
+    ${SAF_DIR}/framework/resources/zlib/trees.c
+    ${SAF_DIR}/framework/resources/zlib/uncompr.c
+    ${SAF_DIR}/framework/resources/zlib/zutil.c
+    ${SAF_BLAS_DIR}/auris_blas_lapacke.cpp
+)
+
+add_library(auris_saf_core STATIC ${SAF_SOURCES})
+
+target_include_directories(auris_saf_core PUBLIC
+    ${SAF_DIR}/framework/include
+    ${SAF_BLAS_DIR}/include
+    ${EIGEN_DIR}
+)
+
+target_compile_definitions(auris_saf_core PUBLIC
+    SAF_USE_OPEN_BLAS_AND_LAPACKE
+    SAF_ENABLE_SOFA_READER_MODULE
+    _GNU_SOURCE
+)
+
+target_compile_options(auris_saf_core PRIVATE
+    -O3
+    -w
+)
+
 add_library(auris_aaudio SHARED
     aaudio_jni.cpp
+    ande_jni.cpp
     AurisAAudioEngine.cpp
+    AurisFirConvolver.cpp
+    AurisNativeDecoder.cpp
+    AurisPcmSimd.cpp
+    AurisSofaReader.cpp
+    AurisSpatialEngine.cpp
+    AurisWavPcmReader.cpp
+    SpectralAnalyzer.cpp
 )
 
 target_include_directories(auris_aaudio PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}
+    ${SAF_DIR}/framework/resources/kissFFT
+    ${SAF_DIR}/framework/resources/speex_resampler
+    ${SAF_DIR}/framework/resources/zlib
 )
 
 target_compile_options(auris_aaudio PRIVATE
@@ -22,9 +117,14 @@ target_compile_options(auris_aaudio PRIVATE
 
 find_library(log-lib log)
 find_library(aaudio-lib aaudio)
+find_library(mediandk-lib mediandk)
+find_library(m-lib m)
 
 target_link_libraries(auris_aaudio
+    auris_saf_core
     ${aaudio-lib}
+    ${mediandk-lib}
     ${log-lib}
+    ${m-lib}
     dl
 )

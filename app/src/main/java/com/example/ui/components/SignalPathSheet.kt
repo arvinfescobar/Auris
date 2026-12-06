@@ -2,16 +2,27 @@ package com.example.ui.components
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.union
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -23,7 +34,6 @@ import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.Memory
 import androidx.compose.material.icons.filled.Speaker
 import androidx.compose.material.icons.filled.Tune
-import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -39,42 +49,43 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.audio.engine.AudioEngineDiagnostics
+import com.example.audio.engine.PlaybackBadgeTone
+import com.example.audio.engine.PlaybackStatusPresentation
 import com.example.audio.engine.SignalPathInfo
-import com.example.ui.theme.BitPerfectEmerald
-import com.example.ui.theme.ElectricCyan
-import com.example.ui.theme.GlassBorder
-import com.example.ui.theme.NoirElevatedSurface
-import com.example.ui.theme.NoirInteractiveSurface
-import com.example.ui.theme.NoirPitchBlack
-import com.example.ui.theme.NoirSecondarySurface
+import com.example.ui.theme.AurisColors
 import com.example.ui.theme.PlusJakartaSans
-import com.example.ui.theme.TextPrimary
-import com.example.ui.theme.TextSecondary
-import com.example.ui.theme.TextTertiary
-import com.example.ui.theme.TubeAmber
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun SignalPathSheet(
     signalPath: SignalPathInfo,
     diagnostics: AudioEngineDiagnostics = AudioEngineDiagnostics(),
+    statusPresentation: PlaybackStatusPresentation? = null,
+    onOpenDeviceCapabilities: (() -> Unit)? = null,
     onDismiss: () -> Unit
 ) {
+    val palette = AurisColors
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-        containerColor = NoirElevatedSurface,
+        containerColor = palette.elevatedSurface,
+        contentColor = palette.textPrimary,
+        dragHandle = null,
         shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
         tonalElevation = 12.dp,
-        modifier = Modifier.testTag("signal_path_sheet")
+        modifier = Modifier
+            .windowInsetsPadding(WindowInsets.statusBars.union(WindowInsets.displayCutout).only(WindowInsetsSides.Top))
+            .testTag("signal_path_sheet")
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 20.dp, vertical = 10.dp)
+                .navigationBarsPadding()
+                .padding(horizontal = 20.dp, vertical = 14.dp)
                 .verticalScroll(rememberScrollState())
         ) {
             // Header
@@ -83,33 +94,51 @@ fun SignalPathSheet(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Column {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .padding(end = 8.dp)
+                ) {
+                    FlowRow(
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         Text(
                             text = "AUDIO SIGNAL PATH",
-                            color = TextPrimary,
+                            color = palette.textPrimary,
                             fontSize = 16.sp,
                             fontWeight = FontWeight.Bold,
                             fontFamily = PlusJakartaSans,
                             letterSpacing = 1.2.sp
                         )
+                        val headerBadgeText = statusPresentation?.badgeText ?: signalPath.transportBadge
+                        val headerBadgeColor = when (statusPresentation?.tone) {
+                            PlaybackBadgeTone.BIT_PERFECT -> palette.bitPerfectEmerald
+                            PlaybackBadgeTone.ACCENT -> palette.electricCyan
+                            PlaybackBadgeTone.TRANSITIONING, PlaybackBadgeTone.WARNING -> palette.tubeAmber
+                            PlaybackBadgeTone.ERROR -> palette.errorRed
+                            PlaybackBadgeTone.NEUTRAL -> palette.textSecondary
+                            null -> if (signalPath.isBitPerfect) palette.bitPerfectEmerald else palette.electricCyan
+                        }
+                        val isBitPerfectBadge = statusPresentation?.tone == PlaybackBadgeTone.BIT_PERFECT ||
+                            (statusPresentation == null && signalPath.isBitPerfect)
                         Box(
                             modifier = Modifier
                                 .clip(RoundedCornerShape(100.dp))
-                                .background(if (signalPath.isBitPerfect) BitPerfectEmerald.copy(alpha = 0.2f) else NoirInteractiveSurface)
+                                .background(
+                                    if (isBitPerfectBadge) palette.bitPerfectEmerald.copy(alpha = 0.2f)
+                                    else palette.interactiveSurface
+                                )
                                 .border(
                                     0.5.dp,
-                                    if (signalPath.isBitPerfect) BitPerfectEmerald else GlassBorder,
+                                    if (isBitPerfectBadge) palette.bitPerfectEmerald else palette.glassBorder,
                                     RoundedCornerShape(100.dp)
                                 )
                                 .padding(horizontal = 8.dp, vertical = 3.dp)
                         ) {
                             Text(
-                                text = signalPath.transportBadge,
-                                color = if (signalPath.isBitPerfect) BitPerfectEmerald else ElectricCyan,
+                                text = headerBadgeText,
+                                color = headerBadgeColor,
                                 fontSize = 9.sp,
                                 fontWeight = FontWeight.Bold,
                                 fontFamily = PlusJakartaSans
@@ -118,7 +147,7 @@ fun SignalPathSheet(
                     }
                     Text(
                         text = "Real-time hardware transport & Direct HAL inspector",
-                        color = TextSecondary,
+                        color = palette.textSecondary,
                         fontSize = 11.5.sp,
                         fontFamily = PlusJakartaSans
                     )
@@ -131,13 +160,13 @@ fun SignalPathSheet(
                     Icon(
                         imageVector = Icons.Default.Close,
                         contentDescription = "Close Signal Path",
-                        tint = TextSecondary
+                        tint = palette.textSecondary
                     )
                 }
             }
 
             Spacer(modifier = Modifier.height(14.dp))
-            HorizontalDivider(color = GlassBorder)
+            HorizontalDivider(color = palette.glassBorder)
             Spacer(modifier = Modifier.height(14.dp))
 
             // Node 1: SOURCE STREAM
@@ -146,7 +175,7 @@ fun SignalPathSheet(
                 stageLabel = "1. SOURCE AUDIO STREAM",
                 title = signalPath.sourceFormat,
                 description = signalPath.sourceSpec,
-                accentColor = ElectricCyan,
+                accentColor = palette.electricCyan,
                 badge = "NATIVE SOURCE"
             )
 
@@ -157,12 +186,13 @@ fun SignalPathSheet(
                 icon = Icons.Default.Memory,
                 stageLabel = "2. ACTIVE AUDIO TRANSPORT",
                 title = signalPath.engineMode,
-                description = if (signalPath.isBitPerfect) {
-                    "Exclusive MMAP Verified • ${signalPath.halStatus}"
-                } else {
-                    "Verified Backend State • ${signalPath.halStatus}"
+                description = when {
+                    signalPath.isUsbBitPerfectVerified -> "Android USB BIT_PERFECT Verified • ${signalPath.halStatus}"
+                    signalPath.isMmapExclusiveVerified -> "Exclusive MMAP Verified • ${signalPath.halStatus}"
+                    signalPath.isBitPerfect -> "Bit-Perfect Transport Verified • ${signalPath.halStatus}"
+                    else -> "Verified Backend State • ${signalPath.halStatus}"
                 },
-                accentColor = if (signalPath.isBitPerfect) BitPerfectEmerald else ElectricCyan,
+                accentColor = if (signalPath.isBitPerfect) palette.bitPerfectEmerald else palette.electricCyan,
                 badge = signalPath.transportBadge
             )
 
@@ -173,8 +203,8 @@ fun SignalPathSheet(
                 icon = Icons.Default.Tune,
                 stageLabel = "3. DIGITAL SIGNAL PROCESSING",
                 title = if (signalPath.dspBypassed) "DSP Bypassed" else "64-Bit Studio DSP",
-                description = signalPath.dspSummary,
-                accentColor = if (signalPath.dspBypassed) BitPerfectEmerald else ElectricCyan,
+                description = "${signalPath.dspSummary}\nInternal Engine: ${signalPath.dspInternalPrecision}",
+                accentColor = if (signalPath.dspBypassed) palette.bitPerfectEmerald else palette.electricCyan,
                 badge = if (signalPath.dspBypassed) "DIRECT PASS" else "ACTIVE DSP"
             )
 
@@ -185,19 +215,19 @@ fun SignalPathSheet(
                 icon = Icons.Default.Speaker,
                 stageLabel = "4. HARDWARE OUTPUT SINK",
                 title = signalPath.outputTarget,
-                description = signalPath.outputSpec,
-                accentColor = ElectricCyan,
+                description = "${signalPath.outputSpec}\nVerified Output: ${signalPath.verifiedOutputFormatSpec}",
+                accentColor = palette.electricCyan,
                 badge = "${signalPath.bufferLatencyMs}ms BURST"
             )
 
             Spacer(modifier = Modifier.height(16.dp))
-            HorizontalDivider(color = GlassBorder)
+            HorizontalDivider(color = palette.glassBorder)
             Spacer(modifier = Modifier.height(14.dp))
 
             // REAL-TIME AUDIO TRUTH AUDIT (VERIFIED)
             Text(
                 text = "REAL-TIME AUDIO TRUTH AUDIT (VERIFIED)",
-                color = ElectricCyan,
+                color = palette.electricCyan,
                 fontSize = 12.sp,
                 fontWeight = FontWeight.Bold,
                 fontFamily = PlusJakartaSans,
@@ -205,7 +235,7 @@ fun SignalPathSheet(
             )
             Text(
                 text = "Hardware metrics live verified at every audio clock cycle. Requesting a path does not guarantee granted status.",
-                color = TextTertiary,
+                color = palette.textTertiary,
                 fontSize = 11.sp,
                 fontFamily = PlusJakartaSans
             )
@@ -213,9 +243,9 @@ fun SignalPathSheet(
             Spacer(modifier = Modifier.height(10.dp))
 
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                // 1. Direct Unresampled PCM Verification
+                // 1. Direct Unmodified PCM Verification
                 TruthAuditCard(
-                    title = "Direct Unresampled PCM",
+                    title = "Direct Unmodified PCM",
                     isVerified = signalPath.isBitPerfectVerified,
                     verifiedBadge = if (signalPath.isBitPerfectVerified) "Verified: True" else "Verified: False",
                     reason = signalPath.bitPerfectAuditReason
@@ -245,17 +275,29 @@ fun SignalPathSheet(
                     reason = signalPath.digitalVolumeAuditReason
                 )
 
-                // 5. External USB-C DAC Notice if Connected
+                // 5. RAW PCM Linear Output
+                TruthAuditCard(
+                    title = "RAW PCM Linear Output",
+                    isVerified = signalPath.isRawPcmVerified,
+                    verifiedBadge = when {
+                        !signalPath.isRawPcmRequested -> "Disabled"
+                        signalPath.isRawPcmVerified -> "Verified: Active"
+                        else -> "Verified: Inactive"
+                    },
+                    reason = signalPath.rawPcmAuditReason
+                )
+
+                // 6. External USB-C DAC Truth Audit if Connected
                 if (signalPath.isUsbAudioConnected && signalPath.usbAudioAuditReason != null) {
                     TruthAuditCard(
-                        title = "External USB-C DAC (Android Direct HAL)",
-                        isVerified = true,
-                        verifiedBadge = "DIRECT (NO USB EXCL)",
+                        title = "External USB-C DAC (AudioMixerAttributes)",
+                        isVerified = signalPath.isUsbBitPerfectVerified,
+                        verifiedBadge = signalPath.usbBitPerfectStatusLabel,
                         reason = signalPath.usbAudioAuditReason
                     )
                 }
 
-                // 6. Bluetooth Notice if Active
+                // 7. Bluetooth Notice if Active
                 if (signalPath.isBluetoothActive && signalPath.bluetoothAuditReason != null) {
                     TruthAuditCard(
                         title = "Bluetooth Wireless Route",
@@ -267,13 +309,13 @@ fun SignalPathSheet(
             }
 
             Spacer(modifier = Modifier.height(16.dp))
-            HorizontalDivider(color = GlassBorder)
+            HorizontalDivider(color = palette.glassBorder)
             Spacer(modifier = Modifier.height(14.dp))
 
             // 8 Independent Runtime Properties & Telemetry Snapshot
             Text(
                 text = "RUNTIME STREAM TELEMETRY",
-                color = ElectricCyan,
+                color = palette.electricCyan,
                 fontSize = 12.sp,
                 fontWeight = FontWeight.Bold,
                 fontFamily = PlusJakartaSans,
@@ -284,42 +326,109 @@ fun SignalPathSheet(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(16.dp))
-                    .background(NoirSecondarySurface)
-                    .border(1.dp, GlassBorder, RoundedCornerShape(16.dp))
+                    .aurisGlassPanel(
+                        shape = RoundedCornerShape(16.dp),
+                        tintColor = palette.secondarySurface,
+                        tintAlpha = if (palette.isDark) 0.58f else 0.68f
+                    )
                     .padding(12.dp),
                 verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 TelemetryKvRow("Audio API", diagnostics.audioApi)
                 TelemetryKvRow("Sharing Mode", "${diagnostics.actualSharingMode} (Req: ${diagnostics.requestedSharingMode})")
                 TelemetryKvRow("MMAP Status", diagnostics.mmapStatus)
+                TelemetryKvRow("RAW PCM", diagnostics.rawPcmStatus)
                 TelemetryKvRow("Performance Mode", diagnostics.performanceMode)
                 TelemetryKvRow("Output Device", diagnostics.actualOutputDevice)
+                TelemetryKvRow("Decoded Format", signalPath.decodedFormatSpec)
+                TelemetryKvRow("DSP Precision", signalPath.dspInternalPrecision)
                 TelemetryKvRow("Audio Format", "${diagnostics.pcmFormat} (${diagnostics.channelCount}ch)")
                 TelemetryKvRow("Sample Rate", diagnostics.sampleRate)
+                TelemetryKvRow("Verified Output", signalPath.verifiedOutputFormatSpec)
+                TelemetryKvRow("SRC & Dithering", signalPath.resamplerAndDitherNote)
                 TelemetryKvRow("DSP Pipeline", signalPath.dspSummary)
+                val firDiag = diagnostics.firDiagnostics
+                TelemetryKvRow(
+                    "FIR Convolution",
+                    "${firDiag.convolutionEngine} (${firDiag.activeFirTaps} active / ${firDiag.maxVerifiedBuiltInTaps} verified max)"
+                )
+                TelemetryKvRow(
+                    "FIR Partitions & Load",
+                    "${firDiag.partitionConfiguration} • ${"%.1f".format(firDiag.processingLoadPercent)}% load • ${"%.2f".format(firDiag.memoryUsageMb)} MB (${firDiag.processingStability})"
+                )
+                if (firDiag.importedIrOriginalSampleCount != null) {
+                    TelemetryKvRow(
+                        "Custom IR Metadata",
+                        "${firDiag.importedIrOriginalSampleCount} samples @ ${firDiag.importedIrSampleRateHz ?: 48000} Hz"
+                    )
+                }
                 TelemetryKvRow("Audio Focus", diagnostics.audioFocusState)
                 TelemetryKvRow("Burst / Buffer", "${diagnostics.framesPerBurst}f burst • ${diagnostics.bufferSizeFrames}/${diagnostics.bufferCapacityFrames}f")
+                TelemetryKvRow(
+                    "Stream Lifecycle",
+                    statusPresentation?.let { "${it.lifecycleLabel} • ${it.badgeText} (${it.detailLabel})" }
+                        ?: diagnostics.streamState
+                )
                 TelemetryKvRow("XRuns / State", "${diagnostics.underrunCount} underruns • ${diagnostics.streamState}")
                 TelemetryKvRow("Error / Recovery", "${diagnostics.errorCodes} • ${diagnostics.recoveryEvents} events")
+                if (diagnostics.usbDacName != "None" || signalPath.isUsbAudioConnected) {
+                    TelemetryKvRow("USB DAC", diagnostics.usbDacName)
+                    TelemetryKvRow("USB Device IDs", diagnostics.usbDeviceIdInfo)
+                    TelemetryKvRow("USB Status", diagnostics.usbBitPerfectStatus)
+                    TelemetryKvRow("Mixer Behavior", "${diagnostics.actualMixerBehavior} (Req: ${diagnostics.requestedMixerBehavior})")
+                    if (!diagnostics.usbFallbackReason.isNullOrBlank()) {
+                        TelemetryKvRow("USB Notice", diagnostics.usbFallbackReason)
+                    }
+                }
             }
 
             Spacer(modifier = Modifier.height(14.dp))
 
             // Technical Specs Row
-            Row(
+            FlowRow(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(18.dp))
-                    .background(NoirSecondarySurface)
-                    .border(1.dp, GlassBorder, RoundedCornerShape(18.dp))
-                    .padding(vertical = 12.dp, horizontal = 8.dp),
-                horizontalArrangement = Arrangement.SpaceEvenly
+                    .aurisGlassPanel(
+                        shape = RoundedCornerShape(18.dp),
+                        tintColor = palette.secondarySurface,
+                        tintAlpha = if (palette.isDark) 0.58f else 0.68f
+                    )
+                    .padding(vertical = 12.dp, horizontal = 10.dp),
+                horizontalArrangement = Arrangement.SpaceEvenly,
+                verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 SpecItem(label = "DYNAMIC RANGE", value = "DR${signalPath.dynamicRange}")
                 SpecItem(label = "BUFFER LATENCY", value = "${signalPath.bufferLatencyMs} ms")
                 SpecItem(label = "TRANSPORT", value = signalPath.transportBadge)
                 SpecItem(label = "SHARING MODE", value = diagnostics.actualSharingMode)
+            }
+
+            if (onOpenDeviceCapabilities != null) {
+                Spacer(modifier = Modifier.height(14.dp))
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .aurisGlassPanel(
+                            shape = RoundedCornerShape(14.dp),
+                            tintColor = palette.electricCyan,
+                            tintAlpha = 0.14f,
+                            borderColor = palette.electricCyan.copy(alpha = 0.45f)
+                        )
+                        .clickable { onOpenDeviceCapabilities() }
+                        .padding(horizontal = 12.dp, vertical = 12.dp)
+                        .testTag("signal_path_inspect_capabilities_button"),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = "INSPECT DEVICE AUDIO CAPABILITIES",
+                        color = palette.electricCyan,
+                        fontSize = 11.5.sp,
+                        fontWeight = FontWeight.Bold,
+                        fontFamily = PlusJakartaSans,
+                        letterSpacing = 0.6.sp,
+                        textAlign = TextAlign.Center
+                    )
+                }
             }
 
             Spacer(modifier = Modifier.height(30.dp))
@@ -329,6 +438,7 @@ fun SignalPathSheet(
 
 @Composable
 private fun TelemetryKvRow(label: String, value: String) {
+    val palette = AurisColors
     Row(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.SpaceBetween,
@@ -336,15 +446,17 @@ private fun TelemetryKvRow(label: String, value: String) {
     ) {
         Text(
             text = label,
-            color = TextTertiary,
+            color = palette.textTertiary,
             fontSize = 11.sp,
             fontWeight = FontWeight.SemiBold,
             fontFamily = PlusJakartaSans,
-            modifier = Modifier.weight(0.38f)
+            modifier = Modifier
+                .weight(0.38f)
+                .padding(end = 8.dp)
         )
         Text(
             text = value,
-            color = TextPrimary,
+            color = palette.textPrimary,
             fontSize = 11.sp,
             fontWeight = FontWeight.Medium,
             fontFamily = PlusJakartaSans,
@@ -353,6 +465,7 @@ private fun TelemetryKvRow(label: String, value: String) {
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun TruthAuditCard(
     title: String,
@@ -360,22 +473,29 @@ private fun TruthAuditCard(
     verifiedBadge: String,
     reason: String
 ) {
-    val accent = if (isVerified) BitPerfectEmerald else Color(0xFFF87171)
+    val palette = AurisColors
+    val accent = if (isVerified) palette.bitPerfectEmerald else palette.errorRed
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(14.dp))
-            .background(NoirSecondarySurface)
-            .border(0.5.dp, if (isVerified) BitPerfectEmerald.copy(alpha = 0.4f) else GlassBorder, RoundedCornerShape(14.dp))
+            .aurisGlassPanel(
+                shape = RoundedCornerShape(14.dp),
+                tintColor = palette.secondarySurface,
+                tintAlpha = if (palette.isDark) 0.58f else 0.68f,
+                accentColor = accent,
+                borderColor = if (isVerified) palette.bitPerfectEmerald.copy(alpha = 0.4f) else palette.glassBorder,
+                borderWidth = 0.75.dp
+            )
             .padding(12.dp)
     ) {
         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Row(
+            FlowRow(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
+                verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 Row(
+                    modifier = Modifier.padding(end = 8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
@@ -387,7 +507,7 @@ private fun TruthAuditCard(
                     )
                     Text(
                         text = title,
-                        color = TextPrimary,
+                        color = palette.textPrimary,
                         fontSize = 12.sp,
                         fontWeight = FontWeight.Bold,
                         fontFamily = PlusJakartaSans
@@ -413,7 +533,7 @@ private fun TruthAuditCard(
 
             Text(
                 text = reason,
-                color = TextSecondary,
+                color = palette.textSecondary,
                 fontSize = 10.5.sp,
                 lineHeight = 14.sp,
                 fontFamily = PlusJakartaSans
@@ -422,6 +542,7 @@ private fun TruthAuditCard(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun SignalNodeCard(
     icon: ImageVector,
@@ -431,12 +552,17 @@ private fun SignalNodeCard(
     accentColor: Color,
     badge: String
 ) {
+    val palette = AurisColors
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(18.dp))
-            .background(NoirSecondarySurface)
-            .border(1.dp, accentColor.copy(alpha = 0.35f), RoundedCornerShape(18.dp))
+            .aurisGlassPanel(
+                shape = RoundedCornerShape(18.dp),
+                tintColor = palette.secondarySurface,
+                tintAlpha = if (palette.isDark) 0.58f else 0.68f,
+                accentColor = accentColor,
+                borderColor = accentColor.copy(alpha = 0.35f)
+            )
             .padding(14.dp)
     ) {
         Row(
@@ -460,18 +586,19 @@ private fun SignalNodeCard(
             }
 
             Column(modifier = Modifier.weight(1f)) {
-                Row(
+                FlowRow(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
                     Text(
                         text = stageLabel,
-                        color = TextTertiary,
+                        color = palette.textTertiary,
                         fontSize = 10.sp,
                         fontWeight = FontWeight.Bold,
                         fontFamily = PlusJakartaSans,
-                        letterSpacing = 0.8.sp
+                        letterSpacing = 0.8.sp,
+                        modifier = Modifier.padding(end = 8.dp)
                     )
 
                     Box(
@@ -494,7 +621,7 @@ private fun SignalNodeCard(
 
                 Text(
                     text = title,
-                    color = TextPrimary,
+                    color = palette.textPrimary,
                     fontSize = 14.sp,
                     fontWeight = FontWeight.Bold,
                     fontFamily = PlusJakartaSans
@@ -502,7 +629,7 @@ private fun SignalNodeCard(
 
                 Text(
                     text = description,
-                    color = TextSecondary,
+                    color = palette.textSecondary,
                     fontSize = 11.5.sp,
                     lineHeight = 15.sp,
                     fontFamily = PlusJakartaSans
@@ -514,6 +641,7 @@ private fun SignalNodeCard(
 
 @Composable
 private fun SignalFlowArrow() {
+    val palette = AurisColors
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -523,7 +651,7 @@ private fun SignalFlowArrow() {
         Icon(
             imageVector = Icons.Default.ArrowDownward,
             contentDescription = null,
-            tint = ElectricCyan.copy(alpha = 0.7f),
+            tint = palette.electricCyan.copy(alpha = 0.7f),
             modifier = Modifier.size(16.dp)
         )
     }
@@ -531,21 +659,27 @@ private fun SignalFlowArrow() {
 
 @Composable
 private fun SpecItem(label: String, value: String) {
-    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+    val palette = AurisColors
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        modifier = Modifier.widthIn(min = 76.dp)
+    ) {
         Text(
             text = label,
-            color = TextTertiary,
+            color = palette.textTertiary,
             fontSize = 9.5.sp,
             fontWeight = FontWeight.SemiBold,
-            fontFamily = PlusJakartaSans
+            fontFamily = PlusJakartaSans,
+            textAlign = TextAlign.Center
         )
         Spacer(modifier = Modifier.height(2.dp))
         Text(
             text = value,
-            color = TextPrimary,
+            color = palette.textPrimary,
             fontSize = 12.sp,
             fontWeight = FontWeight.Bold,
-            fontFamily = PlusJakartaSans
+            fontFamily = PlusJakartaSans,
+            textAlign = TextAlign.Center
         )
     }
 }

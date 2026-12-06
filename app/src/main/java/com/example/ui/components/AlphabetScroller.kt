@@ -15,9 +15,11 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -36,12 +38,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.example.ui.theme.AurisGold
-import com.example.ui.theme.GlassBorder
-import com.example.ui.theme.GlassCardBg
-import com.example.ui.theme.TextWhitePrimary
-import com.example.ui.theme.TextWhiteSecondary
-import com.example.ui.theme.TextWhiteTertiary
+import com.example.ui.theme.AurisColors
 
 @Composable
 fun AlphabetScroller(
@@ -49,6 +46,7 @@ fun AlphabetScroller(
     onLetterSelected: (Char) -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val palette = AurisColors
     var isTouching by remember { mutableStateOf(false) }
     var activeLetter by remember { mutableStateOf<Char?>(null) }
     var scrollerHeight by remember { mutableStateOf(0) }
@@ -56,7 +54,7 @@ fun AlphabetScroller(
     Box(
         modifier = modifier
             .fillMaxHeight()
-            .width(28.dp),
+            .widthIn(min = 28.dp),
         contentAlignment = Alignment.Center
     ) {
         // Floating Magnifier Bubble when scrubbing/tapping
@@ -71,15 +69,15 @@ fun AlphabetScroller(
             Box(
                 modifier = Modifier
                     .size(52.dp)
-                    .shadow(12.dp, CircleShape, spotColor = AurisGold.copy(alpha = 0.5f))
+                    .shadow(12.dp, CircleShape, spotColor = palette.electricCyan.copy(alpha = 0.45f))
                     .clip(CircleShape)
-                    .background(Color(0xE6141722))
-                    .border(1.5.dp, AurisGold, CircleShape),
+                    .background(palette.elevatedSurface.copy(alpha = 0.94f))
+                    .border(1.5.dp, palette.electricCyan, CircleShape),
                 contentAlignment = Alignment.Center
             ) {
                 Text(
                     text = activeLetter?.toString() ?: "",
-                    color = AurisGold,
+                    color = palette.electricCyan,
                     fontSize = 24.sp,
                     fontWeight = FontWeight.Black,
                     fontFamily = FontFamily.Monospace
@@ -91,9 +89,9 @@ fun AlphabetScroller(
         Box(
             modifier = Modifier
                 .clip(RoundedCornerShape(14.dp))
-                .background(Color(0x18FFFFFF))
-                .border(0.5.dp, Color(0x22FFFFFF), RoundedCornerShape(14.dp))
-                .padding(vertical = 4.dp, horizontal = 2.dp)
+                .background(palette.secondarySurface.copy(alpha = 0.85f))
+                .border(0.5.dp, palette.glassBorderSubtle, RoundedCornerShape(14.dp))
+                .padding(vertical = 4.dp, horizontal = 3.dp)
                 .onGloballyPositioned { coordinates ->
                     scrollerHeight = coordinates.size.height
                 }
@@ -137,7 +135,9 @@ fun AlphabetScroller(
                 .testTag("alphabet_scroller_rail")
         ) {
             Column(
-                modifier = Modifier.padding(horizontal = 2.dp),
+                modifier = Modifier
+                    .padding(horizontal = 2.dp)
+                    .verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.SpaceBetween,
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
@@ -145,7 +145,7 @@ fun AlphabetScroller(
                     val isCurrent = activeLetter == char
                     Text(
                         text = char.toString(),
-                        color = if (isCurrent) AurisGold else TextWhiteTertiary,
+                        color = if (isCurrent) palette.electricCyan else palette.textTertiary,
                         fontSize = 8.5.sp,
                         fontWeight = if (isCurrent) FontWeight.Bold else FontWeight.Medium,
                         fontFamily = FontFamily.Monospace

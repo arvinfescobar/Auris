@@ -12,13 +12,24 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -52,18 +63,12 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.BuildConfig
-import com.example.ui.theme.ElectricCyan
-import com.example.ui.theme.GlassBorder
-import com.example.ui.theme.NoirElevatedSurface
-import com.example.ui.theme.NoirPitchBlack
-import com.example.ui.theme.NoirSecondarySurface
+import com.example.ui.theme.AurisColors
 import com.example.ui.theme.PlusJakartaSans
-import com.example.ui.theme.TextPrimary
-import com.example.ui.theme.TextSecondary
-import com.example.ui.theme.TextTertiary
 
 sealed class InfoSheetType {
     object About : InfoSheetType()
@@ -114,12 +119,13 @@ private fun readAppBuildMeta(context: Context): BuildMetaInfo {
 fun InformationAndSupportSection(
     modifier: Modifier = Modifier
 ) {
+    val palette = AurisColors
     var activeSheet by remember { mutableStateOf<InfoSheetType?>(null) }
 
     Column(modifier = modifier.fillMaxWidth()) {
         Text(
             text = "INFORMATION & SUPPORT",
-            color = ElectricCyan,
+            color = palette.electricCyan,
             fontSize = 12.sp,
             fontWeight = FontWeight.Bold,
             fontFamily = PlusJakartaSans,
@@ -130,47 +136,46 @@ fun InformationAndSupportSection(
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(18.dp))
-                .background(NoirElevatedSurface)
-                .border(1.dp, GlassBorder, RoundedCornerShape(18.dp))
+                .aurisGlassPanel(shape = RoundedCornerShape(18.dp))
                 .padding(4.dp)
         ) {
             Column {
                 InfoItemRow(
                     icon = Icons.Default.Info,
                     title = "About Auris",
-                    subtitle = "App identity, dynamic version, build and architecture",
+                    subtitle = "App identity, version, USB DAC & hybrid scanner architecture",
                     onClick = { activeSheet = InfoSheetType.About }
                 )
 
-                HorizontalDivider(color = GlassBorder)
+                HorizontalDivider(color = palette.glassBorder)
 
                 InfoItemRow(
                     icon = Icons.Default.Lock,
                     title = "Privacy Policy",
-                    subtitle = "Zero telemetry, local media access & device permissions",
+                    subtitle = "Zero telemetry, MediaStore/SAF, UAC inspection & gyroscope",
                     onClick = { activeSheet = InfoSheetType.Privacy }
                 )
 
-                HorizontalDivider(color = GlassBorder)
+                HorizontalDivider(color = palette.glassBorder)
 
                 InfoItemRow(
                     icon = Icons.Default.Code,
                     title = "Open-Source Licenses",
-                    subtitle = "AndroidX, Jetpack Compose, Kotlin Coroutines & Room notices",
+                    subtitle = "AndroidX, Compose, Room, SAF v1.3.4, Eigen, libmysofa & KissFFT",
                     onClick = { activeSheet = InfoSheetType.Licenses }
                 )
 
-                HorizontalDivider(color = GlassBorder)
+                HorizontalDivider(color = palette.glassBorder)
 
                 InfoItemRow(
                     icon = Icons.Default.Description,
                     title = "References & Documentations",
-                    subtitle = "Official AAudio, AudioTrack, MediaCodec, Room & Compose docs",
-                    onClick = { activeSheet = InfoSheetType.Documentation }
+                    subtitle = "Android NDK, AAudio, USB Audio / UAC, SAF Spatial Audio, Room & Compose",
+                    onClick = { activeSheet = InfoSheetType.Documentation },
+                    testTag = "info_documentation_row"
                 )
 
-                HorizontalDivider(color = GlassBorder)
+                HorizontalDivider(color = palette.glassBorder)
 
                 InfoItemRow(
                     icon = Icons.AutoMirrored.Filled.Help,
@@ -195,13 +200,16 @@ private fun InfoItemRow(
     icon: ImageVector,
     title: String,
     subtitle: String,
-    onClick: () -> Unit
+    onClick: () -> Unit,
+    testTag: String? = null
 ) {
+    val palette = AurisColors
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .clickable { onClick() }
-            .padding(horizontal = 14.dp, vertical = 12.dp),
+            .padding(horizontal = 14.dp, vertical = 12.dp)
+            .let { if (testTag != null) it.testTag(testTag) else it },
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
     ) {
@@ -213,21 +221,21 @@ private fun InfoItemRow(
             Icon(
                 imageVector = icon,
                 contentDescription = null,
-                tint = ElectricCyan,
+                tint = palette.electricCyan,
                 modifier = Modifier.size(20.dp)
             )
 
-            Column {
+            Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = title,
-                    color = TextPrimary,
+                    color = palette.textPrimary,
                     fontSize = 13.5.sp,
                     fontWeight = FontWeight.SemiBold,
                     fontFamily = PlusJakartaSans
                 )
                 Text(
                     text = subtitle,
-                    color = TextSecondary,
+                    color = palette.textSecondary,
                     fontSize = 11.sp,
                     fontFamily = PlusJakartaSans
                 )
@@ -237,7 +245,7 @@ private fun InfoItemRow(
         Icon(
             imageVector = Icons.Default.ChevronRight,
             contentDescription = null,
-            tint = TextTertiary,
+            tint = palette.textTertiary,
             modifier = Modifier.size(18.dp)
         )
     }
@@ -249,20 +257,25 @@ private fun InfoDetailBottomSheet(
     sheetType: InfoSheetType,
     onDismiss: () -> Unit
 ) {
+    val palette = AurisColors
     val context = LocalContext.current
     val buildMeta = remember(context) { readAppBuildMeta(context) }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-        containerColor = NoirElevatedSurface,
+        containerColor = palette.elevatedSurface,
+        contentColor = palette.textPrimary,
+        dragHandle = null,
         shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
-        tonalElevation = 8.dp
+        tonalElevation = 8.dp,
+        modifier = Modifier.windowInsetsPadding(WindowInsets.statusBars.union(WindowInsets.displayCutout).only(WindowInsetsSides.Top))
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 20.dp, vertical = 12.dp)
+                .navigationBarsPadding()
+                .padding(horizontal = 20.dp, vertical = 14.dp)
                 .verticalScroll(rememberScrollState())
         ) {
             Row(
@@ -278,19 +291,20 @@ private fun InfoDetailBottomSheet(
                         InfoSheetType.Documentation -> "REFERENCES & DOCUMENTATION"
                         InfoSheetType.ContactSupport -> "CONTACT DEVELOPER"
                     },
-                    color = ElectricCyan,
+                    color = palette.electricCyan,
                     fontSize = 13.sp,
                     fontWeight = FontWeight.Bold,
                     fontFamily = PlusJakartaSans,
-                    letterSpacing = 1.sp
+                    letterSpacing = 1.sp,
+                    modifier = Modifier.weight(1f).padding(end = 8.dp)
                 )
 
                 IconButton(onClick = onDismiss) {
-                    Icon(Icons.Default.Close, contentDescription = "Close", tint = TextSecondary)
+                    Icon(Icons.Default.Close, contentDescription = "Close", tint = palette.textSecondary)
                 }
             }
 
-            HorizontalDivider(color = GlassBorder, modifier = Modifier.padding(vertical = 10.dp))
+            HorizontalDivider(color = palette.glassBorder, modifier = Modifier.padding(vertical = 10.dp))
 
             when (sheetType) {
                 InfoSheetType.About -> {
@@ -301,12 +315,16 @@ private fun InfoDetailBottomSheet(
                     InfoDetailRow("Developer", "Arvin Escobar")
                     InfoDetailRow("Platform", "Android (API ${Build.VERSION.SDK_INT})")
                     InfoDetailRow("Architecture", "MVVM • Kotlin Coroutines • Jetpack Compose")
+                    InfoDetailRow("Decode Engine", "ANDE (Direct RIFF/WAVE PCM • NDK MediaCodec • NEON)")
                     InfoDetailRow("Audio Core", "AAudio MMAP Exclusive & AudioTrack Direct HAL")
+                    InfoDetailRow("Spatial Audio", "Native SAF v1.3.4 • Custom SOFA • 3-DOF Gyroscope")
+                    InfoDetailRow("USB Audio", "Android 14+ AudioMixerAttributes & UAC Descriptors")
+                    InfoDetailRow("Library Engine", "4-Stage MediaStore-First + Filesystem / SAF")
 
                     Spacer(modifier = Modifier.height(14.dp))
                     Text(
-                        text = "Description:\nAuris is an offline-first Android music player engineered for clean local playback, direct HAL & Bluetooth A2DP path reporting, 64-bit parametric DSP & 4-stem acoustics processing, and zero cloud telemetry.",
-                        color = TextSecondary,
+                        text = "Description:\nAuris is an offline-first Android music player engineered for unmodified local playback via the Auris Native Decode Engine (ANDE), verified direct HAL, Android 14+ USB DAC bit-perfect mixer routing (AudioMixerAttributes) & UAC descriptor inspection, high-speed 4-stage MediaStore/SAF library scanning, 64-bit parametric DSP, native SAF 3D spatial audio with custom SOFA & local gyroscope head tracking, and zero cloud telemetry.",
+                        color = palette.textSecondary,
                         fontSize = 12.sp,
                         fontFamily = PlusJakartaSans,
                         lineHeight = 18.sp
@@ -316,11 +334,12 @@ private fun InfoDetailBottomSheet(
                 InfoSheetType.Privacy -> {
                     InfoParagraphTitle("Local Storage, Permissions & Zero Telemetry")
                     Text(
-                        text = "1. Local Media Scanning:\nAuris requests READ_MEDIA_AUDIO (or READ_EXTERNAL_STORAGE on Android 12 and below) solely to scan local folders you choose and read embedded metadata and album artwork. Audio files never leave your device.\n\n" +
-                               "2. On-Device Database & Bounded Cache:\nYour indexed library, custom playlists, track bookmarks, and custom DSP presets are stored locally inside an app-private Room SQLite database. Decoded album artwork is cached in a bounded local cache directory and trimmed automatically under system memory pressure.\n\n" +
-                               "3. Background Playback & System Controls:\nFOREGROUND_SERVICE_MEDIA_PLAYBACK, POST_NOTIFICATIONS, WAKE_LOCK, and MODIFY_AUDIO_SETTINGS are used exclusively for gapless playback stability, lockscreen/notification media controls, and active output volume synchronization.\n\n" +
-                               "4. Zero Analytics & Explicit External Links:\nAuris collects zero usage analytics, crash telemetry, or tracking identifiers and makes zero background network requests. External documentation, license links, and the developer GitHub profile open in your browser only when you tap them.",
-                        color = TextSecondary,
+                        text = "1. Hybrid Media Discovery & SAF Folder Access:\nAuris requests READ_MEDIA_AUDIO (or READ_EXTERNAL_STORAGE on Android 12 and below) to query Android's MediaStore audio index, scan unindexed folders (such as .nomedia directories and removable SD cards), and extract embedded tags and cover art. When using Select Folders or importing custom .sofa / FIR files with the system picker, Auris retains read-only persistable Storage Access Framework grants solely for your chosen items. Audio files never leave your device, and cleanup/deduplication only manages database entries—never deleting physical music files.\n\n" +
+                               "2. On-Device Database & Downsampled Artwork Cache:\nYour indexed library, incremental MediaStore checkpoints, custom playlists, track bookmarks, and custom DSP presets are stored locally in an app-private Room SQLite database. Library list thumbnails are downsampled (<= 512px) and Now Playing display artwork is cached at <= 1080px inside a local cache directory and trimmed automatically under system memory pressure.\n\n" +
+                               "3. USB DAC Hardware & Read-Only UAC Descriptor Inspection:\nWhen an external USB DAC is attached, Auris inspects AudioDeviceInfo, AudioMixerAttributes (Android 14+), and read-only UsbManager UAC 1.0/2.0/3.0 descriptors (vendor ID, product ID, sample rates above 192 kHz, and PCM/DSD formats) strictly to verify routing and report genuine hardware capabilities on-device.\n\n" +
+                               "4. Local-Only Head Tracking Sensor Access:\nWhen Head Tracking is explicitly enabled in Studio DSP Spatial Audio, Auris listens to Android's on-device TYPE_ROTATION_VECTOR sensor strictly during active spatial playback to rotate binaural HRIR orientation locally in memory. Zero motion telemetry is recorded or transmitted.\n\n" +
+                               "5. Zero Analytics & Explicit External Links:\nAuris collects zero usage analytics, crash telemetry, or tracking identifiers and makes zero background network requests. External documentation, license links, and the developer GitHub profile open in your browser only when you tap them.",
+                        color = palette.textSecondary,
                         fontSize = 12.5.sp,
                         fontFamily = PlusJakartaSans,
                         lineHeight = 19.sp
@@ -339,7 +358,7 @@ private fun InfoDetailBottomSheet(
                     ClickableReferenceCard(
                         title = "Kotlin Coroutines & Flow",
                         badge = "Apache License 2.0",
-                        subtitle = "Copyright (c) JetBrains s.r.o.\nLicensed under the Apache License, Version 2.0. Powers asynchronous audio playback scheduling, media scanning, and reactive UI state flows.",
+                        subtitle = "Copyright (c) JetBrains s.r.o.\nLicensed under the Apache License, Version 2.0. Powers asynchronous audio playback scheduling, 4-stage media scanning, and reactive UI state flows.",
                         urlLabel = "https://kotlinlang.org/docs/coroutines-overview.html",
                         onClick = { openExternalUrl(context, "https://kotlinlang.org/docs/coroutines-overview.html") }
                     )
@@ -357,10 +376,114 @@ private fun InfoDetailBottomSheet(
                         urlLabel = "https://fonts.google.com/icons",
                         onClick = { openExternalUrl(context, "https://fonts.google.com/icons") }
                     )
+                    ClickableReferenceCard(
+                        title = "Spatial Audio Framework (SAF v1.3.4)",
+                        badge = "ISC / GPLv3 Notice",
+                        subtitle = "Copyright (c) Leo McCormack.\nPowers native C++ binaural HRTF rendering, virtual speaker arrays, Ambisonics spherical harmonic decoding, and room acoustics.",
+                        urlLabel = "https://github.com/leomccormack/Spatial_Audio_Framework",
+                        onClick = { openExternalUrl(context, "https://github.com/leomccormack/Spatial_Audio_Framework") }
+                    )
+                    ClickableReferenceCard(
+                        title = "Eigen Linear Algebra Library (v3.4.0)",
+                        badge = "MPL-2.0",
+                        subtitle = "Copyright (c) Eigen contributors.\nLicensed under the Mozilla Public License 2.0 for real-time matrix math and spherical harmonic rotations.",
+                        urlLabel = "https://eigen.tuxfamily.org",
+                        onClick = { openExternalUrl(context, "https://eigen.tuxfamily.org") }
+                    )
+                    ClickableReferenceCard(
+                        title = "libmysofa (SOFA HRTF Reader)",
+                        badge = "BSD-3-Clause",
+                        subtitle = "Copyright (c) Symonics GmbH.\nLicensed under the 3-Clause BSD License for AES69 SOFA personalized HRTF loading and KD-tree nearest-neighbor lookup.",
+                        urlLabel = "https://github.com/hoene/libmysofa",
+                        onClick = { openExternalUrl(context, "https://github.com/hoene/libmysofa") }
+                    )
+                    ClickableReferenceCard(
+                        title = "zlib Compression Library",
+                        badge = "zlib License",
+                        subtitle = "Copyright (c) Jean-loup Gailly and Mark Adler.\nPermissive zlib license backing HDF5/SOFA chunk decompression.",
+                        urlLabel = "https://zlib.net",
+                        onClick = { openExternalUrl(context, "https://zlib.net") }
+                    )
+                    ClickableReferenceCard(
+                        title = "KissFFT",
+                        badge = "BSD-3-Clause",
+                        subtitle = "Copyright (c) Mark Borgerding.\nLicensed under the 3-Clause BSD License for fast native FFT convolution and STFT Spectral Observatory analysis.",
+                        urlLabel = "https://github.com/mborgerding/kissfft",
+                        onClick = { openExternalUrl(context, "https://github.com/mborgerding/kissfft") }
+                    )
                 }
 
                 InfoSheetType.Documentation -> {
-                    InfoParagraphTitle("Official Technical References")
+                    InfoParagraphTitle("USB Audio & Bit-Perfect References (Android Developers & AOSP)")
+                    ClickableReferenceCard(
+                        title = "Improve Audio Playback (USB Bit-Perfect)",
+                        badge = "Android Developers",
+                        subtitle = "Official Google Android Developer guide for USB DAC audio optimization, AudioMixerAttributes (BIT_PERFECT vs DEFAULT), and AudioTrack mixer routing.",
+                        urlLabel = "https://developer.android.com/media/platform/improve-audio-playback",
+                        onClick = { openExternalUrl(context, "https://developer.android.com/media/platform/improve-audio-playback") }
+                    )
+                    ClickableReferenceCard(
+                        title = "AudioMixerAttributes API Reference",
+                        badge = "Android 14+ (API 34)",
+                        subtitle = "Official API reference defining MIXER_BEHAVIOR_BIT_PERFECT, DEFAULT mixer behaviors, and verified USB DAC output AudioFormat matching.",
+                        urlLabel = "https://developer.android.com/reference/android/media/AudioMixerAttributes",
+                        onClick = { openExternalUrl(context, "https://developer.android.com/reference/android/media/AudioMixerAttributes") }
+                    )
+                    ClickableReferenceCard(
+                        title = "AudioManager (Preferred Mixer & Routing)",
+                        badge = "Android SDK",
+                        subtitle = "Official APIs for setPreferredMixerAttributes, mixer attribute listeners, and active USB audio device routing verification.",
+                        urlLabel = "https://developer.android.com/reference/android/media/AudioManager",
+                        onClick = { openExternalUrl(context, "https://developer.android.com/reference/android/media/AudioManager") }
+                    )
+                    ClickableReferenceCard(
+                        title = "AudioDeviceInfo (USB Endpoint Capabilities)",
+                        badge = "Android SDK",
+                        subtitle = "Official APIs for discovering USB audio peripherals (TYPE_USB_DEVICE / TYPE_USB_HEADSET) and inspecting supported sample rates & PCM encodings.",
+                        urlLabel = "https://developer.android.com/reference/android/media/AudioDeviceInfo",
+                        onClick = { openExternalUrl(context, "https://developer.android.com/reference/android/media/AudioDeviceInfo") }
+                    )
+                    ClickableReferenceCard(
+                        title = "AOSP Preferred Mixer Attributes (HAL)",
+                        badge = "Android Open Source Project",
+                        subtitle = "AOSP USB audio HAL specification explaining hardware mixer attribute negotiation, verification, and fallback behavior.",
+                        urlLabel = "https://source.android.com/docs/core/audio/preferred-mixer-attr",
+                        onClick = { openExternalUrl(context, "https://source.android.com/docs/core/audio/preferred-mixer-attr") }
+                    )
+                    ClickableReferenceCard(
+                        title = "Android USB Host Overview",
+                        badge = "Android Connectivity",
+                        subtitle = "Platform UsbManager and USB Host API used read-only for VID/PID and external USB DAC descriptor inspection alongside AudioDeviceInfo.",
+                        urlLabel = "https://developer.android.com/develop/connectivity/usb/host",
+                        onClick = { openExternalUrl(context, "https://developer.android.com/develop/connectivity/usb/host") }
+                    )
+
+                    Spacer(modifier = Modifier.height(10.dp))
+                    InfoParagraphTitle("Hybrid Media Storage & Library References")
+                    ClickableReferenceCard(
+                        title = "MediaStore Shared Audio Storage",
+                        badge = "Android Storage",
+                        subtitle = "Official MediaStore.Audio.Media API powering Auris' cursor-first discovery, version checks, and GENERATION_MODIFIED incremental delta scans.",
+                        urlLabel = "https://developer.android.com/training/data-storage/shared/media",
+                        onClick = { openExternalUrl(context, "https://developer.android.com/training/data-storage/shared/media") }
+                    )
+                    ClickableReferenceCard(
+                        title = "Storage Access Framework (DocumentsContract)",
+                        badge = "Android Storage",
+                        subtitle = "Official OpenDocumentTree & DocumentsContract cursor APIs powering fast Select Folders traversal with persistable read grants.",
+                        urlLabel = "https://developer.android.com/guide/topics/providers/document-provider",
+                        onClick = { openExternalUrl(context, "https://developer.android.com/guide/topics/providers/document-provider") }
+                    )
+
+                    Spacer(modifier = Modifier.height(10.dp))
+                    InfoParagraphTitle("Audio Core, Persistence & UI References")
+                    ClickableReferenceCard(
+                        title = "Android NDK",
+                        badge = "Integrated • v28.2.13676358",
+                        subtitle = "Native C++17 toolchain compiling ANDE (direct pread() RIFF/RF64 WAV reader, libmediandk decoder worker, ARM64 NEON SIMD PCM kernels via <arm_neon.h>), AAudio MMAP engine, and SAF v1.3.4.",
+                        urlLabel = "https://developer.android.com/ndk",
+                        onClick = { openExternalUrl(context, "https://developer.android.com/ndk") }
+                    )
                     ClickableReferenceCard(
                         title = "AAudio High-Performance Audio",
                         badge = "Android NDK",
@@ -371,7 +494,7 @@ private fun InfoDetailBottomSheet(
                     ClickableReferenceCard(
                         title = "AudioTrack & Direct Output",
                         badge = "Android SDK",
-                        subtitle = "Platform PCM audio output API supporting native sample rates, 16/24/32-bit float encodings, and performance modes.",
+                        subtitle = "Platform PCM audio output API supporting native sample rates, 16/24/32-bit integer & float encodings, and performance modes.",
                         urlLabel = "https://developer.android.com/reference/android/media/AudioTrack",
                         onClick = { openExternalUrl(context, "https://developer.android.com/reference/android/media/AudioTrack") }
                     )
@@ -385,7 +508,7 @@ private fun InfoDetailBottomSheet(
                     ClickableReferenceCard(
                         title = "Room Persistence Library",
                         badge = "Jetpack",
-                        subtitle = "Compile-time verified SQLite queries and reactive Flow streams for local track, playlist, and bookmark persistence.",
+                        subtitle = "Compile-time verified SQLite queries, chunked bulk upserts, and reactive Flow streams for local track, playlist, and bookmark persistence.",
                         urlLabel = "https://developer.android.com/training/data-storage/room",
                         onClick = { openExternalUrl(context, "https://developer.android.com/training/data-storage/room") }
                     )
@@ -396,22 +519,91 @@ private fun InfoDetailBottomSheet(
                         urlLabel = "https://developer.android.com/develop/ui/compose",
                         onClick = { openExternalUrl(context, "https://developer.android.com/develop/ui/compose") }
                     )
+                    ClickableReferenceCard(
+                        title = "Spatial Audio Framework & AES69 SOFA",
+                        badge = "C++ Native DSP",
+                        subtitle = "Reference documentation for SAF v1.3.4 binaural HRTF, Ambisonics (ACN/SN3D), Eigen 3.4.0, libmysofa, and zlib/KissFFT spatial primitives.",
+                        urlLabel = "https://leomccormack.github.io/Spatial_Audio_Framework/",
+                        onClick = { openExternalUrl(context, "https://leomccormack.github.io/Spatial_Audio_Framework/") }
+                    )
 
                     Spacer(modifier = Modifier.height(10.dp))
-                    InfoParagraphTitle("Supported Local Audio Formats")
-                    Text(
-                        text = "FLAC, WAV, MP3, AAC / M4A, OGG Vorbis, and Opus.",
-                        color = TextSecondary,
-                        fontSize = 12.sp,
-                        fontFamily = PlusJakartaSans
+                    InfoParagraphTitle("Supported Local Media Format References")
+                    ClickableReferenceCard(
+                        title = "FLAC (.flac) — Free Lossless Audio Codec",
+                        badge = "Lossless • Hi-Res PCM",
+                        subtitle = "RFC 9639 / Xiph.Org lossless audio codec supporting 16/24/32-bit PCM up to 768 kHz with CRC frame verification, Vorbis Comments, and embedded PICTURE cover art.",
+                        urlLabel = "https://xiph.org/flac/documentation.html",
+                        onClick = { openExternalUrl(context, "https://xiph.org/flac/documentation.html") }
                     )
+                    ClickableReferenceCard(
+                        title = "WAV (.wav) — RIFF WAVE Linear PCM",
+                        badge = "Uncompressed • Studio Master",
+                        subtitle = "Microsoft & IBM RIFF WAVE container storing uncompressed integer (16/24/32-bit) or IEEE float PCM for direct, zero-decode-overhead streaming with RIFF INFO / ID3v2 tags.",
+                        urlLabel = "https://www.loc.gov/preservation/digital/formats/fdd/fdd000001.shtml",
+                        onClick = { openExternalUrl(context, "https://www.loc.gov/preservation/digital/formats/fdd/fdd000001.shtml") }
+                    )
+                    ClickableReferenceCard(
+                        title = "MP3 (.mp3) — MPEG-1/2 Audio Layer III",
+                        badge = "ISO/IEC 11172-3 • Universal",
+                        subtitle = "Perceptual CBR/VBR MPEG Layer III decoding via hardware-accelerated Android MediaCodec with ID3v2 metadata, APIC cover art, USLT/SYLT lyrics, and ReplayGain.",
+                        urlLabel = "https://id3.org/Developer%20Information",
+                        onClick = { openExternalUrl(context, "https://id3.org/Developer%20Information") }
+                    )
+                    ClickableReferenceCard(
+                        title = "AAC (.aac) — Advanced Audio Coding (ADTS)",
+                        badge = "ISO/IEC 14496-3 • Lossy",
+                        subtitle = "Raw ADTS-framed AAC-LC, HE-AAC, and HE-AAC v2 bitstreams decoded smoothly to high-precision linear PCM for Auris Engine routing and Studio DSP processing.",
+                        urlLabel = "https://developer.android.com/media/platform/supported-formats",
+                        onClick = { openExternalUrl(context, "https://developer.android.com/media/platform/supported-formats") }
+                    )
+                    ClickableReferenceCard(
+                        title = "M4A (.m4a) — MPEG-4 Audio (AAC Only)",
+                        badge = "ISO BMFF • AAC-Only",
+                        subtitle = "ISO/IEC 14496-12 MP4 container carrying mp4a (AAC) elementary streams with iTunes-style moov/udta/meta tags and cover art. Apple Lossless (ALAC) inside M4A is excluded.",
+                        urlLabel = "https://developer.android.com/media/platform/supported-formats",
+                        onClick = { openExternalUrl(context, "https://developer.android.com/media/platform/supported-formats") }
+                    )
+                    ClickableReferenceCard(
+                        title = "Ogg Vorbis (.ogg) — Vorbis I Audio",
+                        badge = "Open Lossy • Xiph.Org",
+                        subtitle = "Royalty-free perceptual audio coding encapsulated in Ogg pages, supporting arbitrary sample rates, gapless sample-accurate framing, Vorbis Comments, and METADATA_BLOCK_PICTURE.",
+                        urlLabel = "https://xiph.org/vorbis/doc/",
+                        onClick = { openExternalUrl(context, "https://xiph.org/vorbis/doc/") }
+                    )
+                    ClickableReferenceCard(
+                        title = "Opus (.opus) — IETF Opus Interactive Codec",
+                        badge = "RFC 6716 / 7845 • 48 kHz",
+                        subtitle = "IETF standardized hybrid SILK/CELT codec in Ogg Opus containers (RFC 7845), natively outputting 48 kHz master PCM with pre-skip trimming and embedded Vorbis Comment cover art.",
+                        urlLabel = "https://opus-codec.org/docs/",
+                        onClick = { openExternalUrl(context, "https://opus-codec.org/docs/") }
+                    )
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = 6.dp)
+                            .aurisGlassPanel(
+                                shape = RoundedCornerShape(12.dp),
+                                tintColor = palette.secondarySurface,
+                                tintAlpha = if (palette.isDark) 0.56f else 0.66f
+                            )
+                            .padding(12.dp)
+                    ) {
+                        Text(
+                            text = "Excluded Proprietary Formats: Apple Lossless (ALAC / .alac, plus M4A files wrapping an 'alac' codec atom) and AIFF (.aif / .aiff) are intentionally excluded during library scanning and playback.",
+                            color = palette.textTertiary,
+                            fontSize = 11.sp,
+                            lineHeight = 16.sp,
+                            fontFamily = PlusJakartaSans
+                        )
+                    }
                 }
 
                 InfoSheetType.ContactSupport -> {
                     InfoParagraphTitle("Direct Support and Bug Reporting")
                     Text(
                         text = "For questions, feedback, feature suggestions, or bug reports, you can contact the developer through GitHub.",
-                        color = TextSecondary,
+                        color = palette.textSecondary,
                         fontSize = 12.5.sp,
                         fontFamily = PlusJakartaSans,
                         lineHeight = 19.sp
@@ -422,29 +614,31 @@ private fun InfoDetailBottomSheet(
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clip(RoundedCornerShape(14.dp))
-                            .background(NoirSecondarySurface)
-                            .border(1.dp, GlassBorder, RoundedCornerShape(14.dp))
+                            .aurisGlassPanel(
+                                shape = RoundedCornerShape(16.dp),
+                                tintColor = palette.secondarySurface,
+                                tintAlpha = if (palette.isDark) 0.58f else 0.68f
+                            )
                             .padding(14.dp)
                     ) {
                         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                             Text(
                                 text = "Developer",
-                                color = TextTertiary,
+                                color = palette.textTertiary,
                                 fontSize = 10.5.sp,
                                 fontWeight = FontWeight.SemiBold,
                                 fontFamily = PlusJakartaSans
                             )
                             Text(
                                 text = "Arvin Escobar",
-                                color = TextPrimary,
+                                color = palette.textPrimary,
                                 fontSize = 14.sp,
                                 fontWeight = FontWeight.Bold,
                                 fontFamily = PlusJakartaSans
                             )
                             Text(
                                 text = "https://github.com/arvinfescobar",
-                                color = ElectricCyan,
+                                color = palette.electricCyan,
                                 fontSize = 12.sp,
                                 fontWeight = FontWeight.Medium,
                                 fontFamily = PlusJakartaSans
@@ -458,22 +652,23 @@ private fun InfoDetailBottomSheet(
                         onClick = {
                             openExternalUrl(context, "https://github.com/arvinfescobar")
                         },
-                        colors = ButtonDefaults.buttonColors(containerColor = ElectricCyan),
+                        colors = ButtonDefaults.buttonColors(containerColor = palette.electricCyan),
                         shape = RoundedCornerShape(14.dp),
                         modifier = Modifier
                             .fillMaxWidth()
+                            .heightIn(min = 48.dp)
                             .testTag("contact_developer_github_btn")
                     ) {
                         Icon(
                             imageVector = Icons.AutoMirrored.Filled.OpenInNew,
                             contentDescription = null,
-                            tint = NoirPitchBlack,
+                            tint = palette.accentOnPrimary,
                             modifier = Modifier.size(16.dp)
                         )
                         Spacer(modifier = Modifier.width(8.dp))
                         Text(
                             text = "Open Developer GitHub",
-                            color = NoirPitchBlack,
+                            color = palette.accentOnPrimary,
                             fontSize = 13.sp,
                             fontWeight = FontWeight.Bold,
                             fontFamily = PlusJakartaSans
@@ -500,9 +695,10 @@ private fun openExternalUrl(context: Context, url: String) {
 
 @Composable
 private fun InfoParagraphTitle(title: String) {
+    val palette = AurisColors
     Text(
         text = title,
-        color = TextPrimary,
+        color = palette.textPrimary,
         fontSize = 13.sp,
         fontWeight = FontWeight.Bold,
         fontFamily = PlusJakartaSans,
@@ -512,24 +708,34 @@ private fun InfoParagraphTitle(title: String) {
 
 @Composable
 private fun InfoDetailRow(label: String, value: String) {
+    val palette = AurisColors
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .padding(vertical = 3.dp),
         horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically
+        verticalAlignment = Alignment.Top
     ) {
-        Text(text = label, color = TextSecondary, fontSize = 12.sp, fontFamily = PlusJakartaSans)
+        Text(
+            text = label,
+            color = palette.textSecondary,
+            fontSize = 12.sp,
+            fontFamily = PlusJakartaSans,
+            modifier = Modifier.weight(0.38f).padding(end = 8.dp)
+        )
         Text(
             text = value,
-            color = TextPrimary,
+            color = palette.textPrimary,
             fontSize = 12.sp,
             fontWeight = FontWeight.SemiBold,
-            fontFamily = PlusJakartaSans
+            fontFamily = PlusJakartaSans,
+            textAlign = TextAlign.End,
+            modifier = Modifier.weight(0.62f)
         )
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun ClickableReferenceCard(
     title: String,
@@ -538,41 +744,56 @@ private fun ClickableReferenceCard(
     urlLabel: String,
     onClick: () -> Unit
 ) {
+    val palette = AurisColors
     Box(
         modifier = Modifier
             .fillMaxWidth()
             .padding(vertical = 4.dp)
-            .clip(RoundedCornerShape(12.dp))
-            .background(NoirSecondarySurface)
-            .border(1.dp, GlassBorder, RoundedCornerShape(12.dp))
+            .aurisGlassPanel(
+                shape = RoundedCornerShape(14.dp),
+                tintColor = palette.secondarySurface,
+                tintAlpha = if (palette.isDark) 0.58f else 0.68f
+            )
             .clickable { onClick() }
             .padding(12.dp)
     ) {
-        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Row(
+        Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+            FlowRow(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
+                verticalArrangement = Arrangement.spacedBy(4.dp)
             ) {
                 Text(
                     text = title,
-                    color = ElectricCyan,
+                    color = palette.electricCyan,
                     fontSize = 12.5.sp,
                     fontWeight = FontWeight.Bold,
                     fontFamily = PlusJakartaSans,
-                    modifier = Modifier.weight(1f)
+                    modifier = Modifier.padding(end = 8.dp)
                 )
-                Spacer(modifier = Modifier.width(8.dp))
-                Text(
-                    text = badge,
-                    color = TextTertiary,
-                    fontSize = 10.sp,
-                    fontFamily = PlusJakartaSans
-                )
+                Box(
+                    modifier = Modifier
+                        .aurisGlassPanel(
+                            shape = RoundedCornerShape(100.dp),
+                            tintColor = palette.electricCyan,
+                            tintAlpha = 0.12f,
+                            borderColor = palette.glassBorder,
+                            borderWidth = 0.75.dp
+                        )
+                        .padding(horizontal = 8.dp, vertical = 2.dp)
+                ) {
+                    Text(
+                        text = badge,
+                        color = palette.textSecondary,
+                        fontSize = 9.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        fontFamily = PlusJakartaSans
+                    )
+                }
             }
             Text(
                 text = subtitle,
-                color = TextSecondary,
+                color = palette.textSecondary,
                 fontSize = 11.sp,
                 fontFamily = PlusJakartaSans,
                 lineHeight = 16.sp
@@ -584,7 +805,7 @@ private fun ClickableReferenceCard(
             ) {
                 Text(
                     text = urlLabel,
-                    color = ElectricCyan.copy(alpha = 0.85f),
+                    color = palette.electricCyan.copy(alpha = 0.85f),
                     fontSize = 10.5.sp,
                     fontWeight = FontWeight.Medium,
                     fontFamily = PlusJakartaSans,
@@ -593,7 +814,7 @@ private fun ClickableReferenceCard(
                 Icon(
                     imageVector = Icons.AutoMirrored.Filled.OpenInNew,
                     contentDescription = "Open link",
-                    tint = ElectricCyan,
+                    tint = palette.electricCyan,
                     modifier = Modifier.size(13.dp)
                 )
             }

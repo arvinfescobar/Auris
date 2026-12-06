@@ -1,43 +1,41 @@
 package com.example.ui.screens
 
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.Bookmark
-import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.Equalizer
-import androidx.compose.material.icons.filled.GraphicEq
-import androidx.compose.material.icons.filled.Headphones
+import androidx.compose.material.icons.filled.ExpandLess
+import androidx.compose.material.icons.filled.ExpandMore
+import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.MenuBook
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Tune
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Switch
@@ -45,6 +43,7 @@ import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -54,430 +53,293 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.audio.analysis.SpectralConfig
+import com.example.audio.analysis.SpectralObservatoryEngine
+import com.example.audio.analysis.SpectralTelemetryState
+import com.example.audio.dsp.AudioAnalysisSnapshot
+import com.example.audio.dsp.DspClipTelemetry
 import com.example.audio.dsp.DspPresetEntity
+import com.example.audio.dsp.DspProcessorStage
 import com.example.audio.dsp.DspSettings
-import com.example.audio.dsp.PeqBand
+import com.example.audio.dsp.DynamicsTelemetry
+import com.example.audio.dsp.FirEngineDiagnostics
+import com.example.audio.dsp.FirImpulseSummary
+import com.example.audio.dsp.PeqBandUtils
+import com.example.audio.dsp.PeqFilterType
 import com.example.audio.stems.StemSettings
-import com.example.ui.theme.AuroraColors
-import com.example.ui.theme.BitPerfectEmerald
-import com.example.ui.theme.ElectricCyan
-import com.example.ui.theme.GlassBorder
-import com.example.ui.theme.NoirElevatedSurface
-import com.example.ui.theme.NoirInteractiveSurface
-import com.example.ui.theme.NoirPitchBlack
-import com.example.ui.theme.NoirSecondarySurface
+import com.example.ui.components.dsp.AnalysisDisplayMode
+import com.example.ui.components.dsp.AnalysisInspector
+import com.example.ui.components.dsp.AnalysisVisualizersCanvas
+import com.example.ui.components.dsp.DspPresetSelectorSheet
+import com.example.ui.components.dsp.DspResetAndSettingsSheet
+import com.example.ui.components.dsp.DspToolsInfographicDialog
+import com.example.ui.components.dsp.DynamicsInspector
+import com.example.ui.components.dsp.DynamicsTransferCanvas
+import android.net.Uri
+import com.example.audio.spatial.SpatialRuntimeState
+import com.example.ui.components.dsp.FirConvolutionInspector
+import com.example.ui.components.dsp.FirResponseAndWaveformCanvas
+import com.example.ui.components.dsp.FullscreenSpectralObservatoryDialog
+import com.example.ui.components.dsp.HarmonicInspector
+import com.example.ui.components.dsp.HarmonicTransferCanvas
+import com.example.ui.components.dsp.MasteringInspector
+import com.example.ui.components.dsp.PeqBandInspector
+import com.example.ui.components.dsp.PeqResponseCanvas
+import com.example.ui.components.dsp.PresetTechnicalDocsDialog
+import com.example.ui.components.dsp.SpatialInspector
+import com.example.ui.components.dsp.SpatialSoundfieldCanvas
+import com.example.ui.components.dsp.SpectralObservatoryPanel
+import com.example.ui.components.aurisGlassPanel
+import com.example.ui.theme.AurisColors
 import com.example.ui.theme.PlusJakartaSans
-import com.example.ui.theme.TextPrimary
-import com.example.ui.theme.TextSecondary
-import com.example.ui.theme.TextTertiary
 import kotlin.math.abs
 import kotlin.math.log10
-import kotlin.math.pow
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun AcousticsScreen(
     dspSettings: DspSettings,
     presets: List<DspPresetEntity>,
     stemSettings: StemSettings,
+    dspClipTelemetry: DspClipTelemetry = DspClipTelemetry(),
+    dynamicsTelemetry: DynamicsTelemetry = DynamicsTelemetry(),
+    analysisSnapshot: AudioAnalysisSnapshot = AudioAnalysisSnapshot(),
+    firSummary: FirImpulseSummary = FirImpulseSummary(),
+    presetNotes: Map<String, String> = emptyMap(),
+    activeSampleRateHz: Int = 48000,
     onUpdateDspSettings: (DspSettings) -> Unit,
+    onToggleAntiClipping: (Boolean) -> Unit = { enabled ->
+        onUpdateDspSettings(
+            dspSettings.copy(replayGain = dspSettings.replayGain.copy(preventClipping = enabled))
+        )
+    },
     onSaveCustomPreset: (String, DspSettings) -> Unit,
+    onSaveCustomPresetDetailed: ((name: String, category: String, settings: DspSettings, notes: String) -> Unit)? = null,
     onDeleteCustomPreset: (Long) -> Unit,
     onApplyDspPreset: (DspPresetEntity) -> Unit,
+    onDuplicatePreset: (DspPresetEntity, String) -> Unit = { _, _ -> },
+    onRenameCustomPreset: (Long, String) -> Unit = { _, _ -> },
+    onUpdatePresetNote: (DspPresetEntity?, String, String) -> Unit = { _, _, _ -> },
+    onRestoreFactoryPresets: () -> Unit = {},
+    onImportCustomFirWav: (uriStr: String, displayName: String) -> Unit = { _, _ -> },
+    onResetEqBands: () -> Unit = {},
+    onResetFirConfiguration: () -> Unit = {},
+    onResetDynamicsSettings: () -> Unit = {},
+    onResetSpatialSettings: () -> Unit = {},
+    onResetSelectedProcessor: (DspProcessorStage) -> Unit = {},
+    onResetCurrentPresetParameters: () -> Unit = {},
+    onResetAllDspSettings: () -> Unit = {},
     onUpdateStemSettings: (StemSettings) -> Unit,
     onResetStemNeutral: () -> Unit,
+    spatialRuntimeState: SpatialRuntimeState = SpatialRuntimeState(),
+    onLoadCustomSofa: (Uri, String?) -> Unit = { _, _ -> },
+    onClearCustomSofa: () -> Unit = {},
+    onRecenterHeadTracking: () -> Unit = {},
+    spectralTelemetry: SpectralTelemetryState = SpectralTelemetryState(),
+    spectralConfig: SpectralConfig = SpectralConfig(),
+    spectralFrozen: Boolean = false,
+    onCopySpectralWaterfallPixels: (IntArray) -> Boolean = { false },
+    onSampleSpectralCursor: (Float, Float) -> SpectralObservatoryEngine.CursorMeasurement = { _, _ ->
+        SpectralObservatoryEngine.CursorMeasurement(1000f, -120f, 0f, "L+R")
+    },
+    onUpdateSpectralConfig: ((SpectralConfig) -> SpectralConfig) -> Unit = {},
+    onToggleSpectralFreeze: (Boolean) -> Unit = {},
+    onResetSpectralPeakHold: () -> Unit = {},
+    firDiagnostics: FirEngineDiagnostics = FirEngineDiagnostics(),
+    onRetryCustomFir: () -> Unit = {},
+    onConfirmResampledCustomFir: () -> Unit = {},
+    onDismissCustomFirWarning: () -> Unit = {},
+    onRerunFirBenchmark: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
+    val palette = AurisColors
     var selectedSection by remember { mutableIntStateOf(0) } // 0 = Studio DSP, 1 = Stem Isolation
+    var activeStage by remember { mutableStateOf(DspProcessorStage.PARAMETRIC_EQ) }
     var selectedBandIndex by remember { mutableIntStateOf(0) }
-    var showSavePresetDialog by remember { mutableStateOf(false) }
-    var newPresetName by remember { mutableStateOf("") }
+    var lastDraggedBandIndex by remember { mutableIntStateOf(0) }
+    var isPeqCanvasLocked by remember { mutableStateOf(true) } // Locked by default to protect accidental touch edits
+    var isChainExpanded by remember { mutableStateOf(false) }
+    var showLiveFftOverlay by remember { mutableStateOf(false) }
+    var analysisMode by remember { mutableStateOf(AnalysisDisplayMode.SPECTROGRAM) }
+    var freezeAnalysis by remember { mutableStateOf(false) }
+    var frozenSnapshot by remember { mutableStateOf(analysisSnapshot) }
 
-    if (showSavePresetDialog) {
-        AlertDialog(
-            onDismissRequest = { showSavePresetDialog = false },
-            title = {
-                Text(
-                    text = "Save Custom DSP Preset",
-                    color = TextPrimary,
-                    fontWeight = FontWeight.Bold,
-                    fontFamily = PlusJakartaSans
-                )
-            },
-            text = {
-                OutlinedTextField(
-                    value = newPresetName,
-                    onValueChange = { newPresetName = it },
-                    placeholder = { Text("e.g. My Acoustic Profile", color = TextTertiary, fontFamily = PlusJakartaSans) },
-                    singleLine = true,
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedBorderColor = ElectricCyan,
-                        unfocusedBorderColor = GlassBorder,
-                        focusedTextColor = TextPrimary,
-                        unfocusedTextColor = TextPrimary
-                    ),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("custom_preset_name_input")
-                )
-            },
-            confirmButton = {
-                Button(
-                    onClick = {
-                        val trimmed = newPresetName.trim()
-                        if (trimmed.isNotEmpty()) {
-                            onSaveCustomPreset(trimmed, dspSettings)
-                            showSavePresetDialog = false
-                            newPresetName = ""
-                        }
-                    },
-                    colors = ButtonDefaults.buttonColors(containerColor = ElectricCyan),
-                    shape = RoundedCornerShape(16.dp),
-                    modifier = Modifier.testTag("confirm_save_preset_button")
-                ) {
-                    Text("Save", color = NoirPitchBlack, fontWeight = FontWeight.Bold, fontFamily = PlusJakartaSans)
+    LaunchedEffect(analysisSnapshot, freezeAnalysis) {
+        if (!freezeAnalysis) {
+            frozenSnapshot = analysisSnapshot
+        }
+    }
+    val effectiveSnapshot = if (freezeAnalysis) frozenSnapshot else analysisSnapshot
+
+    var showPresetSheet by remember { mutableStateOf(false) }
+    var showDspSettingsSheet by remember { mutableStateOf(false) }
+    var showDspInfographicDialog by remember { mutableStateOf(false) }
+    var showFullscreenObservatory by remember { mutableStateOf(false) }
+    var docsTargetPreset by remember { mutableStateOf<DspPresetEntity?>(null) }
+    var showTechDocsDialog by remember { mutableStateOf(false) }
+
+    val activePresetEntity = remember(presets, dspSettings.activePresetId, dspSettings.activePresetName) {
+        presets.firstOrNull {
+            (dspSettings.activePresetId != 0L && it.id == dspSettings.activePresetId) ||
+                it.name.equals(dspSettings.activePresetName, ignoreCase = true)
+        }
+    }
+
+    if (showDspInfographicDialog) {
+        DspToolsInfographicDialog(onDismiss = { showDspInfographicDialog = false })
+    }
+
+    if (showFullscreenObservatory) {
+        FullscreenSpectralObservatoryDialog(
+            telemetry = spectralTelemetry,
+            config = spectralConfig,
+            isFrozen = spectralFrozen,
+            copyWaterfallPixels = onCopySpectralWaterfallPixels,
+            sampleCursor = onSampleSpectralCursor,
+            onUpdateConfig = onUpdateSpectralConfig,
+            onToggleFreeze = onToggleSpectralFreeze,
+            onResetPeakHold = onResetSpectralPeakHold,
+            onDismiss = { showFullscreenObservatory = false }
+        )
+    }
+
+    if (showPresetSheet) {
+        DspPresetSelectorSheet(
+            presets = presets,
+            dspSettings = dspSettings,
+            presetNotes = presetNotes,
+            onApplyPreset = onApplyDspPreset,
+            onSaveCustomPreset = { name, cat, notes ->
+                if (onSaveCustomPresetDetailed != null) {
+                    onSaveCustomPresetDetailed(name, cat, dspSettings, notes)
+                } else {
+                    onSaveCustomPreset(name, dspSettings)
                 }
             },
-            dismissButton = {
-                TextButton(onClick = { showSavePresetDialog = false }) {
-                    Text("Cancel", color = TextSecondary, fontFamily = PlusJakartaSans)
-                }
+            onDuplicatePreset = onDuplicatePreset,
+            onRenameCustomPreset = onRenameCustomPreset,
+            onDeleteCustomPreset = onDeleteCustomPreset,
+            onRestoreFactoryPresets = onRestoreFactoryPresets,
+            onInspectDocs = { preset ->
+                docsTargetPreset = preset
+                showTechDocsDialog = true
             },
-            containerColor = NoirElevatedSurface,
-            shape = RoundedCornerShape(24.dp)
+            onDismiss = { showPresetSheet = false }
+        )
+    }
+
+    if (showTechDocsDialog) {
+        val target = docsTargetPreset ?: activePresetEntity
+        val key = target?.name ?: dspSettings.activePresetName.ifBlank { "Custom" }
+        val existingNote = presetNotes[key].orEmpty().ifBlank { target?.userNotes.orEmpty() }
+        PresetTechnicalDocsDialog(
+            preset = target,
+            fallbackPresetName = key,
+            existingNote = existingNote,
+            onSaveNote = { presetKey, note ->
+                onUpdatePresetNote(target, presetKey, note)
+            },
+            onDismiss = { showTechDocsDialog = false }
+        )
+    }
+
+    if (showDspSettingsSheet) {
+        DspResetAndSettingsSheet(
+            dspSettings = dspSettings,
+            activeStage = activeStage,
+            onUpdateDspSettings = onUpdateDspSettings,
+            onToggleAntiClipping = onToggleAntiClipping,
+            onResetEqBands = onResetEqBands,
+            onResetSelectedProcessor = onResetSelectedProcessor,
+            onResetFirConfiguration = onResetFirConfiguration,
+            onResetDynamicsSettings = onResetDynamicsSettings,
+            onResetSpatialSettings = onResetSpatialSettings,
+            onResetCurrentPresetParameters = onResetCurrentPresetParameters,
+            onRestoreFactoryPresets = onRestoreFactoryPresets,
+            onResetAllDspSettings = onResetAllDspSettings,
+            onDismiss = { showDspSettingsSheet = false }
         )
     }
 
     Column(
         modifier = modifier
             .fillMaxSize()
-            .background(NoirPitchBlack)
+            .background(Color.Transparent)
             .verticalScroll(rememberScrollState())
-            .padding(horizontal = 16.dp, vertical = 12.dp)
+            .padding(horizontal = 14.dp, vertical = 10.dp)
             .testTag("acoustics_screen"),
-        verticalArrangement = Arrangement.spacedBy(14.dp)
+        verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        // Acoustics Header & Quick Status Summary
-        Column(
+        // Acoustics Mode Switcher (Studio DSP vs 4-Stem Isolation)
+        Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(18.dp))
-                .background(NoirElevatedSurface)
-                .border(1.dp, GlassBorder, RoundedCornerShape(18.dp))
-                .padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
+                .aurisGlassPanel(
+                    shape = RoundedCornerShape(14.dp),
+                    tintColor = palette.secondarySurface,
+                    tintAlpha = if (palette.isDark) 0.64f else 0.72f
+                )
+                .padding(4.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+            listOf(0 to "Studio DSP", 1 to "Stem Isolation").forEach { (idx, label) ->
+                val active = selectedSection == idx
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .heightIn(min = 38.dp)
+                        .let { base ->
+                            if (active) {
+                                base.aurisGlassPanel(
+                                    shape = RoundedCornerShape(10.dp),
+                                    tintColor = palette.electricCyan,
+                                    tintAlpha = 0.92f,
+                                    borderColor = palette.electricCyan
+                                )
+                            } else {
+                                base.clip(RoundedCornerShape(10.dp))
+                            }
+                        }
+                        .clickable { selectedSection = idx }
+                        .padding(horizontal = 6.dp, vertical = 8.dp)
+                        .testTag(if (idx == 0) "tab_studio_dsp" else "tab_stem_isolation"),
+                    contentAlignment = Alignment.Center
                 ) {
-                    Box(
-                        modifier = Modifier
-                            .size(38.dp)
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(NoirSecondarySurface)
-                            .border(1.dp, GlassBorder, RoundedCornerShape(12.dp)),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.Equalizer,
-                            contentDescription = "Acoustics",
-                            tint = ElectricCyan,
-                            modifier = Modifier.size(20.dp)
-                        )
-                    }
-                    Column {
-                        Text(
-                            text = "ACOUSTICS ENGINE",
-                            color = TextPrimary,
-                            fontSize = 15.sp,
-                            fontWeight = FontWeight.Bold,
-                            fontFamily = PlusJakartaSans,
-                            letterSpacing = 1.sp
-                        )
-                        Text(
-                            text = "Independent DSP & 4-Stem Source Separation",
-                            color = TextSecondary,
-                            fontSize = 11.sp,
-                            fontFamily = PlusJakartaSans
-                        )
-                    }
+                    Text(
+                        text = label,
+                        color = if (active) palette.accentOnPrimary else palette.textSecondary,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Bold,
+                        fontFamily = PlusJakartaSans,
+                        textAlign = TextAlign.Center
+                    )
                 }
-            }
-
-            // Segmented Category Switcher: Studio DSP vs Stem Isolation
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(14.dp))
-                    .background(NoirSecondarySurface)
-                    .border(1.dp, GlassBorder, RoundedCornerShape(14.dp))
-                    .padding(4.dp),
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                AcousticsTabPill(
-                    title = "Studio DSP",
-                    isActive = dspSettings.isMasterDspEnabled,
-                    isSelected = selectedSection == 0,
-                    activeColor = ElectricCyan,
-                    onClick = { selectedSection = 0 },
-                    modifier = Modifier
-                        .weight(1f)
-                        .testTag("acoustics_tab_dsp")
-                )
-                AcousticsTabPill(
-                    title = "Stem Isolation",
-                    isActive = stemSettings.isEnabled,
-                    isSelected = selectedSection == 1,
-                    activeColor = Color(0xFFC084FC),
-                    onClick = { selectedSection = 1 },
-                    modifier = Modifier
-                        .weight(1f)
-                        .testTag("acoustics_tab_stems")
-                )
             }
         }
 
-        if (selectedSection == 0) {
-            // ==================== STUDIO DSP SECTION ====================
-            StudioDspSection(
-                dspSettings = dspSettings,
-                presets = presets,
-                selectedBandIndex = selectedBandIndex,
-                onSelectBand = { selectedBandIndex = it },
-                onUpdateSettings = onUpdateDspSettings,
-                onOpenSavePreset = { showSavePresetDialog = true },
-                onDeleteCustomPreset = onDeleteCustomPreset,
-                onApplyPreset = onApplyDspPreset
-            )
-        } else {
-            // ==================== 4-STEM SOURCE SEPARATION SECTION ====================
+        if (selectedSection == 1) {
             StemIsolationSection(
                 stemSettings = stemSettings,
                 onUpdateStemSettings = onUpdateStemSettings,
                 onResetNeutral = onResetStemNeutral
             )
+            return@Column
         }
 
-        Spacer(modifier = Modifier.height(80.dp))
-    }
-}
-
-@Composable
-private fun AcousticsTabPill(
-    title: String,
-    isActive: Boolean,
-    isSelected: Boolean,
-    activeColor: Color,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier
-) {
-    Box(
-        modifier = modifier
-            .clip(RoundedCornerShape(10.dp))
-            .background(if (isSelected) NoirInteractiveSurface else Color.Transparent)
-            .border(
-                1.dp,
-                if (isSelected) activeColor.copy(alpha = 0.55f) else Color.Transparent,
-                RoundedCornerShape(10.dp)
-            )
-            .clickable { onClick() }
-            .padding(vertical = 10.dp),
-        contentAlignment = Alignment.Center
-    ) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
-        ) {
-            Box(
-                modifier = Modifier
-                    .size(7.dp)
-                    .clip(CircleShape)
-                    .background(if (isActive) activeColor else TextTertiary.copy(alpha = 0.4f))
-            )
-            Text(
-                text = title,
-                color = if (isSelected) TextPrimary else TextSecondary,
-                fontSize = 12.5.sp,
-                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                fontFamily = PlusJakartaSans
-            )
-        }
-    }
-}
-
-@Composable
-private fun StudioDspSection(
-    dspSettings: DspSettings,
-    presets: List<DspPresetEntity>,
-    selectedBandIndex: Int,
-    onSelectBand: (Int) -> Unit,
-    onUpdateSettings: (DspSettings) -> Unit,
-    onOpenSavePreset: () -> Unit,
-    onDeleteCustomPreset: (Long) -> Unit,
-    onApplyPreset: (DspPresetEntity) -> Unit
-) {
-    Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
-        // Master DSP Toggle & 64-Bit Processing Toggle Card
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(18.dp))
-                .background(NoirElevatedSurface)
-                .border(1.dp, GlassBorder, RoundedCornerShape(18.dp))
-                .padding(horizontal = 16.dp, vertical = 12.dp)
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
-                    Text(
-                        text = "Master DSP Processing",
-                        color = TextPrimary,
-                        fontSize = 14.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        fontFamily = PlusJakartaSans
-                    )
-                    Text(
-                        text = if (dspSettings.isMasterDspEnabled) "Active on audio playback" else "Disabled (Direct Passthrough)",
-                        color = if (dspSettings.isMasterDspEnabled) ElectricCyan else TextTertiary,
-                        fontSize = 11.sp,
-                        fontFamily = PlusJakartaSans
-                    )
-                }
-
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(
-                            text = "64-Bit",
-                            color = if (dspSettings.is64BitProcessingEnabled) ElectricCyan else TextTertiary,
-                            fontSize = 11.sp,
-                            fontFamily = PlusJakartaSans,
-                            fontWeight = FontWeight.Bold
-                        )
-                        Switch(
-                            checked = dspSettings.is64BitProcessingEnabled,
-                            onCheckedChange = { onUpdateSettings(dspSettings.copy(is64BitProcessingEnabled = it)) },
-                            colors = SwitchDefaults.colors(
-                                checkedThumbColor = ElectricCyan,
-                                checkedTrackColor = ElectricCyan.copy(alpha = 0.35f),
-                                uncheckedThumbColor = TextTertiary,
-                                uncheckedTrackColor = NoirInteractiveSurface
-                            ),
-                            modifier = Modifier.padding(start = 6.dp)
-                        )
-                    }
-
-                    Switch(
-                        checked = dspSettings.isMasterDspEnabled,
-                        onCheckedChange = { onUpdateSettings(dspSettings.copy(isMasterDspEnabled = it)) },
-                        colors = SwitchDefaults.colors(
-                            checkedThumbColor = ElectricCyan,
-                            checkedTrackColor = ElectricCyan.copy(alpha = 0.35f),
-                            uncheckedThumbColor = TextTertiary,
-                            uncheckedTrackColor = NoirInteractiveSurface
-                        ),
-                        modifier = Modifier.testTag("master_dsp_switch")
-                    )
-                }
-            }
-        }
-
-        // Presets Bar
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Text(
-                text = "DSP PRESETS (${dspSettings.activePresetName})",
-                color = TextSecondary,
-                fontSize = 11.sp,
-                fontFamily = PlusJakartaSans,
-                fontWeight = FontWeight.Bold
-            )
-
-            TextButton(
-                onClick = onOpenSavePreset,
-                modifier = Modifier.testTag("open_save_preset_dialog_button")
-            ) {
-                Icon(
-                    imageVector = Icons.Default.Add,
-                    contentDescription = null,
-                    tint = ElectricCyan,
-                    modifier = Modifier.size(16.dp)
-                )
-                Spacer(modifier = Modifier.width(4.dp))
-                Text("Save Preset", color = ElectricCyan, fontSize = 11.5.sp, fontFamily = PlusJakartaSans, fontWeight = FontWeight.SemiBold)
-            }
-        }
-
-        LazyRow(
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            items(presets) { preset ->
-                val isSelected = dspSettings.activePresetName == preset.name
-                Box(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(if (isSelected) ElectricCyan else NoirSecondarySurface)
-                        .border(1.dp, if (isSelected) ElectricCyan else GlassBorder, RoundedCornerShape(12.dp))
-                        .clickable { onApplyPreset(preset) }
-                        .padding(horizontal = 14.dp, vertical = 10.dp)
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        Text(
-                            text = preset.name,
-                            color = if (isSelected) NoirPitchBlack else TextPrimary,
-                            fontSize = 11.5.sp,
-                            fontFamily = PlusJakartaSans,
-                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium
-                        )
-                        if (!preset.isBuiltIn) {
-                            Icon(
-                                imageVector = Icons.Default.Delete,
-                                contentDescription = "Delete Preset",
-                                tint = if (isSelected) NoirPitchBlack else TextTertiary,
-                                modifier = Modifier
-                                    .size(16.dp)
-                                    .clickable { onDeleteCustomPreset(preset.id) }
-                            )
-                        }
-                    }
-                }
-            }
-        }
-
-        // SECTION 1: 7-BAND PARAMETRIC EQ
+        // LEVEL 1: Compact DAW Studio DSP Header
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(18.dp))
-                .background(NoirElevatedSurface)
-                .border(1.dp, GlassBorder, RoundedCornerShape(18.dp))
-                .padding(16.dp)
+                .aurisGlassPanel(shape = RoundedCornerShape(16.dp))
+                .padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -486,424 +348,507 @@ private fun StudioDspSection(
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.weight(1f).padding(end = 8.dp)
                 ) {
-                    Icon(
-                        imageVector = Icons.Default.GraphicEq,
-                        contentDescription = null,
-                        tint = ElectricCyan,
-                        modifier = Modifier.size(18.dp)
-                    )
-                    Text(
-                        text = "7-BAND PARAMETRIC EQUALIZER",
-                        color = TextPrimary,
-                        fontSize = 12.5.sp,
-                        fontWeight = FontWeight.Bold,
-                        fontFamily = PlusJakartaSans
-                    )
-                }
-
-                Text(
-                    text = "±12 dB / 0.1dB steps",
-                    color = TextTertiary,
-                    fontSize = 10.5.sp,
-                    fontFamily = PlusJakartaSans
-                )
-            }
-
-            Spacer(modifier = Modifier.height(12.dp))
-
-            PeqResponseCanvas(
-                bands = dspSettings.peqBands,
-                selectedBandIndex = selectedBandIndex,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(95.dp)
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(NoirPitchBlack)
-                    .border(0.5.dp, GlassBorder, RoundedCornerShape(12.dp))
-            )
-
-            Spacer(modifier = Modifier.height(12.dp))
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                dspSettings.peqBands.forEachIndexed { idx, band ->
-                    val isBandSelected = selectedBandIndex == idx
-                    val freqLabel = when {
-                        band.freqHz >= 1000 -> "${(band.freqHz / 1000).toInt()}k"
-                        else -> "${band.freqHz.toInt()}"
-                    }
                     Box(
                         modifier = Modifier
-                            .weight(1f)
-                            .padding(horizontal = 2.dp)
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(if (isBandSelected) ElectricCyan else NoirInteractiveSurface)
-                            .border(
-                                0.5.dp,
-                                if (isBandSelected) ElectricCyan else GlassBorder,
-                                RoundedCornerShape(10.dp)
-                            )
-                            .clickable { onSelectBand(idx) }
-                            .padding(vertical = 8.dp),
+                            .size(34.dp)
+                            .aurisGlassPanel(
+                                shape = RoundedCornerShape(10.dp),
+                                tintColor = palette.secondarySurface,
+                                tintAlpha = if (palette.isDark) 0.62f else 0.72f
+                            ),
                         contentAlignment = Alignment.Center
                     ) {
-                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                            Text(
-                                text = freqLabel,
-                                color = if (isBandSelected) NoirPitchBlack else TextPrimary,
-                                fontSize = 10.sp,
-                                fontWeight = FontWeight.Bold,
-                                fontFamily = PlusJakartaSans
-                            )
-                            Text(
-                                text = "%+.1fdB".format(band.gainDb),
-                                color = if (isBandSelected) NoirPitchBlack else TextTertiary,
-                                fontSize = 9.sp,
-                                fontFamily = PlusJakartaSans
-                            )
-                        }
+                        Icon(Icons.Default.Equalizer, contentDescription = "Studio DSP", tint = palette.electricCyan, modifier = Modifier.size(18.dp))
+                    }
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Studio DSP",
+                            color = palette.textPrimary,
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.Bold,
+                            fontFamily = PlusJakartaSans
+                        )
+                        val activePresetLabel = dspSettings.activePresetName.ifBlank { "Flat / Reference Bypass" }
+                        Text(
+                            text = "DSP: ${if (dspSettings.isMasterDspEnabled) "ON" else "OFF"} • Preset: $activePresetLabel • Config: Preserved • 64-Bit: ${if (dspSettings.is64BitProcessingEnabled) "ON" else "OFF"}",
+                            color = if (dspSettings.isMasterDspEnabled) palette.bitPerfectEmerald else palette.textSecondary,
+                            fontSize = 10.sp,
+                            fontFamily = PlusJakartaSans,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.testTag("studio_dsp_status_line")
+                        )
                     }
                 }
-            }
-
-            Spacer(modifier = Modifier.height(12.dp))
-
-            val safeIndex = selectedBandIndex.coerceIn(0, dspSettings.peqBands.lastIndex.coerceAtLeast(0))
-            val activeBand = dspSettings.peqBands[safeIndex]
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    text = "Band ${safeIndex + 1} (${activeBand.freqHz.toInt()} Hz • ${activeBand.filterType.displayName})",
-                    color = ElectricCyan,
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    fontFamily = PlusJakartaSans
-                )
-                Text(
-                    text = "Gain: %+.1f dB".format(activeBand.gainDb),
-                    color = TextPrimary,
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.Bold,
-                    fontFamily = PlusJakartaSans
+                Switch(
+                    checked = dspSettings.isMasterDspEnabled,
+                    onCheckedChange = { enabled ->
+                        onUpdateDspSettings(dspSettings.copy(isMasterDspEnabled = enabled))
+                    },
+                    colors = SwitchDefaults.colors(
+                        checkedThumbColor = palette.accentOnPrimary,
+                        checkedTrackColor = palette.bitPerfectEmerald,
+                        uncheckedThumbColor = palette.textTertiary,
+                        uncheckedTrackColor = palette.interactiveSurface
+                    ),
+                    modifier = Modifier.testTag("master_dsp_switch")
                 )
             }
 
-            Slider(
-                value = activeBand.gainDb,
-                onValueChange = { newGain ->
-                    val updated = dspSettings.peqBands.toMutableList()
-                    updated[safeIndex] = activeBand.copy(gainDb = (Math.round(newGain * 10) / 10f))
-                    onUpdateSettings(dspSettings.copy(peqBands = updated))
-                },
-                valueRange = -12.0f..12.0f,
-                enabled = dspSettings.isMasterDspEnabled,
-                colors = SliderDefaults.colors(
-                    thumbColor = ElectricCyan,
-                    activeTrackColor = ElectricCyan,
-                    inactiveTrackColor = NoirInteractiveSurface
-                ),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("peq_gain_slider")
-            )
-
+            // Preset Selector Dropdown/Sheet Trigger + Technical Info + DSP Settings & Reset
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Text(
-                    text = "Q-Factor: %.2f".format(activeBand.qFactor),
-                    color = TextSecondary,
-                    fontSize = 11.sp,
-                    fontFamily = PlusJakartaSans
-                )
-                Text(
-                    text = "Bandwidth: %.1f oct".format(2.0f / activeBand.qFactor),
-                    color = TextTertiary,
-                    fontSize = 10.5.sp,
-                    fontFamily = PlusJakartaSans
-                )
-            }
-        }
-
-        // SECTION 2: FIR CONVOLUTION (IR Acoustic Targets)
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(18.dp))
-                .background(NoirElevatedSurface)
-                .border(1.dp, GlassBorder, RoundedCornerShape(18.dp))
-                .padding(16.dp)
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    modifier = Modifier
+                        .weight(1f)
+                        .heightIn(min = 44.dp)
+                        .aurisGlassPanel(
+                            shape = RoundedCornerShape(12.dp),
+                            tintColor = palette.secondarySurface,
+                            tintAlpha = if (palette.isDark) 0.62f else 0.72f
+                        )
+                        .clickable { showPresetSheet = true }
+                        .padding(horizontal = 12.dp, vertical = 6.dp)
+                        .testTag("preset_selector_button"),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Icon(
-                        imageVector = Icons.Default.Bookmark,
-                        contentDescription = null,
-                        tint = ElectricCyan,
-                        modifier = Modifier.size(18.dp)
-                    )
                     Text(
-                        text = "FIR CONVOLUTION (IR ACOUSTIC)",
-                        color = TextPrimary,
-                        fontSize = 12.5.sp,
-                        fontWeight = FontWeight.Bold,
-                        fontFamily = PlusJakartaSans
+                        text = dspSettings.activePresetName.ifBlank { "Select Preset" },
+                        color = palette.textPrimary,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        fontFamily = PlusJakartaSans,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f).padding(end = 4.dp)
                     )
+                    Icon(Icons.Default.ArrowDropDown, contentDescription = "Open Presets", tint = palette.electricCyan, modifier = Modifier.size(20.dp))
                 }
 
-                Switch(
-                    checked = dspSettings.convolution.isEnabled,
-                    onCheckedChange = {
-                        onUpdateSettings(dspSettings.copy(convolution = dspSettings.convolution.copy(isEnabled = it)))
+                IconButton(
+                    onClick = { showDspInfographicDialog = true },
+                    modifier = Modifier
+                        .size(44.dp)
+                        .aurisGlassPanel(
+                            shape = RoundedCornerShape(12.dp),
+                            tintColor = palette.secondarySurface,
+                            tintAlpha = if (palette.isDark) 0.62f else 0.72f,
+                            accentColor = palette.bitPerfectEmerald
+                        )
+                        .testTag("dsp_tools_infographic_button")
+                ) {
+                    Icon(Icons.Default.MenuBook, contentDescription = "DSP Tools Guide", tint = palette.bitPerfectEmerald, modifier = Modifier.size(18.dp))
+                }
+
+                IconButton(
+                    onClick = {
+                        docsTargetPreset = activePresetEntity
+                        showTechDocsDialog = true
                     },
-                    enabled = dspSettings.isMasterDspEnabled,
-                    colors = SwitchDefaults.colors(
-                        checkedThumbColor = ElectricCyan,
-                        checkedTrackColor = ElectricCyan.copy(alpha = 0.35f),
-                        uncheckedThumbColor = TextTertiary,
-                        uncheckedTrackColor = NoirInteractiveSurface
-                    )
+                    modifier = Modifier
+                        .size(44.dp)
+                        .aurisGlassPanel(
+                            shape = RoundedCornerShape(12.dp),
+                            tintColor = palette.secondarySurface,
+                            tintAlpha = if (palette.isDark) 0.62f else 0.72f
+                        )
+                        .testTag("preset_tech_docs_button")
+                ) {
+                    Icon(Icons.Default.Info, contentDescription = "Preset Documentation", tint = palette.electricCyan, modifier = Modifier.size(18.dp))
+                }
+
+                IconButton(
+                    onClick = { showDspSettingsSheet = true },
+                    modifier = Modifier
+                        .size(44.dp)
+                        .aurisGlassPanel(
+                            shape = RoundedCornerShape(12.dp),
+                            tintColor = palette.secondarySurface,
+                            tintAlpha = if (palette.isDark) 0.62f else 0.72f,
+                            accentColor = palette.tubeAmber
+                        )
+                        .testTag("dsp_settings_button")
+                ) {
+                    Icon(Icons.Default.Settings, contentDescription = "DSP Settings & Resets", tint = palette.tubeAmber, modifier = Modifier.size(18.dp))
+                }
+            }
+        }
+
+        // LEVEL 2: Collapsible Processing Chain Strip + Workspace Selector
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .aurisGlassPanel(shape = RoundedCornerShape(14.dp))
+                .padding(horizontal = 10.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { isChainExpanded = !isChainExpanded }
+                    .padding(vertical = 2.dp)
+                    .testTag("processing_chain_toggle"),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "SIGNAL CHAIN: DECODER -> ${activeStage.chainCode} -> OUTPUT",
+                    color = palette.textSecondary,
+                    fontSize = 10.5.sp,
+                    fontWeight = FontWeight.Bold,
+                    fontFamily = PlusJakartaSans,
+                    modifier = Modifier.weight(1f).padding(end = 8.dp)
+                )
+                Icon(
+                    imageVector = if (isChainExpanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                    contentDescription = "Toggle Signal Chain",
+                    tint = palette.electricCyan,
+                    modifier = Modifier.size(18.dp)
                 )
             }
 
-            AnimatedVisibility(visible = dspSettings.convolution.isEnabled) {
-                Column(modifier = Modifier.padding(top = 10.dp)) {
-                    val irTargets = listOf(
-                        "Harman In-Ear 2019v2 Target",
-                        "Diffuse Field Flat (ER4S)",
-                        "Studio Acoustic Hall (Abbey Road)",
-                        "Analog 300B Triode Tube"
+            AnimatedVisibility(visible = isChainExpanded) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState())
+                        .padding(bottom = 4.dp)
+                        .testTag("processing_chain_bar"),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    ChainNode("Decoder", isActive = true, isSelected = false, onClick = null)
+                    ChainArrow()
+                    ChainNode(
+                        label = "PEQ",
+                        isActive = dspSettings.isMasterDspEnabled && dspSettings.isPeqEnabled && dspSettings.peqBands.any { it.isEnabled && (abs(it.gainDb) > 0.01f || it.filterType != PeqFilterType.PEAKING) },
+                        isSelected = activeStage == DspProcessorStage.PARAMETRIC_EQ,
+                        onClick = { activeStage = DspProcessorStage.PARAMETRIC_EQ }
                     )
-                    irTargets.forEach { target ->
-                        val isChosen = dspSettings.convolution.profileName == target
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(vertical = 3.dp)
-                                .clip(RoundedCornerShape(12.dp))
-                                .background(if (isChosen) ElectricCyan.copy(alpha = 0.12f) else NoirInteractiveSurface)
-                                .border(
-                                    1.dp,
-                                    if (isChosen) ElectricCyan.copy(alpha = 0.6f) else GlassBorder,
-                                    RoundedCornerShape(12.dp)
-                                )
-                                .clickable {
-                                    onUpdateSettings(dspSettings.copy(convolution = dspSettings.convolution.copy(profileName = target)))
-                                }
-                                .padding(horizontal = 14.dp, vertical = 10.dp)
-                        ) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Text(
-                                    text = target,
-                                    color = if (isChosen) ElectricCyan else TextSecondary,
-                                    fontSize = 12.sp,
-                                    fontFamily = PlusJakartaSans,
-                                    fontWeight = if (isChosen) FontWeight.Bold else FontWeight.Normal
-                                )
-                                if (isChosen) {
-                                    Text(
-                                        text = "ACTIVE",
-                                        color = ElectricCyan,
-                                        fontSize = 9.sp,
-                                        fontFamily = PlusJakartaSans,
-                                        fontWeight = FontWeight.Bold
+                    ChainArrow()
+                    ChainNode(
+                        label = "FIR",
+                        isActive = dspSettings.isMasterDspEnabled && dspSettings.convolution.isEnabled,
+                        isSelected = activeStage == DspProcessorStage.FIR_CONVOLUTION,
+                        onClick = { activeStage = DspProcessorStage.FIR_CONVOLUTION }
+                    )
+                    ChainArrow()
+                    ChainNode(
+                        label = "Spatial",
+                        isActive = dspSettings.isMasterDspEnabled && (dspSettings.spatial.safEnabled || dspSettings.crossfeed.isEnabled || abs(dspSettings.spatial.stereoWidth - 1f) > 0.01f || dspSettings.spatial.isMonoFold),
+                        isSelected = activeStage == DspProcessorStage.SPATIAL,
+                        onClick = { activeStage = DspProcessorStage.SPATIAL }
+                    )
+                    ChainArrow()
+                    ChainNode(
+                        label = "Dynamics",
+                        isActive = dspSettings.isMasterDspEnabled && (dspSettings.dynamics.isEnabled || dspSettings.dynamics.limiterEnabled),
+                        isSelected = activeStage == DspProcessorStage.DYNAMICS,
+                        onClick = { activeStage = DspProcessorStage.DYNAMICS }
+                    )
+                    ChainArrow()
+                    ChainNode(
+                        label = "Harmonic",
+                        isActive = dspSettings.isMasterDspEnabled && dspSettings.harmonic.isEnabled,
+                        isSelected = activeStage == DspProcessorStage.HARMONIC,
+                        onClick = { activeStage = DspProcessorStage.HARMONIC }
+                    )
+                    ChainArrow()
+                    ChainNode(
+                        label = "Mastering",
+                        isActive = dspSettings.isMasterDspEnabled && (dspSettings.replayGain.isEnabled || dspSettings.replayGain.preventClipping),
+                        isSelected = activeStage == DspProcessorStage.MASTERING,
+                        onClick = { activeStage = DspProcessorStage.MASTERING }
+                    )
+                    ChainArrow()
+                    ChainNode("Output", isActive = true, isSelected = false, onClick = null)
+                }
+            }
+
+            // Compact Workspace Selector Tabs
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                DspProcessorStage.entries.forEach { stage ->
+                    val selected = activeStage == stage
+                    Box(
+                        modifier = Modifier
+                            .aurisGlassPanel(
+                                shape = RoundedCornerShape(10.dp),
+                                tintColor = if (selected) palette.electricCyan else palette.secondarySurface,
+                                tintAlpha = if (selected) 0.92f else (if (palette.isDark) 0.60f else 0.70f),
+                                borderColor = if (selected) palette.electricCyan else palette.glassBorder
+                            )
+                            .clickable { activeStage = stage }
+                            .padding(horizontal = 11.dp, vertical = 7.dp)
+                            .testTag("dsp_stage_${stage.name.lowercase()}")
+                    ) {
+                        Text(
+                            text = stage.title,
+                            color = if (selected) palette.accentOnPrimary else palette.textSecondary,
+                            fontSize = 11.sp,
+                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                            fontFamily = PlusJakartaSans
+                        )
+                    }
+                }
+            }
+        }
+
+        // LEVEL 3: Responsive DAW Canvas + Active Parameter Inspector (or Full-Width Spectral Observatory)
+        if (activeStage == DspProcessorStage.ANALYSIS &&
+            (analysisMode == AnalysisDisplayMode.SPECTROGRAM || analysisMode == AnalysisDisplayMode.SPECTRUM)
+        ) {
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                SpectralObservatoryPanel(
+                    telemetry = spectralTelemetry,
+                    config = spectralConfig,
+                    isFrozen = spectralFrozen,
+                    isFullscreenMode = false,
+                    copyWaterfallPixels = onCopySpectralWaterfallPixels,
+                    sampleCursor = onSampleSpectralCursor,
+                    onUpdateConfig = onUpdateSpectralConfig,
+                    onToggleFreeze = onToggleSpectralFreeze,
+                    onResetPeakHold = onResetSpectralPeakHold,
+                    onToggleFullscreen = { showFullscreenObservatory = true }
+                )
+
+                // Secondary quick switcher to classical Scope / Vectorscope views when needed
+                FlowRow(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .aurisGlassPanel(shape = RoundedCornerShape(12.dp))
+                        .padding(horizontal = 10.dp, vertical = 8.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Text("INSTRUMENT MODE", color = palette.textSecondary, fontSize = 10.sp, fontWeight = FontWeight.Bold, fontFamily = PlusJakartaSans)
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        listOf(
+                            AnalysisDisplayMode.SPECTROGRAM to "Observatory",
+                            AnalysisDisplayMode.OSCILLOSCOPE to "Scope",
+                            AnalysisDisplayMode.VECTORSCOPE to "Vectorscope"
+                        ).forEach { (m, label) ->
+                            val selected = analysisMode == m || (m == AnalysisDisplayMode.SPECTROGRAM && analysisMode == AnalysisDisplayMode.SPECTRUM)
+                            Box(
+                                modifier = Modifier
+                                    .aurisGlassPanel(
+                                        shape = RoundedCornerShape(8.dp),
+                                        tintColor = if (selected) palette.electricCyan else palette.secondarySurface,
+                                        tintAlpha = if (selected) 0.18f else (if (palette.isDark) 0.58f else 0.68f),
+                                        borderColor = if (selected) palette.electricCyan else palette.glassBorder
                                     )
-                                }
+                                    .clickable { analysisMode = m }
+                                    .padding(horizontal = 9.dp, vertical = 5.dp)
+                                    .testTag("analysis_mode_${m.name.lowercase()}")
+                            ) {
+                                Text(label, color = if (selected) palette.electricCyan else palette.textSecondary, fontSize = 10.5.sp, fontWeight = FontWeight.SemiBold, fontFamily = PlusJakartaSans)
                             }
                         }
                     }
                 }
             }
-        }
+        } else {
+            BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+                val isWideLayout = maxWidth >= 700.dp
 
-        // SECTION 3: HEADPHONE CROSSFEED
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(18.dp))
-                .background(NoirElevatedSurface)
-                .border(1.dp, GlassBorder, RoundedCornerShape(18.dp))
-                .padding(16.dp)
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.Headphones,
-                        contentDescription = null,
-                        tint = ElectricCyan,
-                        modifier = Modifier.size(18.dp)
-                    )
-                    Text(
-                        text = "NATURAL HEADPHONE CROSSFEED",
-                        color = TextPrimary,
-                        fontSize = 12.5.sp,
-                        fontWeight = FontWeight.Bold,
-                        fontFamily = PlusJakartaSans
-                    )
+                val canvasBlock: @Composable (Modifier) -> Unit = { mod ->
+                    Box(modifier = mod) {
+                        when (activeStage) {
+                            DspProcessorStage.PARAMETRIC_EQ -> PeqResponseCanvas(
+                                bands = dspSettings.peqBands,
+                                selectedBandIndex = selectedBandIndex,
+                                sampleRateHz = activeSampleRateHz,
+                                isInteractive = dspSettings.isMasterDspEnabled,
+                                showLiveFftOverlay = showLiveFftOverlay,
+                                analysisSnapshot = effectiveSnapshot,
+                                isCanvasLocked = isPeqCanvasLocked,
+                                onToggleCanvasLock = { isPeqCanvasLocked = !isPeqCanvasLocked },
+                                isPeqEnabled = dspSettings.isPeqEnabled,
+                                onSelectBand = { selectedBandIndex = it },
+                                onDragBand = { idx, freq, gain ->
+                                    if (idx in dspSettings.peqBands.indices) {
+                                        lastDraggedBandIndex = idx
+                                        val updated = dspSettings.peqBands.toMutableList()
+                                        val cur = updated[idx]
+                                        val snappedGain = Math.round(gain * 10f) / 10f
+                                        updated[idx] = cur.copy(
+                                            freqHz = freq,
+                                            gainDb = if (cur.filterType == PeqFilterType.HIGH_PASS || cur.filterType == PeqFilterType.LOW_PASS || cur.filterType == PeqFilterType.NOTCH || cur.filterType == PeqFilterType.BAND_PASS) cur.gainDb else snappedGain
+                                        )
+                                        onUpdateDspSettings(dspSettings.copy(peqBands = updated, activePresetName = "Custom"))
+                                    }
+                                },
+                                onDragFinished = {
+                                    val idx = lastDraggedBandIndex.coerceIn(0, dspSettings.peqBands.lastIndex.coerceAtLeast(0))
+                                    val edited = dspSettings.peqBands.getOrNull(idx)
+                                    if (edited != null) {
+                                        val (sorted, newIdx) = PeqBandUtils.updateBandAndSortByFrequency(dspSettings.peqBands, idx, edited)
+                                        onUpdateDspSettings(dspSettings.copy(peqBands = sorted, activePresetName = "Custom"))
+                                        selectedBandIndex = newIdx
+                                    }
+                                }
+                            )
+                            DspProcessorStage.FIR_CONVOLUTION -> FirResponseAndWaveformCanvas(summary = firSummary)
+                            DspProcessorStage.DYNAMICS -> DynamicsTransferCanvas(config = dspSettings.dynamics, telemetry = dynamicsTelemetry)
+                            DspProcessorStage.SPATIAL -> SpatialSoundfieldCanvas(spatialConfig = dspSettings.spatial, spatialRuntimeState = spatialRuntimeState)
+                            DspProcessorStage.HARMONIC -> HarmonicTransferCanvas(config = dspSettings.harmonic)
+                            DspProcessorStage.MASTERING -> AnalysisVisualizersCanvas(mode = AnalysisDisplayMode.SPECTRUM, snapshot = effectiveSnapshot)
+                            DspProcessorStage.ANALYSIS -> AnalysisVisualizersCanvas(mode = analysisMode, snapshot = effectiveSnapshot)
+                        }
+                    }
                 }
 
-                Switch(
-                    checked = dspSettings.crossfeed.isEnabled,
-                    onCheckedChange = {
-                        onUpdateSettings(dspSettings.copy(crossfeed = dspSettings.crossfeed.copy(isEnabled = it)))
-                    },
-                    enabled = dspSettings.isMasterDspEnabled,
-                    colors = SwitchDefaults.colors(
-                        checkedThumbColor = ElectricCyan,
-                        checkedTrackColor = ElectricCyan.copy(alpha = 0.35f),
-                        uncheckedThumbColor = TextTertiary,
-                        uncheckedTrackColor = NoirInteractiveSurface
-                    )
-                )
-            }
-
-            Text(
-                text = "Bauer / Jan Meier analog binaural model: reduces headphone listening fatigue from hard-panned stereo recordings.",
-                color = TextSecondary,
-                fontSize = 11.5.sp,
-                lineHeight = 16.sp,
-                fontFamily = PlusJakartaSans,
-                modifier = Modifier.padding(top = 6.dp, bottom = 8.dp)
-            )
-
-            if (dspSettings.crossfeed.isEnabled) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Text("Feed Level", color = TextSecondary, fontSize = 11.5.sp, fontFamily = PlusJakartaSans)
-                    Text("%.1f dB".format(dspSettings.crossfeed.crossfeedLevelDb), color = ElectricCyan, fontSize = 11.5.sp, fontFamily = PlusJakartaSans)
+                val inspectorBlock: @Composable (Modifier) -> Unit = { mod ->
+                    Box(modifier = mod) {
+                        when (activeStage) {
+                            DspProcessorStage.PARAMETRIC_EQ -> PeqBandInspector(
+                                dspSettings = dspSettings,
+                                selectedBandIndex = selectedBandIndex,
+                                showLiveFftOverlay = showLiveFftOverlay,
+                                onToggleLiveFftOverlay = { showLiveFftOverlay = it },
+                                onSelectBand = { selectedBandIndex = it },
+                                onUpdateSettings = onUpdateDspSettings,
+                                onResetEqBands = onResetEqBands
+                            )
+                            DspProcessorStage.FIR_CONVOLUTION -> FirConvolutionInspector(
+                                dspSettings = dspSettings,
+                                firSummary = firSummary,
+                                onUpdateSettings = onUpdateDspSettings,
+                                onImportCustomFirWav = onImportCustomFirWav,
+                                onResetFir = onResetFirConfiguration,
+                                firDiagnostics = firDiagnostics,
+                                onRetryCustomFir = onRetryCustomFir,
+                                onConfirmResampledCustomFir = onConfirmResampledCustomFir,
+                                onDismissCustomFirWarning = onDismissCustomFirWarning,
+                                onRerunBenchmark = onRerunFirBenchmark
+                            )
+                            DspProcessorStage.DYNAMICS -> DynamicsInspector(
+                                dspSettings = dspSettings,
+                                telemetry = dynamicsTelemetry,
+                                onUpdateSettings = onUpdateDspSettings,
+                                onResetDynamics = onResetDynamicsSettings
+                            )
+                            DspProcessorStage.SPATIAL -> SpatialInspector(
+                                dspSettings = dspSettings,
+                                onUpdateSettings = onUpdateDspSettings,
+                                onResetSpatial = onResetSpatialSettings,
+                                spatialRuntimeState = spatialRuntimeState,
+                                onLoadCustomSofa = onLoadCustomSofa,
+                                onClearCustomSofa = onClearCustomSofa,
+                                onRecenterHeadTracking = onRecenterHeadTracking
+                            )
+                            DspProcessorStage.HARMONIC -> HarmonicInspector(
+                                dspSettings = dspSettings,
+                                onUpdateSettings = onUpdateDspSettings,
+                                onResetHarmonic = { onResetSelectedProcessor(DspProcessorStage.HARMONIC) }
+                            )
+                            DspProcessorStage.MASTERING -> MasteringInspector(
+                                dspSettings = dspSettings,
+                                dspClipTelemetry = dspClipTelemetry,
+                                analysisSnapshot = effectiveSnapshot,
+                                onUpdateSettings = onUpdateDspSettings,
+                                onToggleAntiClipping = onToggleAntiClipping,
+                                onResetMastering = { onResetSelectedProcessor(DspProcessorStage.MASTERING) }
+                            )
+                            DspProcessorStage.ANALYSIS -> AnalysisInspector(
+                                mode = analysisMode,
+                                isFrozen = freezeAnalysis,
+                                snapshot = effectiveSnapshot,
+                                onSelectMode = { analysisMode = it },
+                                onToggleFreeze = { freezeAnalysis = it }
+                            )
+                        }
+                    }
                 }
 
-                Slider(
-                    value = dspSettings.crossfeed.crossfeedLevelDb,
-                    onValueChange = {
-                        onUpdateSettings(dspSettings.copy(crossfeed = dspSettings.crossfeed.copy(crossfeedLevelDb = it)))
-                    },
-                    valueRange = -9.0f..-4.0f,
-                    enabled = dspSettings.isMasterDspEnabled,
-                    colors = SliderDefaults.colors(
-                        thumbColor = ElectricCyan,
-                        activeTrackColor = ElectricCyan,
-                        inactiveTrackColor = NoirInteractiveSurface
-                    ),
-                    modifier = Modifier.fillMaxWidth()
-                )
+                if (isWideLayout) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        verticalAlignment = Alignment.Top
+                    ) {
+                        canvasBlock(Modifier.weight(1.25f))
+                        inspectorBlock(Modifier.weight(1f))
+                    }
+                } else {
+                    Column(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        canvasBlock(Modifier.fillMaxWidth())
+                        inspectorBlock(Modifier.fillMaxWidth())
+                    }
+                }
             }
-        }
-
-        // SECTION 4: CHANNEL BALANCE & REPLAYGAIN
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(18.dp))
-                .background(NoirElevatedSurface)
-                .border(1.dp, GlassBorder, RoundedCornerShape(18.dp))
-                .padding(16.dp)
-        ) {
-            Text(
-                text = "CHANNEL BALANCE & REPLAYGAIN",
-                color = TextPrimary,
-                fontSize = 12.5.sp,
-                fontWeight = FontWeight.Bold,
-                fontFamily = PlusJakartaSans
-            )
-
-            Spacer(modifier = Modifier.height(10.dp))
-
-            val balanceTrim = dspSettings.balance.balanceTrimDb
-            val balanceLabel = when {
-                balanceTrim < -0.1f -> "L %+.1f dB".format(balanceTrim)
-                balanceTrim > 0.1f -> "R %+.1f dB".format(balanceTrim)
-                else -> "Center 0.0 dB"
-            }
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Text("L/R Balance", color = TextSecondary, fontSize = 11.5.sp, fontFamily = PlusJakartaSans)
-                Text(balanceLabel, color = ElectricCyan, fontSize = 11.5.sp, fontFamily = PlusJakartaSans)
-            }
-
-            Slider(
-                value = balanceTrim,
-                onValueChange = {
-                    val snapped = if (it in -0.2f..0.2f) 0.0f else (Math.round(it * 10) / 10f)
-                    onUpdateSettings(dspSettings.copy(balance = dspSettings.balance.copy(balanceTrimDb = snapped)))
-                },
-                valueRange = -6.0f..6.0f,
-                enabled = dspSettings.isMasterDspEnabled,
-                colors = SliderDefaults.colors(
-                    thumbColor = ElectricCyan,
-                    activeTrackColor = ElectricCyan,
-                    inactiveTrackColor = NoirInteractiveSurface
-                ),
-                modifier = Modifier.fillMaxWidth()
-            )
-
-            Spacer(modifier = Modifier.height(10.dp))
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text("ReplayGain Preamp", color = TextSecondary, fontSize = 11.5.sp, fontFamily = PlusJakartaSans)
-                Text("%+.1f dB".format(dspSettings.replayGain.preampGainDb), color = ElectricCyan, fontSize = 11.5.sp, fontFamily = PlusJakartaSans)
-            }
-
-            Slider(
-                value = dspSettings.replayGain.preampGainDb,
-                onValueChange = {
-                    onUpdateSettings(dspSettings.copy(replayGain = dspSettings.replayGain.copy(isEnabled = true, preampGainDb = (Math.round(it * 10) / 10f))))
-                },
-                valueRange = -12.0f..12.0f,
-                enabled = dspSettings.isMasterDspEnabled,
-                colors = SliderDefaults.colors(
-                    thumbColor = ElectricCyan,
-                    activeTrackColor = ElectricCyan,
-                    inactiveTrackColor = NoirInteractiveSurface
-                ),
-                modifier = Modifier.fillMaxWidth()
-            )
         }
     }
 }
 
+@Composable
+private fun ChainNode(
+    label: String,
+    isActive: Boolean,
+    isSelected: Boolean,
+    onClick: (() -> Unit)?
+) {
+    val palette = AurisColors
+    val borderColor = when {
+        isSelected -> palette.electricCyan
+        isActive -> palette.bitPerfectEmerald.copy(alpha = 0.6f)
+        else -> palette.glassBorder
+    }
+    Box(
+        modifier = Modifier
+            .aurisGlassPanel(
+                shape = RoundedCornerShape(8.dp),
+                tintColor = if (isSelected) palette.electricCyan else palette.secondarySurface,
+                tintAlpha = if (isSelected) 0.18f else (if (palette.isDark) 0.60f else 0.70f),
+                borderColor = borderColor
+            )
+            .let { if (onClick != null) it.clickable { onClick() } else it }
+            .padding(horizontal = 8.dp, vertical = 4.dp)
+    ) {
+        Text(
+            text = label,
+            color = if (isSelected) palette.electricCyan else if (isActive) palette.bitPerfectEmerald else palette.textTertiary,
+            fontSize = 10.sp,
+            fontWeight = FontWeight.Bold,
+            fontFamily = PlusJakartaSans
+        )
+    }
+}
+
+@Composable
+private fun ChainArrow() {
+    val palette = AurisColors
+    Text("->", color = palette.textTertiary, fontSize = 10.sp, fontFamily = PlusJakartaSans)
+}
+
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun StemIsolationSection(
     stemSettings: StemSettings,
     onUpdateStemSettings: (StemSettings) -> Unit,
     onResetNeutral: () -> Unit
 ) {
+    val palette = AurisColors
     var vocals by remember(stemSettings.vocalsGain) { mutableFloatStateOf(stemSettings.vocalsGain) }
     var drums by remember(stemSettings.drumsGain) { mutableFloatStateOf(stemSettings.drumsGain) }
     var bass by remember(stemSettings.bassGain) { mutableFloatStateOf(stemSettings.bassGain) }
@@ -912,11 +857,11 @@ private fun StemIsolationSection(
     fun formatGainDb(factor: Float): String {
         return when {
             factor <= 0.001f -> "Muted (-inf)"
-            abs(factor - 1.0f) < 0.02f -> "0.0 dB (1.0×)"
+            abs(factor - 1.0f) < 0.02f -> "0.0 dB (1.0x)"
             else -> {
                 val db = 20.0 * log10(factor.toDouble())
                 val sign = if (db > 0) "+" else ""
-                "$sign%.1f dB (%.2f×)".format(db, factor)
+                "$sign%.1f dB (%.2fx)".format(db, factor)
             }
         }
     }
@@ -924,145 +869,84 @@ private fun StemIsolationSection(
     val stemViolet = Color(0xFFC084FC)
 
     Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
-        // Master Stem Isolation Toggle Card
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(18.dp))
-                .background(NoirElevatedSurface)
-                .border(1.dp, GlassBorder, RoundedCornerShape(18.dp))
+                .aurisGlassPanel(shape = RoundedCornerShape(16.dp), accentColor = stemViolet)
                 .padding(horizontal = 16.dp, vertical = 12.dp),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
             Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
-                Text(
-                    text = "Real-Time 4-Stem Isolation",
-                    color = TextPrimary,
-                    fontSize = 14.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    fontFamily = PlusJakartaSans
-                )
+                Text("Real-Time 4-Stem Isolation", color = palette.textPrimary, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, fontFamily = PlusJakartaSans)
                 Text(
                     text = if (stemSettings.isEnabled) "Stem separation active independently of DSP" else "Bypassed (Original stereo mix)",
-                    color = if (stemSettings.isEnabled) stemViolet else TextTertiary,
+                    color = if (stemSettings.isEnabled) stemViolet else palette.textTertiary,
                     fontSize = 11.sp,
                     fontFamily = PlusJakartaSans
                 )
             }
             Switch(
                 checked = stemSettings.isEnabled,
-                onCheckedChange = { en ->
-                    onUpdateStemSettings(stemSettings.copy(isEnabled = en))
-                },
+                onCheckedChange = { en -> onUpdateStemSettings(stemSettings.copy(isEnabled = en)) },
                 colors = SwitchDefaults.colors(
-                    checkedThumbColor = NoirPitchBlack,
+                    checkedThumbColor = palette.accentOnPrimary,
                     checkedTrackColor = stemViolet,
-                    uncheckedThumbColor = TextTertiary,
-                    uncheckedTrackColor = NoirInteractiveSurface
+                    uncheckedThumbColor = palette.textTertiary,
+                    uncheckedTrackColor = palette.interactiveSurface
                 ),
                 modifier = Modifier.testTag("master_stems_switch")
             )
         }
 
-        // Stem Controls Card
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(18.dp))
-                .background(NoirElevatedSurface)
-                .border(1.dp, GlassBorder, RoundedCornerShape(18.dp))
-                .padding(16.dp),
+                .aurisGlassPanel(shape = RoundedCornerShape(16.dp), accentColor = stemViolet)
+                .padding(14.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            Row(
+            FlowRow(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
+                verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Icon(Icons.Default.Tune, contentDescription = null, tint = stemViolet, modifier = Modifier.size(18.dp))
-                    Text(
-                        text = "4-STEM MIX LEVELS",
-                        color = TextPrimary,
-                        fontSize = 12.5.sp,
-                        fontWeight = FontWeight.Bold,
-                        fontFamily = PlusJakartaSans
-                    )
+                    Text("4-STEM MIX LEVELS", color = palette.textPrimary, fontSize = 12.5.sp, fontWeight = FontWeight.Bold, fontFamily = PlusJakartaSans)
                 }
-
                 TextButton(
                     onClick = {
-                        vocals = 1.0f
-                        drums = 1.0f
-                        bass = 1.0f
-                        instruments = 1.0f
+                        vocals = 1.0f; drums = 1.0f; bass = 1.0f; instruments = 1.0f
                         onResetNeutral()
                     },
                     modifier = Modifier.testTag("reset_stems_neutral_button")
                 ) {
-                    Icon(Icons.Default.Refresh, contentDescription = null, tint = Color(0xFFFFB347), modifier = Modifier.size(15.dp))
+                    Icon(Icons.Default.Refresh, contentDescription = null, tint = palette.tubeAmber, modifier = Modifier.size(15.dp))
                     Spacer(modifier = Modifier.width(4.dp))
-                    Text("Reset 0 dB", color = Color(0xFFFFB347), fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, fontFamily = PlusJakartaSans)
+                    Text("Reset 0 dB", color = palette.tubeAmber, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, fontFamily = PlusJakartaSans)
                 }
             }
 
-            AcousticsStemSliderCard(
-                stemName = "Vocals",
-                gain = vocals,
-                gainFormatted = formatGainDb(vocals),
-                accentColor = ElectricCyan,
-                enabled = stemSettings.isEnabled,
-                onGainChange = { g ->
-                    vocals = g
-                    onUpdateStemSettings(stemSettings.copy(vocalsGain = g))
-                }
-            )
-
-            AcousticsStemSliderCard(
-                stemName = "Drums & Percussion",
-                gain = drums,
-                gainFormatted = formatGainDb(drums),
-                accentColor = Color(0xFFFFB347),
-                enabled = stemSettings.isEnabled,
-                onGainChange = { g ->
-                    drums = g
-                    onUpdateStemSettings(stemSettings.copy(drumsGain = g))
-                }
-            )
-
-            AcousticsStemSliderCard(
-                stemName = "Bass & Low-End",
-                gain = bass,
-                gainFormatted = formatGainDb(bass),
-                accentColor = stemViolet,
-                enabled = stemSettings.isEnabled,
-                onGainChange = { g ->
-                    bass = g
-                    onUpdateStemSettings(stemSettings.copy(bassGain = g))
-                }
-            )
-
-            AcousticsStemSliderCard(
-                stemName = "Melodies & Instruments",
-                gain = instruments,
-                gainFormatted = formatGainDb(instruments),
-                accentColor = BitPerfectEmerald,
-                enabled = stemSettings.isEnabled,
-                onGainChange = { g ->
-                    instruments = g
-                    onUpdateStemSettings(stemSettings.copy(instrumentsGain = g))
-                }
-            )
-
-            HorizontalDivider(color = GlassBorder)
-
+            AcousticsStemSliderCard("Vocals", vocals, formatGainDb(vocals), palette.electricCyan, stemSettings.isEnabled) { g ->
+                vocals = g; onUpdateStemSettings(stemSettings.copy(vocalsGain = g))
+            }
+            AcousticsStemSliderCard("Drums & Percussion", drums, formatGainDb(drums), palette.tubeAmber, stemSettings.isEnabled) { g ->
+                drums = g; onUpdateStemSettings(stemSettings.copy(drumsGain = g))
+            }
+            AcousticsStemSliderCard("Bass & Low-End", bass, formatGainDb(bass), stemViolet, stemSettings.isEnabled) { g ->
+                bass = g; onUpdateStemSettings(stemSettings.copy(bassGain = g))
+            }
+            AcousticsStemSliderCard("Melodies & Instruments", instruments, formatGainDb(instruments), palette.bitPerfectEmerald, stemSettings.isEnabled) { g ->
+                instruments = g; onUpdateStemSettings(stemSettings.copy(instrumentsGain = g))
+            }
+            HorizontalDivider(color = palette.glassBorder)
             Text(
                 text = "Stem Isolation operates independently of Studio DSP. Adjusting stem levels alters the PCM output and reflects accurately in the Audio Signal Path audit.",
-                color = TextTertiary,
+                color = palette.textTertiary,
                 fontSize = 10.5.sp,
                 fontFamily = PlusJakartaSans,
                 lineHeight = 15.sp
@@ -1071,6 +955,7 @@ private fun StemIsolationSection(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun AcousticsStemSliderCard(
     stemName: String,
@@ -1080,23 +965,27 @@ private fun AcousticsStemSliderCard(
     enabled: Boolean,
     onGainChange: (Float) -> Unit
 ) {
+    val palette = AurisColors
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(12.dp))
-            .background(NoirSecondarySurface)
+            .aurisGlassPanel(
+                shape = RoundedCornerShape(12.dp),
+                tintColor = palette.secondarySurface,
+                tintAlpha = if (palette.isDark) 0.58f else 0.68f,
+                accentColor = accentColor
+            )
             .padding(12.dp),
         verticalArrangement = Arrangement.spacedBy(4.dp)
     ) {
-        Row(
+        FlowRow(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
+            verticalArrangement = Arrangement.spacedBy(4.dp)
         ) {
-            Text(stemName, color = if (enabled) TextPrimary else TextTertiary, fontSize = 12.5.sp, fontWeight = FontWeight.Medium, fontFamily = PlusJakartaSans)
-            Text(gainFormatted, color = if (enabled) accentColor else TextTertiary, fontSize = 11.5.sp, fontWeight = FontWeight.Bold, fontFamily = PlusJakartaSans)
+            Text(stemName, color = if (enabled) palette.textPrimary else palette.textTertiary, fontSize = 12.5.sp, fontWeight = FontWeight.Medium, fontFamily = PlusJakartaSans)
+            Text(gainFormatted, color = if (enabled) accentColor else palette.textTertiary, fontSize = 11.5.sp, fontWeight = FontWeight.Bold, fontFamily = PlusJakartaSans)
         }
-
         Slider(
             value = gain,
             onValueChange = onGainChange,
@@ -1105,77 +994,9 @@ private fun AcousticsStemSliderCard(
             colors = SliderDefaults.colors(
                 thumbColor = accentColor,
                 activeTrackColor = accentColor,
-                inactiveTrackColor = NoirInteractiveSurface
+                inactiveTrackColor = palette.interactiveSurface
             ),
             modifier = Modifier.fillMaxWidth()
         )
-    }
-}
-
-@Composable
-private fun PeqResponseCanvas(
-    bands: List<PeqBand>,
-    selectedBandIndex: Int,
-    modifier: Modifier = Modifier
-) {
-    Canvas(modifier = modifier) {
-        val width = size.width
-        val height = size.height
-        val midY = height / 2f
-
-        drawLine(
-            color = Color(0x33FFFFFF),
-            start = Offset(0f, midY),
-            end = Offset(width, midY),
-            strokeWidth = 1.dp.toPx()
-        )
-
-        val path = Path()
-        val numPoints = 120
-        var isFirst = true
-
-        for (i in 0..numPoints) {
-            val frac = i / numPoints.toFloat()
-            val logFreq = 20.0 * 10.0.pow(frac.toDouble() * 3.0)
-            val x = frac * width
-
-            var totalGainDb = 0f
-            for (band in bands) {
-                if (band.isEnabled) {
-                    val dist = (log10(logFreq) - log10(band.freqHz.toDouble())) * band.qFactor
-                    val factor = 1.0 / (1.0 + dist * dist)
-                    totalGainDb += (band.gainDb * factor).toFloat()
-                }
-            }
-
-            val y = midY - (totalGainDb / 12f) * (height * 0.42f)
-
-            if (isFirst) {
-                path.moveTo(x, y.coerceIn(4f, height - 4f))
-                isFirst = false
-            } else {
-                path.lineTo(x, y.coerceIn(4f, height - 4f))
-            }
-        }
-
-        drawPath(
-            path = path,
-            brush = Brush.horizontalGradient(AuroraColors),
-            style = Stroke(width = 2.5.dp.toPx())
-        )
-
-        bands.forEachIndexed { idx, band ->
-            val logFreq = band.freqHz.toDouble().coerceIn(20.0, 20000.0)
-            val frac = ((log10(logFreq) - log10(20.0)) / 3.0).toFloat().coerceIn(0f, 1f)
-            val x = frac * width
-            val y = midY - (band.gainDb / 12f) * (height * 0.42f)
-            val isSelected = idx == selectedBandIndex
-
-            drawCircle(
-                color = if (isSelected) Color.White else ElectricCyan,
-                radius = if (isSelected) 5.5.dp.toPx() else 3.5.dp.toPx(),
-                center = Offset(x, y.coerceIn(4f, height - 4f))
-            )
-        }
     }
 }

@@ -22,6 +22,7 @@ import android.util.Log
 import com.example.MainActivity
 import com.example.R
 import com.example.audio.engine.AudioEngine
+import com.example.audio.engine.PlaybackLifecycleState
 import com.example.audio.engine.PlaybackRepeatMode
 import com.example.data.model.Track
 import java.io.File
@@ -34,8 +35,10 @@ class AurisPlaybackService : Service() {
 
     override fun onCreate() {
         super.onCreate()
+        activeServiceInstance = this
         createNotificationChannel()
         setupWakeLock()
+        applyWakeLockForState(currentLifecycleStateCache)
         setupBecomingNoisyReceiver()
         setupMediaSession()
 
@@ -46,7 +49,8 @@ class AurisPlaybackService : Service() {
             isPlaying = currentIsPlayingCache,
             positionMs = currentPositionMsCache,
             durationMs = currentDurationMsCache,
-            transportBadge = currentBadgeCache
+            transportBadge = currentBadgeCache,
+            lifecycleState = currentLifecycleStateCache
         )
         try {
             startForeground(NOTIFICATION_ID, initialNotification)
@@ -95,19 +99,23 @@ class AurisPlaybackService : Service() {
         }
 
         // Re-ensure foreground state on start command
+        applyWakeLockForState(currentLifecycleStateCache)
         val notification = buildNotification(
             context = this,
             track = currentTrackCache,
             isPlaying = currentIsPlayingCache,
             positionMs = currentPositionMsCache,
             durationMs = currentDurationMsCache,
-            transportBadge = currentBadgeCache
+            transportBadge = currentBadgeCache,
+            lifecycleState = currentLifecycleStateCache
         )
         try {
             startForeground(NOTIFICATION_ID, notification)
         } catch (_: Exception) {}
 
-        return START_NOT_STICKY
+        val shouldStaySticky = AudioEngineHolder.instance?.isPlaying?.value == true ||
+            currentLifecycleStateCache.isWakeLockRequired
+        return if (shouldStaySticky) START_STICKY else START_NOT_STICKY
     }
 
     private fun setupMediaSession() {
@@ -160,6 +168,14 @@ class AurisPlaybackService : Service() {
         }
     }
 
+    private fun applyWakeLockForState(state: PlaybackLifecycleState) {
+        if (state.isWakeLockRequired) {
+            acquireWakeLock()
+        } else {
+            releaseWakeLock()
+        }
+    }
+
     private fun acquireWakeLock() {
         try {
             if (wakeLock?.isHeld == false) {
@@ -179,6 +195,9 @@ class AurisPlaybackService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onDestroy() {
+        if (activeServiceInstance === this) {
+            activeServiceInstance = null
+        }
         try {
             becomingNoisyReceiver?.let { unregisterReceiver(it) }
         } catch (_: Exception) {}
@@ -201,14 +220,17 @@ class AurisPlaybackService : Service() {
         const val ACTION_REPEAT = "com.example.auris.ACTION_REPEAT"
         const val ACTION_STOP = "com.example.auris.ACTION_STOP"
 
+        @Volatile
+        private var activeServiceInstance: AurisPlaybackService? = null
         private var activeMediaSession: MediaSession? = null
         private var currentTrackCache: Track? = null
         private var currentIsPlayingCache: Boolean = false
         private var currentPositionMsCache: Long = 0L
         private var currentDurationMsCache: Long = 0L
         private var currentBadgeCache: String = "STANDARD"
+        private var currentLifecycleStateCache: PlaybackLifecycleState = PlaybackLifecycleState.IDLE
         private var currentIsShuffleCache: Boolean = false
-        private var currentRepeatModeCache: PlaybackRepeatMode = PlaybackRepeatMode.REPEAT_ALL
+        private var currentRepeatModeCache: PlaybackRepeatMode = PlaybackRepeatMode.REPEAT_OFF
 
         fun updateNotification(
             context: Context,
@@ -218,15 +240,19 @@ class AurisPlaybackService : Service() {
             durationMs: Long,
             transportBadge: String,
             isShuffle: Boolean = currentIsShuffleCache,
-            repeatMode: PlaybackRepeatMode = currentRepeatModeCache
+            repeatMode: PlaybackRepeatMode = currentRepeatModeCache,
+            lifecycleState: PlaybackLifecycleState = if (isPlaying) PlaybackLifecycleState.PLAYING else PlaybackLifecycleState.PAUSED
         ) {
             currentTrackCache = track
             currentIsPlayingCache = isPlaying
             currentPositionMsCache = positionMs
             currentDurationMsCache = durationMs
             currentBadgeCache = transportBadge
+            currentLifecycleStateCache = lifecycleState
             currentIsShuffleCache = isShuffle
             currentRepeatModeCache = repeatMode
+
+            activeServiceInstance?.applyWakeLockForState(lifecycleState)
 
             if (track == null) return
 
@@ -248,7 +274,8 @@ class AurisPlaybackService : Service() {
                 durationMs = durationMs,
                 transportBadge = transportBadge,
                 isShuffle = isShuffle,
-                repeatMode = repeatMode
+                repeatMode = repeatMode,
+                lifecycleState = lifecycleState
             )
 
             val notificationManager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
@@ -265,11 +292,12 @@ class AurisPlaybackService : Service() {
             durationMs: Long,
             transportBadge: String,
             isShuffle: Boolean = currentIsShuffleCache,
-            repeatMode: PlaybackRepeatMode = currentRepeatModeCache
+            repeatMode: PlaybackRepeatMode = currentRepeatModeCache,
+            lifecycleState: PlaybackLifecycleState = currentLifecycleStateCache
         ): Notification {
-            val title = track?.title ?: "Auris Master"
-            val artist = track?.artist ?: "Audiophile Direct"
-            val album = track?.album ?: "Master Studio"
+            val title = track?.title ?: "No Active Track"
+            val artist = track?.artist ?: "Auris Audio Engine"
+            val album = track?.album ?: "Idle"
 
             // Decode memory-bounded artwork (256x256) with multi-decoder & lower-res fallback
             val artworkBitmap = decodeNotificationArtwork(
@@ -281,11 +309,24 @@ class AurisPlaybackService : Service() {
 
             // Update MediaSession state and metadata
             activeMediaSession?.let { session ->
+                val sessionState = when (lifecycleState) {
+                    PlaybackLifecycleState.PLAYING -> PlaybackState.STATE_PLAYING
+                    PlaybackLifecycleState.SELECTED,
+                    PlaybackLifecycleState.PREPARING,
+                    PlaybackLifecycleState.OPENING,
+                    PlaybackLifecycleState.CONFIGURED -> PlaybackState.STATE_BUFFERING
+                    PlaybackLifecycleState.STARTING,
+                    PlaybackLifecycleState.RECOVERING -> PlaybackState.STATE_CONNECTING
+                    PlaybackLifecycleState.PAUSED -> PlaybackState.STATE_PAUSED
+                    PlaybackLifecycleState.ERROR -> PlaybackState.STATE_ERROR
+                    PlaybackLifecycleState.IDLE,
+                    PlaybackLifecycleState.STOPPED -> PlaybackState.STATE_STOPPED
+                }
                 val stateBuilder = PlaybackState.Builder()
                     .setState(
-                        if (isPlaying) PlaybackState.STATE_PLAYING else PlaybackState.STATE_PAUSED,
+                        sessionState,
                         positionMs,
-                        1.0f
+                        if (lifecycleState == PlaybackLifecycleState.PLAYING) 1.0f else 0.0f
                     )
                     .setActions(
                         PlaybackState.ACTION_PLAY or
@@ -370,7 +411,7 @@ class AurisPlaybackService : Service() {
                 .setSubText(formatSpec)
                 .setContentIntent(contentIntent)
                 .setVisibility(Notification.VISIBILITY_PUBLIC)
-                .setOngoing(isPlaying)
+                .setOngoing(lifecycleState == PlaybackLifecycleState.PLAYING || lifecycleState.isTransitioning)
                 .setProgress(durationMs.toInt().coerceAtLeast(100), positionMs.toInt().coerceAtLeast(0), false)
 
             if (artworkBitmap != null) {
@@ -430,6 +471,10 @@ class AurisPlaybackService : Service() {
             return builder.build()
         }
 
+        private var lastNotifArtKey: String = ""
+        private var lastNotifArtBitmap: Bitmap? = null
+        private val notifArtLock = Any()
+
         private fun decodeNotificationArtwork(
             context: Context,
             track: Track?,
@@ -437,6 +482,21 @@ class AurisPlaybackService : Service() {
             artworkDrawable: String?,
             targetSize: Int = 256
         ): Bitmap? {
+            val artKey = "${track?.signatureHash.orEmpty()}|${artworkUri.orEmpty()}|${artworkDrawable.orEmpty()}|${track?.uri.orEmpty()}|${track?.filePath.orEmpty()}"
+            if (artKey == "||||") {
+                synchronized(notifArtLock) {
+                    lastNotifArtKey = ""
+                    lastNotifArtBitmap = null
+                }
+                return null
+            }
+            synchronized(notifArtLock) {
+                val cached = lastNotifArtBitmap
+                if (artKey == lastNotifArtKey && cached != null && !cached.isRecycled && cached.width > 0 && cached.height > 0) {
+                    return cached
+                }
+            }
+
             val sampled = com.example.data.art.ArtworkManager.loadSampledBitmapBlocking(
                 context = context,
                 source = artworkUri,
@@ -444,7 +504,13 @@ class AurisPlaybackService : Service() {
                 targetHeight = targetSize,
                 trackFallback = track
             )
-            if (sampled != null) return sampled
+            if (sampled != null) {
+                synchronized(notifArtLock) {
+                    lastNotifArtKey = artKey
+                    lastNotifArtBitmap = sampled
+                }
+                return sampled
+            }
             if (!artworkDrawable.isNullOrEmpty()) {
                 val resId = context.resources.getIdentifier(artworkDrawable, "drawable", context.packageName)
                 if (resId != 0) {
@@ -463,9 +529,19 @@ class AurisPlaybackService : Service() {
                             inDither = true
                         }
                         val bmp = BitmapFactory.decodeResource(context.resources, resId, opts)
-                        if (com.example.data.art.ArtworkManager.validateBitmap(bmp)) return bmp
+                        if (com.example.data.art.ArtworkManager.validateBitmap(bmp)) {
+                            synchronized(notifArtLock) {
+                                lastNotifArtKey = artKey
+                                lastNotifArtBitmap = bmp
+                            }
+                            return bmp
+                        }
                     } catch (_: Throwable) {}
                 }
+            }
+            synchronized(notifArtLock) {
+                lastNotifArtKey = artKey
+                lastNotifArtBitmap = null
             }
             return null
         }

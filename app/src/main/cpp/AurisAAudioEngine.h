@@ -46,6 +46,7 @@ struct AAudioTelemetrySnapshot {
 
     int64_t framesWrittenToStream = 0;
     int64_t framesReadByHal = 0;
+    int32_t outputLatencyMs = 0;
 };
 
 /**
@@ -69,14 +70,22 @@ public:
         aaudio_performance_mode_t requestedPerfMode,
         bool forceMmapPolicy,
         int32_t burstMultiplier,
-        int32_t preferredDeviceId
+        int32_t preferredDeviceId,
+        bool allowHiResIntFormats = true,
+        bool isRawPcmEnabled = true,
+        int32_t halNativeRate = 48000
     );
 
     bool start();
     bool pause();
     bool flush();
+    bool drain(int32_t timeoutMs = 1800);
     bool stop();
+    bool prepareForReuse(int32_t burstMultiplier);
+    void abortWrites();
     void closeStream();
+
+    int32_t getOutputLatencyMs();
 
     void setDuckGain(float gain);
 
@@ -93,6 +102,12 @@ public:
     int32_t getActualChannelCount() const { return actualChannelCount_.load(std::memory_order_acquire); }
     int32_t getActualFormat() const { return actualFormat_.load(std::memory_order_acquire); }
     bool isStreamDisconnected() const { return isDisconnected_.load(std::memory_order_acquire); }
+    int32_t getRingBufferFilledFrames() const {
+        const int32_t bpf = bytesPerFrame_.load(std::memory_order_acquire);
+        if (bpf <= 0) return 0;
+        return static_cast<int32_t>(ringBuffer_.availableRead() / static_cast<size_t>(bpf));
+    }
+    static const char* errorCodeToText(int32_t code);
 
 private:
     static aaudio_data_callback_result_t onDataCallback(
@@ -120,6 +135,7 @@ private:
     );
     void tuneBufferSizeLocked();
     void tuneXRunsLocked();
+    void armFadeInRampLocked();
     static int32_t bytesPerSample(aaudio_format_t format);
 
     std::mutex streamMutex_;
@@ -168,6 +184,8 @@ private:
     std::atomic<int32_t> callbackUnderruns_{0};
     std::atomic<int32_t> lastErrorCode_{AAUDIO_OK};
     std::atomic<int32_t> recoveryEvents_{0};
+    std::atomic<int32_t> fadeTotalFrames_{0};
+    std::atomic<int32_t> fadeRemainingFrames_{0};
 };
 
 } // namespace auris

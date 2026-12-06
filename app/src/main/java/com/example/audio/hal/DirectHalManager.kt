@@ -3,8 +3,12 @@ package com.example.audio.hal
 import android.content.Context
 import android.media.AudioDeviceInfo
 import android.media.AudioManager
+import android.media.AudioTrack
 import android.os.Build
+import com.example.audio.engine.LatencyProfile
 import com.example.audio.engine.OutputEngineType
+import com.example.audio.engine.TransferEngineMode
+import com.example.audio.nativeengine.NativeAAudioEngine
 import com.example.data.model.Track
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -26,13 +30,28 @@ data class HalCapabilityInfo(
     val usbDeviceName: String? = null
 )
 
+data class AdaptiveDmaBufferPlan(
+    val effectiveTargetFrames: Int,
+    val aaudioBurstMultiplier: Int,
+    val audioTrackMultiplier: Int,
+    val requestedPerformanceModeLabel: String,
+    val aaudioPerformanceModeInt: Int,
+    val audioTrackPerformanceModeInt: Int,
+    val isAdaptiveApplied: Boolean,
+    val summary: String
+)
+
 enum class PlaybackTransportBadge(val badgeText: String, val isExclusiveHardware: Boolean) {
     EXCLUSIVE("EXCLUSIVE", true),
     EXCLUSIVE_DSP("EXCLUSIVE+DSP", false),
     SHARED("SHARED", false),
     SHARED_DSP("SHARED+DSP", false),
     STANDARD("STANDARD", false),
-    STANDARD_DSP("STANDARD+DSP", false)
+    STANDARD_DSP("STANDARD+DSP", false),
+    USB_BIT_PERFECT("USB BIT-PERFECT", false),
+    USB_STANDARD("USB STANDARD", false),
+    USB_BIT_PERFECT_UNAVAILABLE("USB BIT-PERFECT UNAVAILABLE", false),
+    USB_BIT_PERFECT_FALLBACK("USB BIT-PERFECT FALLBACK", false)
 }
 
 class DirectHalManager(private val context: Context) {
@@ -111,10 +130,10 @@ class DirectHalManager(private val context: Context) {
                     verifiedRates.addAll(devRates)
                     maxRate = devRates.last()
                 }
+                val encs = dev.encodings.toList()
+                val mapped = mutableListOf<String>()
+                if (encs.contains(android.media.AudioFormat.ENCODING_PCM_16BIT)) mapped.add("PCM 16-bit")
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                    val encs = dev.encodings.toList()
-                    val mapped = mutableListOf<String>()
-                    if (encs.contains(android.media.AudioFormat.ENCODING_PCM_16BIT)) mapped.add("PCM 16-bit")
                     if (encs.contains(android.media.AudioFormat.ENCODING_PCM_24BIT_PACKED)) {
                         mapped.add("PCM 24-bit Packed")
                         maxBits = maxOf(maxBits, 24)
@@ -123,14 +142,14 @@ class DirectHalManager(private val context: Context) {
                         mapped.add("PCM 32-bit")
                         maxBits = maxOf(maxBits, 32)
                     }
-                    if (encs.contains(android.media.AudioFormat.ENCODING_PCM_FLOAT)) {
-                        mapped.add("PCM 32-bit Float")
-                        maxBits = maxOf(maxBits, 32)
-                    }
-                    if (mapped.isNotEmpty()) {
-                        verifiedEncodings.clear()
-                        verifiedEncodings.addAll(mapped)
-                    }
+                }
+                if (encs.contains(android.media.AudioFormat.ENCODING_PCM_FLOAT)) {
+                    mapped.add("PCM 32-bit Float")
+                    maxBits = maxOf(maxBits, 32)
+                }
+                if (mapped.isNotEmpty()) {
+                    verifiedEncodings.clear()
+                    verifiedEncodings.addAll(mapped)
                 }
             }
         }
@@ -141,8 +160,9 @@ class DirectHalManager(private val context: Context) {
             nativeFrames = propFrames
         }
 
-        // MMAP status is strictly verified at runtime by NativeAAudioEngine (libauris_aaudio.so)
+        // Direct PCM passthrough is supported only when MMAP/AAudio or verified high-res/native HAL match is present
         val mmapSupported = isMmapStreamInUse
+        val directPcmSupported = mmapSupported || maxBits >= 24 || maxRate > 48000 || isUsbDetected
 
         val sampleRate = currentTrack?.sampleRate?.takeIf { it > 0 } ?: 48000
         val dynamicBurstLatencyMs = (nativeFrames * 1000f / sampleRate)
@@ -150,7 +170,7 @@ class DirectHalManager(private val context: Context) {
         return HalCapabilityInfo(
             internalSinkName = sinkName,
             sinkType = sinkType,
-            isDirectPcmSupported = true,
+            isDirectPcmSupported = directPcmSupported,
             verifiedSampleRates = verifiedRates,
             verifiedEncodings = verifiedEncodings,
             maxNativeSampleRate = maxRate,
@@ -190,8 +210,509 @@ class DirectHalManager(private val context: Context) {
         return if (isMasterDspActive) PlaybackTransportBadge.STANDARD_DSP else PlaybackTransportBadge.STANDARD
     }
 
+    fun badgeForUsbStatus(status: com.example.audio.usb.UsbBitPerfectStatus): PlaybackTransportBadge {
+        return when (status) {
+            com.example.audio.usb.UsbBitPerfectStatus.USB_BIT_PERFECT -> PlaybackTransportBadge.USB_BIT_PERFECT
+            com.example.audio.usb.UsbBitPerfectStatus.USB_BIT_PERFECT_UNAVAILABLE -> PlaybackTransportBadge.USB_BIT_PERFECT_UNAVAILABLE
+            com.example.audio.usb.UsbBitPerfectStatus.USB_BIT_PERFECT_FALLBACK -> PlaybackTransportBadge.USB_BIT_PERFECT_FALLBACK
+            com.example.audio.usb.UsbBitPerfectStatus.USB_STANDARD -> PlaybackTransportBadge.USB_STANDARD
+            com.example.audio.usb.UsbBitPerfectStatus.USB_DISCONNECTED -> PlaybackTransportBadge.STANDARD
+        }
+    }
+
     fun recordGlitchOrUnderrun() {
         underrunCount++
         _halCapabilities.value = _halCapabilities.value.copy(totalUnderruns = underrunCount)
+    }
+
+    companion object {
+        fun isLinearIntegerEncoding(
+            encoding: Int,
+            apiLevel: Int = Build.VERSION.SDK_INT
+        ): Boolean {
+            return encoding == android.media.AudioFormat.ENCODING_PCM_16BIT ||
+                encoding == android.media.AudioFormat.ENCODING_PCM_24BIT_PACKED ||
+                (apiLevel >= Build.VERSION_CODES.S &&
+                    encoding == android.media.AudioFormat.ENCODING_PCM_32BIT)
+        }
+
+        /**
+         * Determines whether requesting PERFORMANCE_MODE_LOW_LATENCY (Android AudioFlinger FAST / RAW
+         * output thread) is safe and beneficial for clean linear PCM playback without forcing sample rate
+         * conversion on hi-res (> 48 kHz) or non-native-rate USB DAC hardware paths.
+         */
+        @JvmStatic
+        fun shouldRequestRawLowLatencyTrack(
+            isRawPcmEnabled: Boolean,
+            isBluetoothDevice: Boolean,
+            isUsbDevice: Boolean,
+            targetSampleRateHz: Int,
+            halNativeRateHz: Int = 48000
+        ): Boolean {
+            if (!isRawPcmEnabled || isBluetoothDevice) return false
+            if (targetSampleRateHz <= 0 || targetSampleRateHz > 48000) return false
+            val effectiveNativeRate = if (halNativeRateHz > 0) halNativeRateHz else 48000
+            return targetSampleRateHz == effectiveNativeRate
+        }
+
+        /**
+         * Matches the audio track's bit depth against the active sink's actual supported
+         * PCM encodings (e.g., 24-bit/32-bit USB DAC vs 16-bit internal phone hardware).
+         */
+        fun selectBestOutputEncodingForDevice(
+            sourceBitDepth: Int,
+            decodedEncoding: Int,
+            deviceEncodings: IntArray,
+            isUsbDevice: Boolean = false,
+            apiLevel: Int = Build.VERSION.SDK_INT,
+            preferRawPcm: Boolean = true
+        ): Int {
+            val decodedBits = when {
+                decodedEncoding == android.media.AudioFormat.ENCODING_PCM_FLOAT -> 32
+                apiLevel >= Build.VERSION_CODES.S &&
+                    decodedEncoding == android.media.AudioFormat.ENCODING_PCM_32BIT -> 32
+                apiLevel >= Build.VERSION_CODES.S &&
+                    decodedEncoding == android.media.AudioFormat.ENCODING_PCM_24BIT_PACKED -> 24
+                decodedEncoding == android.media.AudioFormat.ENCODING_PCM_24BIT_PACKED -> 24
+                else -> 16
+            }
+            val effectiveBits = if (sourceBitDepth > 0) sourceBitDepth else decodedBits
+
+            // Empty encodings list means Android lets apps attempt arbitrary/default PCM formats
+            if (deviceEncodings.isEmpty()) {
+                return when {
+                    effectiveBits >= 32 && apiLevel >= Build.VERSION_CODES.S &&
+                        (isUsbDevice || preferRawPcm || decodedEncoding == android.media.AudioFormat.ENCODING_PCM_32BIT) ->
+                        android.media.AudioFormat.ENCODING_PCM_32BIT
+                    effectiveBits == 24 && isUsbDevice && apiLevel >= Build.VERSION_CODES.S ->
+                        android.media.AudioFormat.ENCODING_PCM_24BIT_PACKED
+                    effectiveBits >= 24 && apiLevel >= Build.VERSION_CODES.O ->
+                        android.media.AudioFormat.ENCODING_PCM_FLOAT
+                    else -> android.media.AudioFormat.ENCODING_PCM_16BIT
+                }
+            }
+
+            val supported = deviceEncodings.toSet()
+
+            if (effectiveBits <= 16) {
+                if (supported.contains(android.media.AudioFormat.ENCODING_PCM_16BIT)) {
+                    return android.media.AudioFormat.ENCODING_PCM_16BIT
+                }
+                if (preferRawPcm) {
+                    if (apiLevel >= Build.VERSION_CODES.S && supported.contains(android.media.AudioFormat.ENCODING_PCM_24BIT_PACKED)) {
+                        return android.media.AudioFormat.ENCODING_PCM_24BIT_PACKED
+                    }
+                    if (apiLevel >= Build.VERSION_CODES.S && supported.contains(android.media.AudioFormat.ENCODING_PCM_32BIT)) {
+                        return android.media.AudioFormat.ENCODING_PCM_32BIT
+                    }
+                }
+            }
+
+            val priority = when {
+                effectiveBits >= 32 && !preferRawPcm && !isUsbDevice && decodedEncoding == android.media.AudioFormat.ENCODING_PCM_FLOAT -> buildList {
+                    add(android.media.AudioFormat.ENCODING_PCM_FLOAT)
+                    if (apiLevel >= Build.VERSION_CODES.S) {
+                        add(android.media.AudioFormat.ENCODING_PCM_32BIT)
+                        add(android.media.AudioFormat.ENCODING_PCM_24BIT_PACKED)
+                    }
+                    add(android.media.AudioFormat.ENCODING_PCM_16BIT)
+                }
+                effectiveBits >= 32 -> buildList {
+                    if (apiLevel >= Build.VERSION_CODES.S) {
+                        add(android.media.AudioFormat.ENCODING_PCM_32BIT)
+                    }
+                    if (preferRawPcm && apiLevel >= Build.VERSION_CODES.S) {
+                        add(android.media.AudioFormat.ENCODING_PCM_24BIT_PACKED)
+                    }
+                    add(android.media.AudioFormat.ENCODING_PCM_FLOAT)
+                    if (!preferRawPcm && apiLevel >= Build.VERSION_CODES.S) {
+                        add(android.media.AudioFormat.ENCODING_PCM_24BIT_PACKED)
+                    }
+                    add(android.media.AudioFormat.ENCODING_PCM_16BIT)
+                }
+                else -> buildList {
+                    // 24-bit source: match exact 24-bit first, then 32-bit integer container, then float, else 16-bit
+                    if (apiLevel >= Build.VERSION_CODES.S) {
+                        add(android.media.AudioFormat.ENCODING_PCM_24BIT_PACKED)
+                        add(android.media.AudioFormat.ENCODING_PCM_32BIT)
+                    }
+                    add(android.media.AudioFormat.ENCODING_PCM_FLOAT)
+                    add(android.media.AudioFormat.ENCODING_PCM_16BIT)
+                }
+            }
+
+            return priority.firstOrNull { supported.contains(it) }
+                ?: android.media.AudioFormat.ENCODING_PCM_16BIT
+        }
+
+        fun selectBestSampleRateForDevice(
+            requestedRate: Int,
+            deviceRates: IntArray
+        ): Int {
+            val valid = deviceRates.filter { it > 0 }.sorted()
+            if (valid.isEmpty()) return requestedRate.coerceIn(8000, 768000)
+            if (valid.contains(requestedRate)) return requestedRate
+            return valid.firstOrNull { it >= requestedRate } ?: valid.last()
+        }
+
+        /**
+         * Source-Match Playback encoding: preserves source bit depth directly
+         * (e.g., 24-bit/32-bit stays high-res via PCM_24BIT_PACKED, PCM_32BIT, or PCM_FLOAT)
+         * rather than clamping down to the device's default 16-bit HAL format.
+         */
+        fun selectSourceMatchedEncoding(
+            sourceBitDepth: Int,
+            decodedEncoding: Int,
+            apiLevel: Int = Build.VERSION.SDK_INT
+        ): Int {
+            val effectiveBits = maxOf(
+                sourceBitDepth,
+                when {
+                    decodedEncoding == android.media.AudioFormat.ENCODING_PCM_FLOAT -> 32
+                    apiLevel >= Build.VERSION_CODES.S &&
+                        decodedEncoding == android.media.AudioFormat.ENCODING_PCM_32BIT -> 32
+                    apiLevel >= Build.VERSION_CODES.S &&
+                        decodedEncoding == android.media.AudioFormat.ENCODING_PCM_24BIT_PACKED -> 24
+                    else -> 16
+                }
+            )
+            return when {
+                effectiveBits <= 16 -> android.media.AudioFormat.ENCODING_PCM_16BIT
+                apiLevel >= Build.VERSION_CODES.S &&
+                    decodedEncoding == android.media.AudioFormat.ENCODING_PCM_32BIT ->
+                    android.media.AudioFormat.ENCODING_PCM_32BIT
+                apiLevel >= Build.VERSION_CODES.S &&
+                    decodedEncoding == android.media.AudioFormat.ENCODING_PCM_24BIT_PACKED ->
+                    android.media.AudioFormat.ENCODING_PCM_24BIT_PACKED
+                apiLevel >= Build.VERSION_CODES.O ->
+                    // PCM_FLOAT carries exact 24-bit mantissa precision and works across
+                    // AAudio EXCLUSIVE/SHARED and AudioTrack even on 16-bit/48kHz HALs.
+                    android.media.AudioFormat.ENCODING_PCM_FLOAT
+                else -> android.media.AudioFormat.ENCODING_PCM_16BIT
+            }
+        }
+
+        /**
+         * Source-Match Playback sample rate: requests the source file's exact sample rate
+         * as-is instead of clamping down to the HAL's default 48kHz mixer rate.
+         */
+        fun selectSourceMatchedSampleRate(sourceRate: Int): Int {
+            return if (sourceRate > 0) sourceRate.coerceIn(8000, 768000) else 48000
+        }
+
+        data class DeviceOutputTargetPlan(
+            val sampleRateHz: Int,
+            val androidEncoding: Int,
+            val bitDepth: Int,
+            val sampleRateConverted: Boolean,
+            val bitDepthReduced: Boolean,
+            val reason: String
+        )
+
+        /**
+         * Plans the final hardware-safe PCM output configuration driven strictly by the
+         * active output device's verified capabilities—NOT blindly forcing unsupported
+         * source resolutions onto limited hardware, and NOT capping capable DACs.
+         */
+        @JvmStatic
+        fun planDeviceCapabilityDrivenOutput(
+            sourceSampleRate: Int,
+            sourceBitDepth: Int,
+            decodedEncoding: Int,
+            deviceSampleRates: IntArray,
+            deviceEncodings: IntArray,
+            halNativeRate: Int = 48000,
+            isUsbDevice: Boolean = false,
+            isBluetoothDevice: Boolean = false,
+            apiLevel: Int = Build.VERSION.SDK_INT,
+            preferRawPcm: Boolean = true
+        ): DeviceOutputTargetPlan {
+            val safeSrcRate = if (sourceSampleRate > 0) sourceSampleRate.coerceIn(8000, 768000) else 48000
+            val decodedBits = when {
+                decodedEncoding == android.media.AudioFormat.ENCODING_PCM_FLOAT -> 32
+                apiLevel >= Build.VERSION_CODES.S &&
+                    decodedEncoding == android.media.AudioFormat.ENCODING_PCM_32BIT -> 32
+                apiLevel >= Build.VERSION_CODES.S &&
+                    decodedEncoding == android.media.AudioFormat.ENCODING_PCM_24BIT_PACKED -> 24
+                decodedEncoding == android.media.AudioFormat.ENCODING_PCM_24BIT_PACKED -> 24
+                else -> 16
+            }
+            val safeSrcBits = if (sourceBitDepth > 0) sourceBitDepth.coerceIn(16, 32) else decodedBits
+
+            val validRates = deviceSampleRates.filter { it > 0 }.distinct().sorted().toIntArray()
+            val targetRate = when {
+                validRates.isNotEmpty() -> selectBestSampleRateForDevice(safeSrcRate, validRates)
+                isUsbDevice -> safeSrcRate.coerceIn(8000, 768000)
+                else -> halNativeRate.coerceIn(44100, 48000)
+            }
+
+            val validEncs = deviceEncodings.filter { it != 0 }.distinct().toIntArray()
+            val targetEncoding = when {
+                isBluetoothDevice -> android.media.AudioFormat.ENCODING_PCM_16BIT
+                isUsbDevice -> selectBestOutputEncodingForDevice(
+                    sourceBitDepth = safeSrcBits,
+                    decodedEncoding = decodedEncoding,
+                    deviceEncodings = validEncs,
+                    isUsbDevice = true,
+                    apiLevel = apiLevel,
+                    preferRawPcm = preferRawPcm
+                )
+                validEncs.isEmpty() -> android.media.AudioFormat.ENCODING_PCM_16BIT
+                else -> {
+                    // Internal / wired route: use true hardware integer depth when supported (24/32-bit);
+                    // never treat AudioFlinger's software PCM_FLOAT mixer input as a 32-bit hardware DAC output.
+                    val hasIntHiRes = (apiLevel >= Build.VERSION_CODES.S &&
+                        (validEncs.contains(android.media.AudioFormat.ENCODING_PCM_24BIT_PACKED) ||
+                            validEncs.contains(android.media.AudioFormat.ENCODING_PCM_32BIT)))
+                    if (safeSrcBits > 16 && hasIntHiRes) {
+                        selectBestOutputEncodingForDevice(
+                            sourceBitDepth = safeSrcBits,
+                            decodedEncoding = decodedEncoding,
+                            deviceEncodings = validEncs.filter { it != android.media.AudioFormat.ENCODING_PCM_FLOAT }.toIntArray(),
+                            isUsbDevice = false,
+                            apiLevel = apiLevel,
+                            preferRawPcm = preferRawPcm
+                        )
+                    } else if (validEncs.contains(android.media.AudioFormat.ENCODING_PCM_16BIT)) {
+                        android.media.AudioFormat.ENCODING_PCM_16BIT
+                    } else if (preferRawPcm && validEncs.any { isLinearIntegerEncoding(it, apiLevel) }) {
+                        selectBestOutputEncodingForDevice(
+                            sourceBitDepth = safeSrcBits,
+                            decodedEncoding = decodedEncoding,
+                            deviceEncodings = validEncs.filter { isLinearIntegerEncoding(it, apiLevel) }.toIntArray(),
+                            isUsbDevice = false,
+                            apiLevel = apiLevel,
+                            preferRawPcm = true
+                        )
+                    } else {
+                        selectBestOutputEncodingForDevice(
+                            sourceBitDepth = safeSrcBits,
+                            decodedEncoding = decodedEncoding,
+                            deviceEncodings = validEncs,
+                            isUsbDevice = false,
+                            apiLevel = apiLevel,
+                            preferRawPcm = preferRawPcm
+                        )
+                    }
+                }
+            }
+
+            val targetBits = when {
+                targetEncoding == android.media.AudioFormat.ENCODING_PCM_FLOAT -> 32
+                apiLevel >= Build.VERSION_CODES.S &&
+                    targetEncoding == android.media.AudioFormat.ENCODING_PCM_32BIT -> 32
+                targetEncoding == android.media.AudioFormat.ENCODING_PCM_24BIT_PACKED -> 24
+                else -> 16
+            }
+
+            val rateConverted = targetRate != safeSrcRate
+            val depthReduced = safeSrcBits > targetBits
+            val reason = buildString {
+                if (rateConverted) {
+                    append("SRC ${safeSrcRate}Hz -> ${targetRate}Hz (device capability)")
+                } else {
+                    append("Native ${targetRate}Hz match")
+                }
+                if (depthReduced) {
+                    append(" • TPDF dither ${safeSrcBits}bit -> ${targetBits}bit")
+                } else if (preferRawPcm && !isBluetoothDevice && isLinearIntegerEncoding(targetEncoding, apiLevel)) {
+                    append(" • ${targetBits}-bit RAW linear PCM")
+                } else {
+                    append(" • ${targetBits}-bit matched")
+                }
+            }
+
+            return DeviceOutputTargetPlan(
+                sampleRateHz = targetRate,
+                androidEncoding = targetEncoding,
+                bitDepth = targetBits,
+                sampleRateConverted = rateConverted,
+                bitDepthReduced = depthReduced,
+                reason = reason
+            )
+        }
+
+        /**
+         * Computes the optimal DMA ring buffer size and performance mode from:
+         * - User baseline LatencyProfile & Adaptive DMA toggle
+         * - Active playback connection (USB DAC, Bluetooth A2DP, Wired Analog, Internal Speaker)
+         * - Audio path (AAudio MMAP Exclusive vs Shared / AudioTrack Direct / Standard PCM)
+         * - Playback instances & load (sample rate, bit depth, heavy FIR/Spatial/Stem DSP, recent underruns)
+         */
+        @JvmStatic
+        fun computeAdaptiveDmaPlan(
+            baseProfile: LatencyProfile,
+            isAdaptiveEnabled: Boolean,
+            outputEngine: OutputEngineType,
+            transferEngineMode: TransferEngineMode,
+            isMmapExclusiveEnabled: Boolean,
+            isUsbDevice: Boolean,
+            isBluetoothDevice: Boolean,
+            isWiredAnalog: Boolean,
+            sampleRateHz: Int,
+            bitDepth: Int,
+            isHeavyDspActive: Boolean,
+            nativeBurstFrames: Int,
+            recentUnderruns: Int = 0
+        ): AdaptiveDmaBufferPlan {
+            val burst = nativeBurstFrames.coerceIn(48, 4096)
+            val safeSr = sampleRateHz.coerceIn(8000, 768000)
+            val safeBits = bitDepth.coerceIn(16, 32)
+
+            if (!isAdaptiveEnabled) {
+                val fixedFrames = baseProfile.frames.coerceIn(64, 32768)
+                val aaMult = when (baseProfile) {
+                    LatencyProfile.ULTRA_LOW, LatencyProfile.LOW -> 2
+                    LatencyProfile.AUDIOPHILE_SAFE -> 4
+                    LatencyProfile.STABLE -> 6
+                    LatencyProfile.EXCLUSIVE_HIGH -> 8
+                    LatencyProfile.EXTENDED_BUFFER -> 12
+                    LatencyProfile.STUDIO_4K -> 16
+                    LatencyProfile.DEEP_8K -> 20
+                    LatencyProfile.ULTRA_16K -> 24
+                    LatencyProfile.MAX_32K -> 32
+                }
+                val atMult = when (baseProfile) {
+                    LatencyProfile.ULTRA_LOW -> 1
+                    LatencyProfile.LOW, LatencyProfile.AUDIOPHILE_SAFE -> 2
+                    LatencyProfile.STABLE -> 3
+                    LatencyProfile.EXCLUSIVE_HIGH, LatencyProfile.EXTENDED_BUFFER -> 4
+                    LatencyProfile.STUDIO_4K -> 6
+                    LatencyProfile.DEEP_8K -> 8
+                    LatencyProfile.ULTRA_16K -> 12
+                    LatencyProfile.MAX_32K -> 16
+                }
+                val perfLabel = when (baseProfile) {
+                    LatencyProfile.ULTRA_LOW, LatencyProfile.LOW -> "LOW_LATENCY"
+                    LatencyProfile.STABLE -> "POWER_SAVING"
+                    else -> "NONE"
+                }
+                val aaPerf = when (baseProfile) {
+                    LatencyProfile.ULTRA_LOW,
+                    LatencyProfile.LOW,
+                    LatencyProfile.EXCLUSIVE_HIGH,
+                    LatencyProfile.EXTENDED_BUFFER -> NativeAAudioEngine.PERFORMANCE_MODE_LOW_LATENCY
+                    LatencyProfile.STABLE -> NativeAAudioEngine.PERFORMANCE_MODE_POWER_SAVING
+                    else -> NativeAAudioEngine.PERFORMANCE_MODE_NONE
+                }
+                val atPerf = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    when (baseProfile) {
+                        LatencyProfile.ULTRA_LOW, LatencyProfile.LOW -> AudioTrack.PERFORMANCE_MODE_LOW_LATENCY
+                        LatencyProfile.STABLE -> AudioTrack.PERFORMANCE_MODE_POWER_SAVING
+                        else -> AudioTrack.PERFORMANCE_MODE_NONE
+                    }
+                } else 0
+                val latMs = ((fixedFrames * 1000f) / safeSr)
+                return AdaptiveDmaBufferPlan(
+                    effectiveTargetFrames = fixedFrames,
+                    aaudioBurstMultiplier = aaMult,
+                    audioTrackMultiplier = atMult,
+                    requestedPerformanceModeLabel = perfLabel,
+                    aaudioPerformanceModeInt = aaPerf,
+                    audioTrackPerformanceModeInt = atPerf,
+                    isAdaptiveApplied = false,
+                    summary = "Manual fixed ${fixedFrames}f (~${String.format(java.util.Locale.US, "%.1f", latMs)} ms)"
+                )
+            }
+
+            val srMult = when {
+                safeSr >= 352800 -> 8
+                safeSr >= 176400 -> 4
+                safeSr >= 88200 -> 2
+                else -> 1
+            }
+            val isMmapPath = outputEngine == OutputEngineType.AAUDIO_MMAP_EXCLUSIVE &&
+                isMmapExclusiveEnabled &&
+                !isBluetoothDevice &&
+                transferEngineMode == TransferEngineMode.DIRECT_HAL
+            val xrunFactor = when {
+                recentUnderruns >= 3 -> 4
+                recentUnderruns >= 1 -> 2
+                else -> 1
+            }
+            val dspFactor = if (isHeavyDspActive) 2 else 1
+
+            val routeLabel: String
+            val rawTargetFrames: Int
+            val perfLabel: String
+            val aaPerf: Int
+            val atPerf: Int
+
+            when {
+                isBluetoothDevice -> {
+                    routeLabel = "Bluetooth A2DP"
+                    val btMin = if (isHeavyDspActive || safeSr > 48000) 4096 else 2048
+                    val btScaled = maxOf(btMin, burst * 8 * dspFactor) * xrunFactor
+                    rawTargetFrames = maxOf(baseProfile.frames, btScaled).coerceIn(2048, 16384)
+                    perfLabel = "NONE"
+                    aaPerf = NativeAAudioEngine.PERFORMANCE_MODE_NONE
+                    atPerf = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) AudioTrack.PERFORMANCE_MODE_NONE else 0
+                }
+                isUsbDevice -> {
+                    routeLabel = "USB DAC"
+                    val usbFloor = when {
+                        safeSr >= 352800 || (safeBits >= 24 && safeSr >= 176400 && isHeavyDspActive) -> 8192
+                        safeSr >= 176400 || (safeBits >= 24 && isHeavyDspActive) -> 4096
+                        safeSr >= 88200 -> 2048
+                        else -> 1024
+                    }
+                    val usbScaled = maxOf(usbFloor, burst * 4 * srMult * dspFactor) * xrunFactor
+                    rawTargetFrames = maxOf(baseProfile.frames, usbScaled).coerceIn(1024, 32768)
+                    perfLabel = "NONE"
+                    aaPerf = NativeAAudioEngine.PERFORMANCE_MODE_NONE
+                    atPerf = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) AudioTrack.PERFORMANCE_MODE_NONE else 0
+                }
+                isMmapPath -> {
+                    routeLabel = if (isWiredAnalog) "Wired MMAP Exclusive" else "Internal MMAP Exclusive"
+                    val lowFloor = maxOf(64, burst * 2)
+                    val mmapFrames = (burst * (2 * srMult + if (isHeavyDspActive) 2 else 0)) * xrunFactor
+                    val maxMmap = if (safeSr > 96000 || isHeavyDspActive || recentUnderruns > 0) 4096 else 2048
+                    rawTargetFrames = maxOf(baseProfile.frames, mmapFrames)
+                        .coerceIn(lowFloor, maxMmap)
+                    val useLowLat = rawTargetFrames <= 2048 && safeSr <= 48000 && !isHeavyDspActive
+                    perfLabel = if (useLowLat) "LOW_LATENCY" else "NONE"
+                    aaPerf = if (useLowLat) NativeAAudioEngine.PERFORMANCE_MODE_LOW_LATENCY else NativeAAudioEngine.PERFORMANCE_MODE_NONE
+                    atPerf = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                        if (useLowLat) AudioTrack.PERFORMANCE_MODE_LOW_LATENCY else AudioTrack.PERFORMANCE_MODE_NONE
+                    } else 0
+                }
+                else -> {
+                    routeLabel = when {
+                        transferEngineMode == TransferEngineMode.RING_BUFFER -> "Ring Buffer"
+                        isWiredAnalog -> "Wired Analog Shared"
+                        else -> "Shared AudioTrack"
+                    }
+                    val sharedMin = maxOf(512, burst * 4)
+                    val sharedScaled = sharedMin * srMult * dspFactor * xrunFactor
+                    rawTargetFrames = maxOf(baseProfile.frames, sharedScaled).coerceIn(512, 16384)
+                    val useLowLat = !isHeavyDspActive && safeSr <= 48000 && rawTargetFrames <= 1024
+                    perfLabel = if (useLowLat) "LOW_LATENCY" else "NONE"
+                    aaPerf = if (useLowLat) NativeAAudioEngine.PERFORMANCE_MODE_LOW_LATENCY else NativeAAudioEngine.PERFORMANCE_MODE_NONE
+                    atPerf = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                        if (useLowLat) AudioTrack.PERFORMANCE_MODE_LOW_LATENCY else AudioTrack.PERFORMANCE_MODE_NONE
+                    } else 0
+                }
+            }
+
+            // Round up to burst multiple and clamp cleanly within [64, 32768]
+            val alignedFrames = (((rawTargetFrames + burst - 1) / burst) * burst).coerceIn(64, 32768)
+            val aaMult = ((alignedFrames + burst - 1) / burst).coerceIn(2, 64)
+            val atMult = ((alignedFrames + burst - 1) / burst).coerceIn(1, 32)
+            val latMs = (alignedFrames * 1000f) / safeSr
+            val srKhzLabel = if (safeSr % 1000 == 0) "${safeSr / 1000}kHz" else String.format(java.util.Locale.US, "%.1fkHz", safeSr / 1000.0)
+            val dspNote = if (isHeavyDspActive) " • FIR/DSP" else ""
+            val xrunNote = if (recentUnderruns > 0) " • ${recentUnderruns}x xrun-guard" else ""
+
+            return AdaptiveDmaBufferPlan(
+                effectiveTargetFrames = alignedFrames,
+                aaudioBurstMultiplier = aaMult,
+                audioTrackMultiplier = atMult,
+                requestedPerformanceModeLabel = perfLabel,
+                aaudioPerformanceModeInt = aaPerf,
+                audioTrackPerformanceModeInt = atPerf,
+                isAdaptiveApplied = true,
+                summary = "Auto ${alignedFrames}f (~${String.format(java.util.Locale.US, "%.1f", latMs)} ms) • $routeLabel • $srKhzLabel$dspNote$xrunNote"
+            )
+        }
     }
 }

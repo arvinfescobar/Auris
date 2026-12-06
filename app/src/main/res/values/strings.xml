@@ -1,3 +1,13 @@
 <resources>
     <string name="app_name">Auris</string>
+    <string name="widget_glass_label">Auris • Glass Deck</string>
+    <string name="widget_glass_desc">Obsidian Graphite smoked playback card with artwork, progress, shuffle, and repeat.</string>
+    <string name="widget_compact_label">Auris • Compact Pill</string>
+    <string name="widget_compact_desc">Slim single-row capsule player with quick transport controls.</string>
+    <string name="widget_cover_label">Auris • Cover Art</string>
+    <string name="widget_cover_desc">Art-forward square card with overlaid track title and transport.</string>
+    <string name="widget_frost_label">Auris • Misty White</string>
+    <string name="widget_frost_desc">Glassmorphic Misty White playback deck with silver edge and gentle depth.</string>
+    <string name="widget_studio_label">Auris • Studio Deck</string>
+    <string name="widget_studio_desc">Tall editorial Obsidian Graphite studio deck with expansive artwork and full controls.</string>
 </resources>

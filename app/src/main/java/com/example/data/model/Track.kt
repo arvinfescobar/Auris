@@ -13,6 +13,11 @@ data class LyricLine(
     tableName = "tracks",
     indices = [
         Index(value = ["signatureHash"], unique = true),
+        Index(value = ["uri"]),
+        Index(value = ["filePath"]),
+        Index(value = ["mediaStoreId"]),
+        Index(value = ["metadataStatus"]),
+        Index(value = ["artworkStatus"]),
         Index(value = ["isHiRes"]),
         Index(value = ["album"]),
         Index(value = ["artist"])
@@ -44,8 +49,24 @@ data class Track(
     val year: String? = null,
     val genre: String? = null,
     val lyricsRaw: String? = null,
-    val dateAdded: Long = System.currentTimeMillis()
+    val dateAdded: Long = System.currentTimeMillis(),
+    val composer: String? = null,
+    val mediaStoreId: Long? = null,
+    val lastModifiedMs: Long = 0L,
+    val metadataStatus: Int = METADATA_EXTRACTED,
+    val artworkStatus: Int = ARTWORK_PROCESSED,
+    val replayGainTrackDb: Float? = null,
+    val replayGainTrackPeak: Float? = null
 ) {
+    companion object {
+        const val METADATA_PENDING = 0
+        const val METADATA_EXTRACTED = 1
+        const val METADATA_FAILED = 2
+
+        const val ARTWORK_PENDING = 0
+        const val ARTWORK_PROCESSED = 1
+        const val ARTWORK_NONE = 2
+    }
     val sampleRateFormatted: String
         get() = when {
             sampleRate >= 1000 -> "${sampleRate / 1000.0} kHz".replace(".0", "")
@@ -57,6 +78,8 @@ data class Track(
 
     val audioBadgeLabel: String
         get() = when {
+            sampleRate >= 705600 -> "DXD $bitDepth/768"
+            sampleRate >= 352800 -> "HI-RES $bitDepth/384"
             sampleRate >= 192000 -> "HI-RES 24/192"
             sampleRate >= 96000 -> "HI-RES 24/96"
             isHiRes -> "HI-RES"
@@ -76,24 +99,43 @@ data class Track(
 
     fun parseLyrics(): List<LyricLine> {
         if (lyricsRaw.isNullOrBlank()) return emptyList()
-        val lines = mutableListOf<LyricLine>()
-        val regex = Regex("""\[(\d{2}):(\d{2})\.(\d{2,3})\](.*)""")
-        lyricsRaw.lines().forEach { line ->
-            val match = regex.find(line.trim())
-            if (match != null) {
-                val min = match.groupValues[1].toLong()
-                val sec = match.groupValues[2].toLong()
-                val msStr = match.groupValues[3].padEnd(3, '0').take(3)
-                val millis = msStr.toLong()
-                val time = min * 60000 + sec * 1000 + millis
-                val text = match.groupValues[4].trim()
+        val normalized = lyricsRaw.removePrefix("\uFEFF")
+        val timedLines = mutableListOf<LyricLine>()
+        val unsyncedLines = mutableListOf<LyricLine>()
+        val timestampRegex = Regex("""\[(?:(\d{1,2}):)?(\d{1,3}):(\d{2})(?:[.:,](\d{1,3}))?]""")
+        val metadataTagRegex = Regex("""^\[[a-zA-Z]{1,12}:.*]$""")
+
+        normalized.lineSequence().forEach { rawLine ->
+            val cleanLine = rawLine.removePrefix("\uFEFF").trimEnd('\r')
+            val trimmed = cleanLine.trim()
+            if (trimmed.isEmpty()) return@forEach
+
+            val matches = timestampRegex.findAll(trimmed).toList()
+            if (matches.isNotEmpty()) {
+                val text = timestampRegex.replace(trimmed, "").trim()
                 if (text.isNotEmpty()) {
-                    lines.add(LyricLine(time, text))
+                    matches.forEach { match ->
+                        val hours = match.groupValues[1].toLongOrNull() ?: 0L
+                        val min = match.groupValues[2].toLongOrNull() ?: 0L
+                        val sec = match.groupValues[3].toLongOrNull() ?: 0L
+                        val frac = match.groupValues[4]
+                        val millis = if (frac.isEmpty()) {
+                            0L
+                        } else {
+                            frac.padEnd(3, '0').take(3).toLongOrNull() ?: 0L
+                        }
+                        val timeMs = hours * 3_600_000L + min * 60_000L + sec * 1_000L + millis
+                        timedLines.add(LyricLine(timeMs, text))
+                    }
                 }
-            } else if (line.isNotBlank() && !line.startsWith("[")) {
-                lines.add(LyricLine(-1L, line.trim()))
+            } else if (!metadataTagRegex.matches(trimmed)) {
+                unsyncedLines.add(LyricLine(-1L, trimmed))
             }
         }
-        return lines
+
+        if (timedLines.isNotEmpty()) {
+            return timedLines.sortedBy { it.timeMs }
+        }
+        return unsyncedLines
     }
 }

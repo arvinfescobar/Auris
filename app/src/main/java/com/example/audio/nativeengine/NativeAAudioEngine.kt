@@ -28,7 +28,8 @@ data class NativeAAudioTelemetry(
     val framesWritten: Long = 0L,
     val framesRead: Long = 0L,
     val streamStateCode: Int = 0,
-    val lastErrorCode: Int = 0
+    val lastErrorCode: Int = 0,
+    val outputLatencyMs: Int = 0
 ) {
     val requestedSharingLabel: String
         get() = if (requestedSharingMode == NativeAAudioEngine.SHARING_MODE_EXCLUSIVE) "EXCLUSIVE" else "SHARED"
@@ -97,11 +98,14 @@ class NativeAAudioEngine {
         forceMmap: Boolean = true,
         performanceMode: Int = PERFORMANCE_MODE_LOW_LATENCY,
         burstMultiplier: Int = 2,
-        preferredDeviceId: Int = 0
+        preferredDeviceId: Int = 0,
+        isRawPcmEnabled: Boolean = true,
+        halNativeRate: Int = 48000
     ): Boolean {
         synchronized(handleLock) {
             if (!isAvailable()) return false
             val aaudioFmt = androidEncodingToAAudioFormat(androidEncoding)
+            val allowHiResIntFormats = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
             return try {
                 nativeOpenStream(
                     handle = nativeHandle,
@@ -112,7 +116,10 @@ class NativeAAudioEngine {
                     forceMmap = forceMmap,
                     perfMode = performanceMode,
                     burstMultiplier = burstMultiplier,
-                    preferredDeviceId = preferredDeviceId
+                    preferredDeviceId = preferredDeviceId,
+                    allowHiResIntFormats = allowHiResIntFormats,
+                    isRawPcmEnabled = isRawPcmEnabled,
+                    halNativeRate = halNativeRate
                 )
             } catch (t: Throwable) {
                 Log.e(TAG, "nativeOpenStream error", t)
@@ -136,9 +143,36 @@ class NativeAAudioEngine {
         nativeFlushStream(nativeHandle)
     }
 
+    fun drain(timeoutMs: Int = 1800): Boolean = synchronized(handleLock) {
+        if (!isAvailable()) return false
+        try {
+            nativeDrainStream(nativeHandle, timeoutMs)
+        } catch (_: Throwable) {
+            false
+        }
+    }
+
     fun stop(): Boolean = synchronized(handleLock) {
         if (!isAvailable()) return false
         nativeStopStream(nativeHandle)
+    }
+
+    fun prepareForReuse(burstMultiplier: Int = 2): Boolean = synchronized(handleLock) {
+        if (!isAvailable()) return false
+        try {
+            nativePrepareForReuse(nativeHandle, burstMultiplier)
+        } catch (_: Throwable) {
+            false
+        }
+    }
+
+    fun abortWrites() {
+        val h = nativeHandle
+        if (isNativeLoaded() && h != 0L) {
+            try {
+                nativeAbortWrites(h)
+            } catch (_: Throwable) {}
+        }
     }
 
     fun closeStream() = synchronized(handleLock) {
@@ -172,10 +206,20 @@ class NativeAAudioEngine {
         return nativeWriteBytes(h, data, offset, count)
     }
 
+    fun getRingBufferFillFrames(): Int {
+        val h = nativeHandle
+        if (!isNativeLoaded() || h == 0L) return 0
+        return try {
+            nativeGetRingBufferFillFrames(h)
+        } catch (_: Throwable) {
+            0
+        }
+    }
+
     fun getTelemetry(): NativeAAudioTelemetry? {
         val h = nativeHandle
         if (!isNativeLoaded() || h == 0L) return null
-        val ints = IntArray(20)
+        val ints = IntArray(21)
         val longs = LongArray(4)
         if (!nativeGetTelemetry(h, ints, longs)) return null
         return NativeAAudioTelemetry(
@@ -202,7 +246,8 @@ class NativeAAudioEngine {
             framesWritten = longs[0],
             framesRead = longs[1],
             streamStateCode = longs[2].toInt(),
-            lastErrorCode = longs[3].toInt()
+            lastErrorCode = longs[3].toInt(),
+            outputLatencyMs = ints[20]
         )
     }
 
@@ -229,19 +274,36 @@ class NativeAAudioEngine {
         forceMmap: Boolean,
         perfMode: Int,
         burstMultiplier: Int,
-        preferredDeviceId: Int
+        preferredDeviceId: Int,
+        allowHiResIntFormats: Boolean,
+        isRawPcmEnabled: Boolean,
+        halNativeRate: Int
     ): Boolean
 
     private external fun nativeStartStream(handle: Long): Boolean
     private external fun nativePauseStream(handle: Long): Boolean
     private external fun nativeFlushStream(handle: Long): Boolean
+    private external fun nativeDrainStream(handle: Long, timeoutMs: Int): Boolean
     private external fun nativeStopStream(handle: Long): Boolean
+    private external fun nativePrepareForReuse(handle: Long, burstMultiplier: Int): Boolean
+    private external fun nativeAbortWrites(handle: Long)
     private external fun nativeCloseStream(handle: Long)
     private external fun nativeSetDuckGain(handle: Long, gain: Float)
     private external fun nativeWriteShorts(handle: Long, data: ShortArray, offsetShorts: Int, countShorts: Int): Int
     private external fun nativeWriteFloats(handle: Long, data: FloatArray, offsetFloats: Int, countFloats: Int): Int
     private external fun nativeWriteBytes(handle: Long, data: ByteArray, offsetBytes: Int, countBytes: Int): Int
     private external fun nativeGetTelemetry(handle: Long, outInts: IntArray, outLongs: LongArray): Boolean
+    private external fun nativeGetRingBufferFillFrames(handle: Long): Int
+    private external fun nativeErrorCodeToText(errorCode: Int): String
+
+    fun errorCodeToText(errorCode: Int): String {
+        if (!isNativeLoaded()) return "AAUDIO_ERROR($errorCode)"
+        return try {
+            nativeErrorCodeToText(errorCode)
+        } catch (_: Throwable) {
+            "AAUDIO_ERROR($errorCode)"
+        }
+    }
 
     companion object {
         private const val TAG = "NativeAAudioEngine"

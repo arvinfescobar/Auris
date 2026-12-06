@@ -1,10 +1,26 @@
 #include "AurisAAudioEngine.h"
+#include "AurisFirConvolver.h"
+#include "AurisSpatialEngine.h"
+#include "SpectralAnalyzer.h"
 #include <jni.h>
 #include <cstdint>
+#include <string>
 
 namespace {
 inline auris::AurisAAudioEngine* fromHandle(jlong handle) {
     return reinterpret_cast<auris::AurisAAudioEngine*>(handle);
+}
+
+inline auris::SpectralAnalyzerKernel* fromSpectralHandle(jlong handle) {
+    return reinterpret_cast<auris::SpectralAnalyzerKernel*>(handle);
+}
+
+inline auris::AurisSpatialEngine* fromSpatialHandle(jlong handle) {
+    return reinterpret_cast<auris::AurisSpatialEngine*>(handle);
+}
+
+inline auris::AurisFirConvolver* fromFirHandle(jlong handle) {
+    return reinterpret_cast<auris::AurisFirConvolver*>(handle);
 }
 } // namespace
 
@@ -43,7 +59,10 @@ Java_com_example_audio_nativeengine_NativeAAudioEngine_nativeOpenStream(
     jboolean forceMmap,
     jint perfMode,
     jint burstMultiplier,
-    jint preferredDeviceId
+    jint preferredDeviceId,
+    jboolean allowHiResIntFormats,
+    jboolean isRawPcmEnabled,
+    jint halNativeRate
 ) {
     auto* engine = fromHandle(handle);
     if (!engine) return JNI_FALSE;
@@ -60,7 +79,10 @@ Java_com_example_audio_nativeengine_NativeAAudioEngine_nativeOpenStream(
         perf,
         forceMmap == JNI_TRUE,
         burstMultiplier,
-        preferredDeviceId
+        preferredDeviceId,
+        allowHiResIntFormats == JNI_TRUE,
+        isRawPcmEnabled == JNI_TRUE,
+        halNativeRate
     );
     return ok ? JNI_TRUE : JNI_FALSE;
 }
@@ -96,6 +118,17 @@ Java_com_example_audio_nativeengine_NativeAAudioEngine_nativeFlushStream(
 }
 
 JNIEXPORT jboolean JNICALL
+Java_com_example_audio_nativeengine_NativeAAudioEngine_nativeDrainStream(
+    JNIEnv* /*env*/,
+    jobject /*thiz*/,
+    jlong handle,
+    jint timeoutMs
+) {
+    auto* engine = fromHandle(handle);
+    return (engine && engine->drain(timeoutMs)) ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT jboolean JNICALL
 Java_com_example_audio_nativeengine_NativeAAudioEngine_nativeStopStream(
     JNIEnv* /*env*/,
     jobject /*thiz*/,
@@ -103,6 +136,29 @@ Java_com_example_audio_nativeengine_NativeAAudioEngine_nativeStopStream(
 ) {
     auto* engine = fromHandle(handle);
     return (engine && engine->stop()) ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT jboolean JNICALL
+Java_com_example_audio_nativeengine_NativeAAudioEngine_nativePrepareForReuse(
+    JNIEnv* /*env*/,
+    jobject /*thiz*/,
+    jlong handle,
+    jint burstMultiplier
+) {
+    auto* engine = fromHandle(handle);
+    return (engine && engine->prepareForReuse(burstMultiplier)) ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT void JNICALL
+Java_com_example_audio_nativeengine_NativeAAudioEngine_nativeAbortWrites(
+    JNIEnv* /*env*/,
+    jobject /*thiz*/,
+    jlong handle
+) {
+    auto* engine = fromHandle(handle);
+    if (engine) {
+        engine->abortWrites();
+    }
 }
 
 JNIEXPORT void JNICALL
@@ -218,10 +274,10 @@ Java_com_example_audio_nativeengine_NativeAAudioEngine_nativeGetTelemetry(
 ) {
     auto* engine = fromHandle(handle);
     if (!engine || !outInts || !outLongs) return JNI_FALSE;
-    if (env->GetArrayLength(outInts) < 20 || env->GetArrayLength(outLongs) < 2) return JNI_FALSE;
+    if (env->GetArrayLength(outInts) < 20 || env->GetArrayLength(outLongs) < 4) return JNI_FALSE;
 
     const auto t = engine->getTelemetry();
-    jint ints[20] = {
+    jint ints[21] = {
         t.isStreamOpen ? 1 : 0,
         t.isStreamStarted ? 1 : 0,
         t.isDisconnected ? 1 : 0,
@@ -241,9 +297,11 @@ Java_com_example_audio_nativeengine_NativeAAudioEngine_nativeGetTelemetry(
         t.framesPerBurst,
         t.bufferSizeInFrames,
         t.bufferCapacityInFrames,
-        t.xRunCount + t.callbackUnderrunCount
+        t.xRunCount + t.callbackUnderrunCount,
+        t.outputLatencyMs
     };
-    env->SetIntArrayRegion(outInts, 0, 20, ints);
+    const jsize intLen = env->GetArrayLength(outInts);
+    env->SetIntArrayRegion(outInts, 0, intLen >= 21 ? 21 : 20, ints);
 
     jlong longs[4] = {
         t.framesWrittenToStream,
@@ -255,6 +313,588 @@ Java_com_example_audio_nativeengine_NativeAAudioEngine_nativeGetTelemetry(
     env->SetLongArrayRegion(outLongs, 0, longLen >= 4 ? 4 : 2, longs);
 
     return JNI_TRUE;
+}
+
+JNIEXPORT jint JNICALL
+Java_com_example_audio_nativeengine_NativeAAudioEngine_nativeGetRingBufferFillFrames(
+    JNIEnv* /*env*/,
+    jobject /*thiz*/,
+    jlong handle
+) {
+    auto* engine = fromHandle(handle);
+    return engine ? engine->getRingBufferFilledFrames() : 0;
+}
+
+JNIEXPORT jstring JNICALL
+Java_com_example_audio_nativeengine_NativeAAudioEngine_nativeErrorCodeToText(
+    JNIEnv* env,
+    jobject /*thiz*/,
+    jint errorCode
+) {
+    const char* txt = auris::AurisAAudioEngine::errorCodeToText(errorCode);
+    return env->NewStringUTF(txt ? txt : "AAUDIO_ERROR_UNKNOWN");
+}
+
+JNIEXPORT jlong JNICALL
+Java_com_example_audio_analysis_NativeSpectralKernel_nativeCreateKernel(
+    JNIEnv* /*env*/,
+    jobject /*thiz*/
+) {
+    auto* kernel = new auris::SpectralAnalyzerKernel();
+    return reinterpret_cast<jlong>(kernel);
+}
+
+JNIEXPORT void JNICALL
+Java_com_example_audio_analysis_NativeSpectralKernel_nativeDestroyKernel(
+    JNIEnv* /*env*/,
+    jobject /*thiz*/,
+    jlong handle
+) {
+    auto* kernel = fromSpectralHandle(handle);
+    if (kernel) {
+        delete kernel;
+    }
+}
+
+JNIEXPORT jboolean JNICALL
+Java_com_example_audio_analysis_NativeSpectralKernel_nativeComputeLogSpectrum(
+    JNIEnv* env,
+    jobject /*thiz*/,
+    jlong handle,
+    jfloatArray leftSamples,
+    jfloatArray rightSamples,
+    jint fftSize,
+    jint sampleRateHz,
+    jint windowType,
+    jint channelMode,
+    jboolean computeStereoRight,
+    jfloat minFreqHz,
+    jfloat maxFreqHz,
+    jint numBins,
+    jfloatArray outMainDb,
+    jfloatArray outRightDb,
+    jfloatArray outStats
+) {
+    auto* kernel = fromSpectralHandle(handle);
+    if (!kernel || !leftSamples || !rightSamples || !outMainDb || numBins <= 0) {
+        return JNI_FALSE;
+    }
+    if (env->GetArrayLength(leftSamples) < fftSize ||
+        env->GetArrayLength(rightSamples) < fftSize ||
+        env->GetArrayLength(outMainDb) < numBins) {
+        return JNI_FALSE;
+    }
+
+    jboolean isCopyL = JNI_FALSE;
+    jboolean isCopyR = JNI_FALSE;
+    jfloat* ptrL = env->GetFloatArrayElements(leftSamples, &isCopyL);
+    jfloat* ptrR = env->GetFloatArrayElements(rightSamples, &isCopyR);
+    jfloat* ptrOutMain = env->GetFloatArrayElements(outMainDb, nullptr);
+
+    jfloat* ptrOutRight = nullptr;
+    if (computeStereoRight == JNI_TRUE && outRightDb && env->GetArrayLength(outRightDb) >= numBins) {
+        ptrOutRight = env->GetFloatArrayElements(outRightDb, nullptr);
+    }
+
+    jfloat* ptrStats = nullptr;
+    if (outStats && env->GetArrayLength(outStats) >= 4) {
+        ptrStats = env->GetFloatArrayElements(outStats, nullptr);
+    }
+
+    const bool ok = (ptrL && ptrR && ptrOutMain) && kernel->computeLogSpectrum(
+        ptrL,
+        ptrR,
+        fftSize,
+        sampleRateHz,
+        windowType,
+        channelMode,
+        computeStereoRight == JNI_TRUE,
+        minFreqHz,
+        maxFreqHz,
+        numBins,
+        ptrOutMain,
+        ptrOutRight,
+        ptrStats
+    );
+
+    if (ptrL) env->ReleaseFloatArrayElements(leftSamples, ptrL, JNI_ABORT);
+    if (ptrR) env->ReleaseFloatArrayElements(rightSamples, ptrR, JNI_ABORT);
+    if (ptrOutMain) env->ReleaseFloatArrayElements(outMainDb, ptrOutMain, ok ? 0 : JNI_ABORT);
+    if (ptrOutRight) env->ReleaseFloatArrayElements(outRightDb, ptrOutRight, ok ? 0 : JNI_ABORT);
+    if (ptrStats) env->ReleaseFloatArrayElements(outStats, ptrStats, ok ? 0 : JNI_ABORT);
+
+    return ok ? JNI_TRUE : JNI_FALSE;
+}
+
+// =========================================================================
+// AurisSpatialEngine (SAF v1.3.4 + Eigen 3.4.0) JNI Bridge
+// =========================================================================
+
+JNIEXPORT jlong JNICALL
+Java_com_example_audio_spatial_NativeSpatialEngine_nativeCreateSpatialEngine(
+    JNIEnv* /*env*/,
+    jobject /*thiz*/
+) {
+    auto* engine = new auris::AurisSpatialEngine();
+    return reinterpret_cast<jlong>(engine);
+}
+
+JNIEXPORT void JNICALL
+Java_com_example_audio_spatial_NativeSpatialEngine_nativeDestroySpatialEngine(
+    JNIEnv* /*env*/,
+    jobject /*thiz*/,
+    jlong handle
+) {
+    auto* engine = fromSpatialHandle(handle);
+    if (engine) {
+        delete engine;
+    }
+}
+
+JNIEXPORT jboolean JNICALL
+Java_com_example_audio_spatial_NativeSpatialEngine_nativeConfigureSpatial(
+    JNIEnv* env,
+    jobject /*thiz*/,
+    jlong handle,
+    jintArray intParams,
+    jfloatArray floatParams
+) {
+    try {
+        auto* engine = fromSpatialHandle(handle);
+        if (!engine || !intParams || !floatParams) return JNI_FALSE;
+        if (env->GetArrayLength(intParams) < 16 || env->GetArrayLength(floatParams) < 13) return JNI_FALSE;
+
+        jint ints[16] = {0};
+        jfloat floats[13] = {0.0f};
+        env->GetIntArrayRegion(intParams, 0, 16, ints);
+        env->GetFloatArrayRegion(floatParams, 0, 13, floats);
+
+        auris::SpatialEngineConfig cfg;
+        cfg.enabled = ints[0] != 0;
+        cfg.mode = ints[1];
+        cfg.sampleRate = ints[2];
+        cfg.inputChannels = ints[3];
+        cfg.outputChannels = ints[4];
+        cfg.hrtfInterpolationEnabled = ints[5] != 0;
+        cfg.virtualLayout = ints[6];
+        cfg.virtualSpeakerBinauralOut = ints[7] != 0;
+        cfg.surroundLayout = ints[8];
+        cfg.surroundUseBinauralForStereoOut = ints[9] != 0;
+        cfg.surroundAllowPhysicalMultichannel = ints[10] != 0;
+        cfg.ambisonicsOrder = ints[11];
+        cfg.ambisonicsChannelOrder = ints[12];
+        cfg.ambisonicsNorm = ints[13];
+        cfg.ambisonicsDecodeToBinaural = ints[14] != 0;
+        cfg.roomEnabled = (ints[15] & 0x1) != 0;
+        cfg.headTrackingEnabled = (ints[15] & 0x2) != 0;
+
+        cfg.azimuthOffsetDeg = floats[0];
+        cfg.elevationOffsetDeg = floats[1];
+        cfg.sourceDistanceMeters = floats[2];
+        cfg.stereoSpread = floats[3];
+        cfg.speakerAngleDeg = floats[4];
+        cfg.speakerSeparation = floats[5];
+        cfg.phantomCenterGain = floats[6];
+        cfg.sceneYawDeg = floats[7];
+        cfg.scenePitchDeg = floats[8];
+        cfg.sceneRollDeg = floats[9];
+        cfg.roomSize = floats[10];
+        cfg.roomAbsorption = floats[11];
+        cfg.roomReverbTimeSec = floats[12];
+        if (env->GetArrayLength(floatParams) >= 14) {
+            jfloat mix = 0.25f;
+            env->GetFloatArrayRegion(floatParams, 13, 1, &mix);
+            cfg.roomWetDryMix = mix;
+        }
+
+        return engine->configure(cfg) ? JNI_TRUE : JNI_FALSE;
+    } catch (...) {
+        return JNI_FALSE;
+    }
+}
+
+JNIEXPORT jboolean JNICALL
+Java_com_example_audio_spatial_NativeSpatialEngine_nativeLoadSofa(
+    JNIEnv* env,
+    jobject /*thiz*/,
+    jlong handle,
+    jstring filePath
+) {
+    auto* engine = fromSpatialHandle(handle);
+    if (!engine || !filePath) return JNI_FALSE;
+    const char* utf = env->GetStringUTFChars(filePath, nullptr);
+    if (!utf) return JNI_FALSE;
+    jboolean ok = JNI_FALSE;
+    try {
+        ok = engine->loadSofaFile(utf) ? JNI_TRUE : JNI_FALSE;
+    } catch (...) {
+        ok = JNI_FALSE;
+    }
+    env->ReleaseStringUTFChars(filePath, utf);
+    return ok;
+}
+
+JNIEXPORT void JNICALL
+Java_com_example_audio_spatial_NativeSpatialEngine_nativeClearSofa(
+    JNIEnv* /*env*/,
+    jobject /*thiz*/,
+    jlong handle
+) {
+    try {
+        auto* engine = fromSpatialHandle(handle);
+        if (engine) {
+            engine->clearCustomSofa();
+        }
+    } catch (...) {
+    }
+}
+
+JNIEXPORT jstring JNICALL
+Java_com_example_audio_spatial_NativeSpatialEngine_nativeGetSofaStatus(
+    JNIEnv* env,
+    jobject /*thiz*/,
+    jlong handle,
+    jintArray outInts
+) {
+    try {
+        auto* engine = fromSpatialHandle(handle);
+        if (!engine || !outInts || env->GetArrayLength(outInts) < 6) {
+            return env->NewStringUTF("||Native engine not initialized");
+        }
+        const auto s = engine->getSofaStatus();
+        jint ints[6] = {
+            s.isCustomLoaded ? 1 : 0,
+            s.isValid ? 1 : 0,
+            s.numMeasurements,
+            s.numReceivers,
+            s.irLength,
+            s.sampleRate
+        };
+        env->SetIntArrayRegion(outInts, 0, 6, ints);
+        const std::string packed = s.title + "|" + s.databaseName + "|" + s.errorMessage;
+        return env->NewStringUTF(packed.c_str());
+    } catch (...) {
+        return env->NewStringUTF("||SOFA status unavailable");
+    }
+}
+
+JNIEXPORT jstring JNICALL
+Java_com_example_audio_spatial_NativeSpatialEngine_nativeGetSpatialTelemetry(
+    JNIEnv* env,
+    jobject /*thiz*/,
+    jlong handle,
+    jintArray outInts,
+    jfloatArray outFloats
+) {
+    try {
+        auto* engine = fromSpatialHandle(handle);
+        if (!engine || !outInts || !outFloats) return env->NewStringUTF("");
+        if (env->GetArrayLength(outInts) < 11 || env->GetArrayLength(outFloats) < 4) {
+            return env->NewStringUTF("");
+        }
+        const auto t = engine->getTelemetry();
+        jint ints[11] = {
+            t.isInitialized ? 1 : 0,
+            t.isActive ? 1 : 0,
+            t.activeMode,
+            t.sampleRate,
+            t.inputChannels,
+            t.outputChannels,
+            t.activeOrder,
+            t.usingCustomSofa ? 1 : 0,
+            t.headTrackingApplied ? 1 : 0,
+            t.hrirDirectionCount,
+            t.hrirFilterLength
+        };
+        env->SetIntArrayRegion(outInts, 0, 11, ints);
+
+        jfloat floats[4] = {
+            t.lastYawDeg,
+            t.lastPitchDeg,
+            t.lastRollDeg,
+            t.estimatedMaxItdMs
+        };
+        env->SetFloatArrayRegion(outFloats, 0, 4, floats);
+        return env->NewStringUTF(t.validationWarning.c_str());
+    } catch (...) {
+        return env->NewStringUTF("");
+    }
+}
+
+JNIEXPORT void JNICALL
+Java_com_example_audio_spatial_NativeSpatialEngine_nativeSetHeadOrientation(
+    JNIEnv* /*env*/,
+    jobject /*thiz*/,
+    jlong handle,
+    jfloat yawDeg,
+    jfloat pitchDeg,
+    jfloat rollDeg
+) {
+    auto* engine = fromSpatialHandle(handle);
+    if (engine) {
+        engine->setHeadOrientation(yawDeg, pitchDeg, rollDeg);
+    }
+}
+
+JNIEXPORT void JNICALL
+Java_com_example_audio_spatial_NativeSpatialEngine_nativeResetSpatialState(
+    JNIEnv* /*env*/,
+    jobject /*thiz*/,
+    jlong handle
+) {
+    auto* engine = fromSpatialHandle(handle);
+    if (engine) {
+        engine->resetState();
+    }
+}
+
+JNIEXPORT jint JNICALL
+Java_com_example_audio_spatial_NativeSpatialEngine_nativeProcessSpatialInterleaved(
+    JNIEnv* env,
+    jobject /*thiz*/,
+    jlong handle,
+    jfloatArray inputInterleaved,
+    jint numInputFrames,
+    jfloatArray outputInterleaved,
+    jint maxOutputFrames
+) {
+    auto* engine = fromSpatialHandle(handle);
+    if (!engine || !inputInterleaved || !outputInterleaved || numInputFrames <= 0 || maxOutputFrames <= 0) {
+        return 0;
+    }
+
+    jboolean isCopyIn = JNI_FALSE;
+    jfloat* inPtr = env->GetFloatArrayElements(inputInterleaved, &isCopyIn);
+    jfloat* outPtr = env->GetFloatArrayElements(outputInterleaved, nullptr);
+    if (!inPtr || !outPtr) {
+        if (inPtr) env->ReleaseFloatArrayElements(inputInterleaved, inPtr, JNI_ABORT);
+        if (outPtr) env->ReleaseFloatArrayElements(outputInterleaved, outPtr, JNI_ABORT);
+        return 0;
+    }
+
+    const int32_t outFrames = engine->processInterleaved(inPtr, numInputFrames, outPtr, maxOutputFrames);
+    env->ReleaseFloatArrayElements(inputInterleaved, inPtr, JNI_ABORT);
+    env->ReleaseFloatArrayElements(outputInterleaved, outPtr, outFrames > 0 ? 0 : JNI_ABORT);
+    return outFrames;
+}
+
+// =========================================================================
+// AurisFirConvolver (NUPOLS Partitioned FFT + Direct FIR) JNI Bridge
+// =========================================================================
+
+JNIEXPORT jlong JNICALL
+Java_com_example_audio_dsp_NativeFirConvolver_nativeCreateConvolver(
+    JNIEnv* /*env*/,
+    jobject /*thiz*/
+) {
+    auto* conv = new auris::AurisFirConvolver();
+    return reinterpret_cast<jlong>(conv);
+}
+
+JNIEXPORT void JNICALL
+Java_com_example_audio_dsp_NativeFirConvolver_nativeDestroyConvolver(
+    JNIEnv* /*env*/,
+    jobject /*thiz*/,
+    jlong handle
+) {
+    auto* conv = fromFirHandle(handle);
+    if (conv) {
+        delete conv;
+    }
+}
+
+JNIEXPORT jboolean JNICALL
+Java_com_example_audio_dsp_NativeFirConvolver_nativeConfigureConvolver(
+    JNIEnv* env,
+    jobject /*thiz*/,
+    jlong handle,
+    jfloatArray leftTaps,
+    jfloatArray rightTaps,
+    jint tapCount,
+    jint channelCount,
+    jint sampleRateHz,
+    jint expectedBufferFrames
+) {
+    auto* conv = fromFirHandle(handle);
+    if (!conv || !leftTaps || tapCount <= 0) return JNI_FALSE;
+    if (env->GetArrayLength(leftTaps) < tapCount) return JNI_FALSE;
+    if (rightTaps && env->GetArrayLength(rightTaps) < tapCount) return JNI_FALSE;
+
+    jboolean isCopyL = JNI_FALSE;
+    jboolean isCopyR = JNI_FALSE;
+    jfloat* ptrL = env->GetFloatArrayElements(leftTaps, &isCopyL);
+    jfloat* ptrR = rightTaps ? env->GetFloatArrayElements(rightTaps, &isCopyR) : nullptr;
+    if (!ptrL || (rightTaps && !ptrR)) {
+        if (ptrL) env->ReleaseFloatArrayElements(leftTaps, ptrL, JNI_ABORT);
+        if (ptrR) env->ReleaseFloatArrayElements(rightTaps, ptrR, JNI_ABORT);
+        return JNI_FALSE;
+    }
+
+    const bool ok = conv->configure(
+        ptrL,
+        ptrR ? ptrR : ptrL,
+        tapCount,
+        channelCount,
+        sampleRateHz,
+        expectedBufferFrames
+    );
+
+    env->ReleaseFloatArrayElements(leftTaps, ptrL, JNI_ABORT);
+    if (ptrR) env->ReleaseFloatArrayElements(rightTaps, ptrR, JNI_ABORT);
+    return ok ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT void JNICALL
+Java_com_example_audio_dsp_NativeFirConvolver_nativeClearConvolver(
+    JNIEnv* /*env*/,
+    jobject /*thiz*/,
+    jlong handle
+) {
+    auto* conv = fromFirHandle(handle);
+    if (conv) {
+        conv->clear();
+    }
+}
+
+JNIEXPORT void JNICALL
+Java_com_example_audio_dsp_NativeFirConvolver_nativeResetState(
+    JNIEnv* /*env*/,
+    jobject /*thiz*/,
+    jlong handle
+) {
+    auto* conv = fromFirHandle(handle);
+    if (conv) {
+        conv->resetState();
+    }
+}
+
+JNIEXPORT void JNICALL
+Java_com_example_audio_dsp_NativeFirConvolver_nativeProcessStereo(
+    JNIEnv* env,
+    jobject /*thiz*/,
+    jlong handle,
+    jfloatArray inLeft,
+    jfloatArray inRight,
+    jfloatArray outLeft,
+    jfloatArray outRight,
+    jint numFrames,
+    jfloat wetMix,
+    jfloat preGainLinear
+) {
+    auto* conv = fromFirHandle(handle);
+    if (!conv || !inLeft || !inRight || !outLeft || !outRight || numFrames <= 0) return;
+
+    jboolean isCopyInL = JNI_FALSE;
+    jboolean isCopyInR = JNI_FALSE;
+    jfloat* pInL = env->GetFloatArrayElements(inLeft, &isCopyInL);
+    jfloat* pInR = env->GetFloatArrayElements(inRight, &isCopyInR);
+    jfloat* pOutL = env->GetFloatArrayElements(outLeft, nullptr);
+    jfloat* pOutR = env->GetFloatArrayElements(outRight, nullptr);
+
+    if (pInL && pInR && pOutL && pOutR) {
+        conv->processStereo(pInL, pInR, pOutL, pOutR, numFrames, wetMix, preGainLinear);
+    }
+
+    if (pInL) env->ReleaseFloatArrayElements(inLeft, pInL, JNI_ABORT);
+    if (pInR) env->ReleaseFloatArrayElements(inRight, pInR, JNI_ABORT);
+    if (pOutL) env->ReleaseFloatArrayElements(outLeft, pOutL, 0);
+    if (pOutR) env->ReleaseFloatArrayElements(outRight, pOutR, 0);
+}
+
+JNIEXPORT jstring JNICALL
+Java_com_example_audio_dsp_NativeFirConvolver_nativeGetMetrics(
+    JNIEnv* env,
+    jobject /*thiz*/,
+    jlong handle,
+    jintArray outInts,
+    jlongArray outLongs,
+    jfloatArray outFloats
+) {
+    auto* conv = fromFirHandle(handle);
+    if (!conv || !outInts || !outLongs || !outFloats) return env->NewStringUTF("None");
+    if (env->GetArrayLength(outInts) < 6 || env->GetArrayLength(outLongs) < 1 || env->GetArrayLength(outFloats) < 3) {
+        return env->NewStringUTF("None");
+    }
+
+    const auto m = conv->getMetrics();
+    jint ints[6] = {
+        m.mode,
+        m.tapCount,
+        m.channelCount,
+        m.sampleRateHz,
+        m.numTiers,
+        m.totalPartitions
+    };
+    env->SetIntArrayRegion(outInts, 0, 6, ints);
+
+    jlong longs[1] = { m.memoryBytes };
+    env->SetLongArrayRegion(outLongs, 0, 1, longs);
+
+    jfloat floats[3] = {
+        m.lastBlockTimeUs,
+        m.avgBlockTimeUs,
+        m.cpuLoadPercent
+    };
+    env->SetFloatArrayRegion(outFloats, 0, 3, floats);
+
+    return env->NewStringUTF(m.partitionSummary.c_str());
+}
+
+JNIEXPORT jstring JNICALL
+Java_com_example_audio_dsp_NativeFirConvolver_nativeBenchmarkTapCount(
+    JNIEnv* env,
+    jobject /*thiz*/,
+    jint tapCount,
+    jint sampleRateHz,
+    jint bufferFrames,
+    jint iterations,
+    jfloat maxAllowedCpuPercent,
+    jintArray outInts,
+    jlongArray outLongs,
+    jfloatArray outFloats
+) {
+    if (!outInts || !outLongs || !outFloats) return env->NewStringUTF("");
+    if (env->GetArrayLength(outInts) < 3 || env->GetArrayLength(outLongs) < 1 || env->GetArrayLength(outFloats) < 4) {
+        return env->NewStringUTF("");
+    }
+
+    const auto r = auris::AurisFirConvolver::benchmarkTapCount(
+        tapCount,
+        sampleRateHz,
+        bufferFrames,
+        iterations,
+        maxAllowedCpuPercent
+    );
+
+    jint ints[3] = {
+        r.passed ? 1 : 0,
+        r.memoryAllocated ? 1 : 0,
+        r.tapCount
+    };
+    env->SetIntArrayRegion(outInts, 0, 3, ints);
+
+    jlong longs[1] = { r.memoryBytes };
+    env->SetLongArrayRegion(outLongs, 0, 1, longs);
+
+    jfloat floats[4] = {
+        r.avgBlockTimeUs,
+        r.maxBlockTimeUs,
+        r.deadlineUs,
+        r.cpuLoadPercent
+    };
+    env->SetFloatArrayRegion(outFloats, 0, 4, floats);
+
+    return env->NewStringUTF(r.partitionSummary.c_str());
+}
+
+JNIEXPORT jlong JNICALL
+Java_com_example_audio_dsp_NativeFirConvolver_nativeEstimateMemoryBytes(
+    JNIEnv* /*env*/,
+    jobject /*thiz*/,
+    jint tapCount,
+    jint channelCount
+) {
+    return static_cast<jlong>(auris::AurisFirConvolver::estimateMemoryBytes(tapCount, channelCount));
 }
 
 } // extern "C"

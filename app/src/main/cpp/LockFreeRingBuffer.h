@@ -89,6 +89,33 @@ public:
     }
 
     /**
+     * Consumer (AAudio real-time callback) reads a frame-aligned multiple of [alignment] bytes.
+     * Prevents 24-bit packed / 32-bit / 16-bit frame boundary misalignment on partial underrun.
+     */
+    size_t readAligned(uint8_t* dst, size_t numBytes, size_t alignment) {
+        if (!dst || numBytes == 0) return 0;
+        const size_t align = (alignment > 1) ? alignment : 1;
+
+        const uint64_t w = writeIndex_.load(std::memory_order_acquire);
+        const uint64_t r = readIndex_.load(std::memory_order_relaxed);
+        const size_t avail = static_cast<size_t>(w >= r ? (w - r) : 0);
+        size_t toRead = std::min(numBytes, avail);
+        toRead -= (toRead % align);
+        if (toRead == 0) return 0;
+
+        const size_t start = static_cast<size_t>(r & mask_);
+        const size_t firstPart = std::min(toRead, capacity_ - start);
+        std::memcpy(dst, storage_.data() + start, firstPart);
+        const size_t secondPart = toRead - firstPart;
+        if (secondPart > 0) {
+            std::memcpy(dst + firstPart, storage_.data(), secondPart);
+        }
+
+        readIndex_.store(r + toRead, std::memory_order_release);
+        return toRead;
+    }
+
+    /**
      * Reset buffer cleanly when stream is paused or stopped (no active consumer).
      */
     void reset() {

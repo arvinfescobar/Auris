@@ -38,7 +38,7 @@ data class ArtworkMetadata(
 object ArtworkExtractor {
 
     private const val TAG = "ArtworkExtractor"
-    private const val MAX_SCAN_HEADER_BYTES = 1024 * 1024 // 1 MB cap for container tag scanning
+    private const val MAX_SCAN_HEADER_BYTES = 8 * 1024 * 1024 // 8 MB cap for non-seekable container tag scanning
     private const val MAX_ARTWORK_BYTES = 16 * 1024 * 1024 // 16 MB safety cap
 
     private val EXTERNAL_COVER_NAMES = listOf(
@@ -62,14 +62,15 @@ object ArtworkExtractor {
         contentUri: String?,
         albumId: Long? = null
     ): ExtractedArtwork? {
-        // 1. Try platform MediaMetadataRetriever (filePath, then content:// URI)
+        // 1. Try container-specific embedded artwork parsers first when local file is readable
+        //    (avoids platform MMR quirks on hi-res FLAC/MP3/M4A/Ogg/Opus) OR try MMR then container.
         val mmrBytes = extractViaMediaMetadataRetriever(context, filePath, contentUri)
         if (mmrBytes != null && mmrBytes.isNotEmpty() && mmrBytes.size <= MAX_ARTWORK_BYTES) {
             val (mime, ext) = inferMimeAndExtension(mmrBytes)
             return ExtractedArtwork.EmbeddedBytes(mmrBytes, mime, ext)
         }
 
-        // 2. Try container-specific embedded artwork parsers (FLAC, Ogg/Opus, ID3v2 APIC, MP4 covr)
+        // 2. Try container-specific embedded artwork parsers (FLAC, Ogg/Opus, ID3v2 APIC, MP4 covr anywhere in file)
         val containerBytes = extractViaContainerParsers(context, filePath, contentUri)
         if (containerBytes != null && containerBytes.isNotEmpty() && containerBytes.size <= MAX_ARTWORK_BYTES) {
             val (mime, ext) = inferMimeAndExtension(containerBytes)
@@ -82,11 +83,17 @@ object ArtworkExtractor {
             return ExtractedArtwork.ExternalUri(externalFile)
         }
 
-        // 4. Try MediaStore album art URI if albumId is known
-        if (albumId != null && albumId > 0L) {
-            val albumArtUri = "content://media/external/audio/albumart/$albumId"
+        // 4. Try MediaStore album art URI (resolve albumId on demand if caller omitted it)
+        val resolvedAlbumId = albumId?.takeIf { it > 0L }
+            ?: lookupMediaStoreAlbumId(context, filePath, contentUri)
+        if (resolvedAlbumId != null && resolvedAlbumId > 0L) {
+            val albumArtUri = "content://media/external/audio/albumart/$resolvedAlbumId"
             if (isContentUriReadable(context, albumArtUri)) {
                 return ExtractedArtwork.ExternalUri(albumArtUri)
+            }
+            val legacyPath = lookupLegacyAlbumArtPath(context, resolvedAlbumId)
+            if (legacyPath != null) {
+                return ExtractedArtwork.ExternalUri(legacyPath)
             }
         }
 
@@ -143,9 +150,23 @@ object ArtworkExtractor {
                 }
             }
             if (!contentUri.isNullOrBlank() && contentUri.startsWith("content://")) {
-                context.contentResolver.openInputStream(Uri.parse(contentUri))?.use { stream ->
-                    val cap = minOf(MAX_SCAN_HEADER_BYTES, 1024 * 1024)
-                    val header = readUpToBytes(stream, cap)
+                val uri = Uri.parse(contentUri)
+                // Prefer seekable FileDescriptor when available so MP4 moov-at-EOF & large ID3v2/FLAC headers succeed
+                try {
+                    context.contentResolver.openFileDescriptor(uri, "r")?.use { pfd ->
+                        java.io.FileInputStream(pfd.fileDescriptor).use { fis ->
+                            val channel = fis.channel
+                            val totalLen = try { channel.size() } catch (_: Exception) { -1L }
+                            if (totalLen > 16L) {
+                                val parsed = parseSeekableChannel(channel, totalLen, lower)
+                                if (parsed != null) return parsed
+                            }
+                        }
+                    }
+                } catch (_: Exception) {}
+
+                context.contentResolver.openInputStream(uri)?.use { stream ->
+                    val header = readUpToBytes(stream, MAX_SCAN_HEADER_BYTES)
                     return parseContainerHeaderBytes(header)
                 }
             }
@@ -155,14 +176,68 @@ object ArtworkExtractor {
         return null
     }
 
+    private fun parseSeekableChannel(
+        channel: java.nio.channels.FileChannel,
+        length: Long,
+        lowerName: String
+    ): ByteArray? {
+        return try {
+            channel.position(0L)
+            val magic = ByteBuffer.allocate(12)
+            var read = 0
+            while (read < 12) {
+                val r = channel.read(magic)
+                if (r <= 0) break
+                read += r
+            }
+            if (read < 4) return null
+            val magicBytes = magic.array()
+            val magicStr = String(magicBytes, 0, 4, Charsets.ISO_8859_1)
+            val isMp4 = (read >= 8 && String(magicBytes, 4, 4, Charsets.ISO_8859_1) == "ftyp") ||
+                lowerName.endsWith(".m4a") || lowerName.endsWith(".mp4") || lowerName.endsWith(".aac")
+            channel.position(0L)
+            when {
+                isMp4 -> parseMp4CovrFromChannel(channel, 0L, length)
+                magicStr == "fLaC" || lowerName.endsWith(".flac") -> {
+                    val buf = readChannelUpTo(channel, minOf(length, MAX_ARTWORK_BYTES.toLong()).toInt())
+                    parseFlacPictureFromBuffer(buf)
+                }
+                magicStr.startsWith("ID3") || lowerName.endsWith(".mp3") -> {
+                    val buf = readChannelUpTo(channel, minOf(length, MAX_ARTWORK_BYTES.toLong()).toInt())
+                    parseId3v2FromBuffer(buf)
+                }
+                else -> {
+                    val buf = readChannelUpTo(channel, minOf(length, MAX_SCAN_HEADER_BYTES.toLong()).toInt())
+                    parseContainerHeaderBytes(buf)
+                }
+            }
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    private fun readChannelUpTo(channel: java.nio.channels.FileChannel, maxBytes: Int): ByteArray {
+        val buf = ByteArray(maxBytes)
+        val bb = ByteBuffer.wrap(buf)
+        while (bb.hasRemaining()) {
+            val r = channel.read(bb)
+            if (r <= 0) break
+        }
+        val total = bb.position()
+        return if (total == maxBytes) buf else buf.copyOf(total)
+    }
+
     internal fun parseContainerFile(file: File, lowerName: String = file.name.lowercase()): ByteArray? {
         if (!file.exists() || !file.canRead() || file.length() < 16) return null
         return try {
             RandomAccessFile(file, "r").use { raf ->
-                val magic = ByteArray(4)
-                raf.readFully(magic)
+                val magic = ByteArray(12)
+                val magicRead = raf.read(magic)
                 raf.seek(0L)
-                val magicStr = String(magic, Charsets.ISO_8859_1)
+                if (magicRead < 4) return null
+                val magicStr = String(magic, 0, 4, Charsets.ISO_8859_1)
+                val isMp4 = (magicRead >= 8 && String(magic, 4, 4, Charsets.ISO_8859_1) == "ftyp") ||
+                    lowerName.endsWith(".m4a") || lowerName.endsWith(".mp4")
                 when {
                     magicStr == "fLaC" || lowerName.endsWith(".flac") -> parseFlacPictureBlock(raf)
                     magicStr.startsWith("ID3") || lowerName.endsWith(".mp3") -> parseId3v2Apic(raf)
@@ -171,6 +246,7 @@ object ArtworkExtractor {
                         raf.readFully(header)
                         parseOggMetadataBlockPicture(header)
                     }
+                    isMp4 -> parseMp4CovrFromChannel(raf.channel, 0L, raf.length())
                     else -> {
                         val header = ByteArray(minOf(file.length(), MAX_SCAN_HEADER_BYTES.toLong()).toInt())
                         raf.readFully(header)
@@ -299,7 +375,8 @@ object ArtworkExtractor {
         if (toRead <= 0) return null
         val tagData = ByteArray(toRead)
         raf.readFully(tagData)
-        return parseId3v2TagBody(tagData, majorVer, (flags and 0x80) != 0)
+        val hasExtHeader = (flags and 0x40) != 0
+        return parseId3v2TagBody(tagData, majorVer, (flags and 0x80) != 0, hasExtHeader)
     }
 
     private fun parseId3v2FromBuffer(bytes: ByteArray): ByteArray? {
@@ -312,12 +389,34 @@ object ArtworkExtractor {
             (bytes[9].toInt() and 0x7F)
         val avail = minOf(tagSize, bytes.size - 10)
         if (avail <= 0) return null
-        return parseId3v2TagBody(bytes.copyOfRange(10, 10 + avail), majorVer, (flags and 0x80) != 0)
+        val hasExtHeader = (flags and 0x40) != 0
+        return parseId3v2TagBody(bytes.copyOfRange(10, 10 + avail), majorVer, (flags and 0x80) != 0, hasExtHeader)
     }
 
-    private fun parseId3v2TagBody(rawBody: ByteArray, majorVer: Int, unsync: Boolean): ByteArray? {
+    private fun parseId3v2TagBody(
+        rawBody: ByteArray,
+        majorVer: Int,
+        unsync: Boolean,
+        hasExtendedHeader: Boolean = false
+    ): ByteArray? {
         val body = if (unsync) removeId3Unsync(rawBody) else rawBody
         var pos = 0
+        if (hasExtendedHeader && majorVer >= 3 && body.size >= 4) {
+            val extSize = if (majorVer >= 4) {
+                ((body[0].toInt() and 0x7F) shl 21) or
+                    ((body[1].toInt() and 0x7F) shl 14) or
+                    ((body[2].toInt() and 0x7F) shl 7) or
+                    (body[3].toInt() and 0x7F)
+            } else {
+                4 + (((body[0].toInt() and 0xFF) shl 24) or
+                    ((body[1].toInt() and 0xFF) shl 16) or
+                    ((body[2].toInt() and 0xFF) shl 8) or
+                    (body[3].toInt() and 0xFF))
+            }
+            if (extSize in 4..body.size) {
+                pos = extSize
+            }
+        }
         if (majorVer == 2) {
             while (pos + 6 <= body.size) {
                 val frameId = String(body, pos, 3, Charsets.ISO_8859_1)
@@ -409,6 +508,75 @@ object ArtworkExtractor {
             }
         }
         return out.copyOf(outIdx)
+    }
+
+    private fun parseMp4CovrFromChannel(
+        channel: java.nio.channels.FileChannel,
+        start: Long,
+        end: Long,
+        depth: Int = 0
+    ): ByteArray? {
+        if (depth > 8 || start >= end) return null
+        var offset = start
+        val hdr = ByteBuffer.allocate(8)
+        while (offset + 8L <= end) {
+            hdr.clear()
+            channel.position(offset)
+            var r = 0
+            while (r < 8) {
+                val n = channel.read(hdr)
+                if (n <= 0) return null
+                r += n
+            }
+            hdr.flip()
+            val rawSize = hdr.int.toLong() and 0xFFFFFFFFL
+            val typeBytes = ByteArray(4)
+            hdr.get(typeBytes)
+            val boxType = String(typeBytes, Charsets.ISO_8859_1)
+            var headerSize = 8L
+            var boxSize = rawSize
+            if (rawSize == 1L) {
+                if (offset + 16L > end) break
+                val ext = ByteBuffer.allocate(8)
+                channel.read(ext)
+                ext.flip()
+                boxSize = ext.long
+                headerSize = 16L
+            } else if (rawSize == 0L) {
+                boxSize = end - offset
+            }
+            if (boxSize < headerSize || offset + boxSize > end) break
+            val payloadStart = offset + headerSize
+            val payloadEnd = offset + boxSize
+
+            when (boxType) {
+                "moov", "udta", "ilst" -> {
+                    val found = parseMp4CovrFromChannel(channel, payloadStart, payloadEnd, depth + 1)
+                    if (found != null) return found
+                }
+                "meta" -> {
+                    // FullBox header has 4 bytes version/flags before child boxes; fall back if direct children start immediately
+                    val foundFull = parseMp4CovrFromChannel(channel, payloadStart + 4L, payloadEnd, depth + 1)
+                    if (foundFull != null) return foundFull
+                    val foundDirect = parseMp4CovrFromChannel(channel, payloadStart, payloadEnd, depth + 1)
+                    if (foundDirect != null) return foundDirect
+                }
+                "covr" -> {
+                    val found = parseMp4CovrFromChannel(channel, payloadStart, payloadEnd, depth + 1)
+                    if (found != null) return found
+                }
+                "data" -> {
+                    val imageStart = payloadStart + 8L // type indicator (4) + locale (4)
+                    val imgLen = (payloadEnd - imageStart).toInt()
+                    if (imageStart < payloadEnd && imgLen in 8..MAX_ARTWORK_BYTES) {
+                        channel.position(imageStart)
+                        return readChannelUpTo(channel, imgLen)
+                    }
+                }
+            }
+            offset = payloadEnd
+        }
+        return null
     }
 
     private fun parseMp4CovrAtom(bytes: ByteArray): ByteArray? {
@@ -689,6 +857,65 @@ object ArtworkExtractor {
             return "Display P3"
         }
         return "sRGB"
+    }
+
+    private fun lookupMediaStoreAlbumId(
+        context: Context,
+        filePath: String?,
+        contentUri: String?
+    ): Long? {
+        return try {
+            val cr = context.contentResolver
+            val proj = arrayOf(android.provider.MediaStore.Audio.Media.ALBUM_ID)
+            if (!contentUri.isNullOrBlank() && contentUri.startsWith("content://media/")) {
+                cr.query(Uri.parse(contentUri), proj, null, null, null)?.use { c ->
+                    if (c.moveToFirst()) {
+                        val id = c.getLong(0)
+                        if (id > 0L) return id
+                    }
+                }
+            }
+            if (!filePath.isNullOrBlank() && !filePath.startsWith("content://")) {
+                cr.query(
+                    android.provider.MediaStore.Audio.Media.EXTERNAL_CONTENT_URI,
+                    proj,
+                    "${android.provider.MediaStore.Audio.Media.DATA} = ?",
+                    arrayOf(filePath),
+                    null
+                )?.use { c ->
+                    if (c.moveToFirst()) {
+                        val id = c.getLong(0)
+                        if (id > 0L) return id
+                    }
+                }
+            }
+            null
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun lookupLegacyAlbumArtPath(context: Context, albumId: Long): String? {
+        return try {
+            context.contentResolver.query(
+                android.provider.MediaStore.Audio.Albums.EXTERNAL_CONTENT_URI,
+                arrayOf(android.provider.MediaStore.Audio.Albums.ALBUM_ART),
+                "${android.provider.MediaStore.Audio.Albums._ID} = ?",
+                arrayOf(albumId.toString()),
+                null
+            )?.use { c ->
+                if (c.moveToFirst()) {
+                    val path = c.getString(0)
+                    if (!path.isNullOrBlank() && File(path).let { it.exists() && it.canRead() && it.length() > 0L }) {
+                        return path
+                    }
+                }
+            }
+            null
+        } catch (_: Exception) {
+            null
+        }
     }
 
     private fun isContentUriReadable(context: Context, uriStr: String): Boolean {

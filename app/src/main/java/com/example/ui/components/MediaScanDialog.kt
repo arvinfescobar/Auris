@@ -1,16 +1,25 @@
 package com.example.ui.components
 
+import android.content.Intent
+import android.net.Uri
 import android.os.Environment
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -23,8 +32,7 @@ import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.CreateNewFolder
-import androidx.compose.material.icons.filled.Folder
-import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -32,13 +40,15 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CheckboxDefaults
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
@@ -48,33 +58,51 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.data.scanner.HybridScanProgress
+import com.example.data.scanner.StageStatus
 import com.example.ui.ScanProgressState
-import com.example.ui.theme.BitPerfectEmerald
-import com.example.ui.theme.ElectricCyan
-import com.example.ui.theme.GlassBorder
-import com.example.ui.theme.NoirElevatedSurface
-import com.example.ui.theme.NoirInteractiveSurface
-import com.example.ui.theme.NoirPitchBlack
+import com.example.ui.theme.AurisColors
 import com.example.ui.theme.PlusJakartaSans
-import com.example.ui.theme.TextPrimary
-import com.example.ui.theme.TextSecondary
-import com.example.ui.theme.TextTertiary
 import java.io.File
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun MediaScanDialog(
     scanProgress: ScanProgressState,
+    hybridProgress: HybridScanProgress = HybridScanProgress(isScanning = scanProgress.isScanning),
     scanBannerText: String?,
-    onStartScan: (customFolders: List<String>?) -> Unit,
+    savedSafFolders: List<String> = emptyList(),
+    onAddSafFolder: (String) -> Unit = {},
+    onRemoveSafFolder: (String) -> Unit = {},
+    onStartScan: (customFolders: List<String>?, safTreeUris: List<String>) -> Unit,
+    onCancelScan: () -> Unit = {},
     onDismiss: () -> Unit
 ) {
-    var scanMode by remember { mutableStateOf(if (scanProgress.isScanning) 2 else 0) } // 0: Full scan, 1: Specific folders, 2: Scanning
+    val palette = AurisColors
+    val context = LocalContext.current
+    val isPipelineRunning = hybridProgress.isScanning || hybridProgress.isBackgroundEnriching || scanProgress.isScanning
+    var scanMode by remember { mutableStateOf(0) } // 0: Full storage, 1: Select folders
     var customPathInput by remember { mutableStateOf("") }
+
+    val safFolderPicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocumentTree()
+    ) { pickedUri: Uri? ->
+        if (pickedUri != null) {
+            try {
+                val flags = Intent.FLAG_GRANT_READ_URI_PERMISSION
+                context.contentResolver.takePersistableUriPermission(pickedUri, flags)
+            } catch (_: SecurityException) {
+            } catch (_: Exception) {}
+            onAddSafFolder(pickedUri.toString())
+        }
+    }
 
     val storageRoots = remember {
         val roots = mutableListOf("/storage/emulated/0")
@@ -102,7 +130,6 @@ fun MediaScanDialog(
         list.add("/storage/emulated/0/Audio")
         list.add("/storage/emulated/0/Hi-Res")
 
-        // Include SD card music roots
         storageRoots.forEach { root ->
             if (root != "/storage/emulated/0") {
                 list.add("$root/Music")
@@ -119,6 +146,11 @@ fun MediaScanDialog(
             addAll(standardFolders.take(3))
         }
     }
+    val selectedSafUris = remember(savedSafFolders) {
+        mutableStateListOf<String>().apply {
+            addAll(savedSafFolders)
+        }
+    }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -129,28 +161,34 @@ fun MediaScanDialog(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Row(
+                    modifier = Modifier
+                        .weight(1f)
+                        .padding(end = 6.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Icon(
                         imageVector = Icons.Default.Search,
                         contentDescription = null,
-                        tint = ElectricCyan,
+                        tint = palette.electricCyan,
                         modifier = Modifier.size(20.dp)
                     )
                     Text(
-                        text = if (scanProgress.isScanning) "MEDIA SCANNER" else "SCAN MEDIA LIBRARY",
-                        color = TextPrimary,
-                        fontSize = 16.sp,
+                        text = if (isPipelineRunning) "HYBRID MEDIA SCANNER" else "SCAN MEDIA LIBRARY",
+                        color = palette.textPrimary,
+                        fontSize = 15.5.sp,
                         fontWeight = FontWeight.Bold,
                         fontFamily = PlusJakartaSans
                     )
                 }
-                IconButton(onClick = onDismiss, modifier = Modifier.size(28.dp)) {
+                IconButton(
+                    onClick = onDismiss,
+                    modifier = Modifier.minimumInteractiveComponentSize()
+                ) {
                     Icon(
                         imageVector = Icons.Default.Close,
                         contentDescription = "Close",
-                        tint = TextSecondary,
+                        tint = palette.textSecondary,
                         modifier = Modifier.size(18.dp)
                     )
                 }
@@ -161,49 +199,109 @@ fun MediaScanDialog(
                 modifier = Modifier
                     .fillMaxWidth()
                     .verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(14.dp)
+                verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                if (scanProgress.isScanning) {
-                    // LIVE SCAN PROGRESS VIEW
+                if (isPipelineRunning) {
+                    // 4-STAGE HYBRID SCANNER PROGRESS VIEW
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(16.dp))
-                            .background(NoirPitchBlack)
-                            .border(1.dp, ElectricCyan.copy(alpha = 0.5f), RoundedCornerShape(16.dp))
-                            .padding(16.dp)
+                            .background(palette.pitchBlack)
+                            .border(1.dp, palette.electricCyan.copy(alpha = 0.45f), RoundedCornerShape(16.dp))
+                            .padding(14.dp)
                     ) {
                         Column(
                             modifier = Modifier.fillMaxWidth(),
-                            horizontalAlignment = Alignment.CenterHorizontally,
                             verticalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
-                            CircularProgressIndicator(
-                                color = ElectricCyan,
-                                strokeWidth = 3.dp,
-                                modifier = Modifier.size(40.dp)
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                CircularProgressIndicator(
+                                    color = palette.electricCyan,
+                                    strokeWidth = 2.5.dp,
+                                    modifier = Modifier.size(22.dp)
+                                )
+                                Column {
+                                    Text(
+                                        text = if (hybridProgress.isScanning) {
+                                            "Discovering & indexing audio files..."
+                                        } else {
+                                            "Library ready — enriching in background"
+                                        },
+                                        color = palette.textPrimary,
+                                        fontSize = 13.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        fontFamily = PlusJakartaSans
+                                    )
+                                    if (hybridProgress.discoveredCount > 0) {
+                                        Text(
+                                            text = "${hybridProgress.discoveredCount} tracks discovered",
+                                            color = palette.bitPerfectEmerald,
+                                            fontSize = 12.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            fontFamily = PlusJakartaSans
+                                        )
+                                    }
+                                }
+                            }
+
+                            // Stage A: File Discovery (count-based / indeterminate — no misleading %)
+                            ScanStageRow(
+                                title = "1. File Discovery",
+                                status = hybridProgress.discoveryStatus,
+                                counterLabel = if (hybridProgress.discoveredCount > 0) "${hybridProgress.discoveredCount} found" else "Scanning",
+                                progressFraction = null
                             )
 
-                            Text(
-                                text = "Indexing high-resolution media...",
-                                color = TextPrimary,
-                                fontSize = 14.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                fontFamily = PlusJakartaSans
+                            // Stage B: Database Indexing
+                            ScanStageRow(
+                                title = "2. Library Indexing",
+                                status = hybridProgress.indexingStatus,
+                                counterLabel = when {
+                                    hybridProgress.indexingStatus == StageStatus.DONE && hybridProgress.indexingTotal == 0 -> "Up to date"
+                                    hybridProgress.indexingTotal > 0 -> "${hybridProgress.indexedCount}/${hybridProgress.indexingTotal}"
+                                    else -> "Waiting"
+                                },
+                                progressFraction = if (hybridProgress.indexingTotal > 0 && hybridProgress.indexingStatus == StageStatus.RUNNING) {
+                                    hybridProgress.indexedCount.toFloat() / hybridProgress.indexingTotal.toFloat()
+                                } else null
                             )
 
-                            Text(
-                                text = "Discovered: ${scanProgress.filesScanned} audio files",
-                                color = BitPerfectEmerald,
-                                fontSize = 13.sp,
-                                fontWeight = FontWeight.Bold,
-                                fontFamily = PlusJakartaSans
+                            // Stage C: Metadata Extraction (determinate ONLY when total workload is known)
+                            ScanStageRow(
+                                title = "3. Metadata Extraction",
+                                status = hybridProgress.metadataStatus,
+                                counterLabel = when {
+                                    hybridProgress.metadataStatus == StageStatus.SKIPPED -> "Up to date"
+                                    hybridProgress.metadataTotal > 0 -> "${hybridProgress.metadataProcessed}/${hybridProgress.metadataTotal} tags"
+                                    else -> "Queued"
+                                },
+                                progressFraction = if (hybridProgress.metadataTotal > 0 && hybridProgress.metadataStatus == StageStatus.RUNNING) {
+                                    (hybridProgress.metadataProcessed.toFloat() / hybridProgress.metadataTotal.toFloat()).coerceIn(0f, 1f)
+                                } else null
                             )
 
-                            if (scanProgress.currentFile.isNotEmpty()) {
+                            // Stage D: Artwork Processing
+                            ScanStageRow(
+                                title = "4. Artwork Thumbnails",
+                                status = hybridProgress.artworkStatus,
+                                counterLabel = when {
+                                    hybridProgress.artworkStatus == StageStatus.SKIPPED -> "Up to date"
+                                    hybridProgress.artworkTotal > 0 -> "${hybridProgress.artworkProcessed}/${hybridProgress.artworkTotal} covers"
+                                    else -> "Queued"
+                                },
+                                progressFraction = if (hybridProgress.artworkTotal > 0 && hybridProgress.artworkStatus == StageStatus.RUNNING) {
+                                    (hybridProgress.artworkProcessed.toFloat() / hybridProgress.artworkTotal.toFloat()).coerceIn(0f, 1f)
+                                } else null
+                            )
+
+                            if (hybridProgress.currentDetail.isNotEmpty()) {
                                 Text(
-                                    text = scanProgress.currentFile,
-                                    color = TextTertiary,
+                                    text = hybridProgress.currentDetail,
+                                    color = palette.textTertiary,
                                     fontSize = 11.sp,
                                     fontFamily = PlusJakartaSans,
                                     maxLines = 2,
@@ -214,8 +312,8 @@ fun MediaScanDialog(
                     }
 
                     Text(
-                        text = "You can run this scan in the background and continue listening to your music without interruption.",
-                        color = TextSecondary,
+                        text = "You can browse and play your library immediately while metadata and artwork finish in the background.",
+                        color = palette.textSecondary,
                         fontSize = 11.5.sp,
                         fontFamily = PlusJakartaSans
                     )
@@ -226,8 +324,8 @@ fun MediaScanDialog(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .clip(RoundedCornerShape(12.dp))
-                                .background(BitPerfectEmerald.copy(alpha = 0.12f))
-                                .border(1.dp, BitPerfectEmerald.copy(alpha = 0.35f), RoundedCornerShape(12.dp))
+                                .background(palette.bitPerfectEmerald.copy(alpha = 0.12f))
+                                .border(1.dp, palette.bitPerfectEmerald.copy(alpha = 0.35f), RoundedCornerShape(12.dp))
                                 .padding(12.dp)
                         ) {
                             Row(
@@ -237,12 +335,12 @@ fun MediaScanDialog(
                                 Icon(
                                     imageVector = Icons.Default.CheckCircle,
                                     contentDescription = null,
-                                    tint = BitPerfectEmerald,
+                                    tint = palette.bitPerfectEmerald,
                                     modifier = Modifier.size(16.dp)
                                 )
                                 Text(
                                     text = scanBannerText,
-                                    color = TextPrimary,
+                                    color = palette.textPrimary,
                                     fontSize = 11.5.sp,
                                     fontFamily = PlusJakartaSans
                                 )
@@ -255,59 +353,63 @@ fun MediaScanDialog(
                         modifier = Modifier
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(12.dp))
-                            .background(NoirPitchBlack)
+                            .background(palette.pitchBlack)
                             .padding(4.dp),
                         horizontalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
                         Box(
                             modifier = Modifier
                                 .weight(1f)
+                                .heightIn(min = 42.dp)
                                 .clip(RoundedCornerShape(10.dp))
-                                .background(if (scanMode == 0) NoirElevatedSurface else NoirPitchBlack)
+                                .background(if (scanMode == 0) palette.elevatedSurface else palette.pitchBlack)
                                 .clickable { scanMode = 0 }
-                                .padding(vertical = 8.dp),
+                                .padding(horizontal = 6.dp, vertical = 10.dp),
                             contentAlignment = Alignment.Center
                         ) {
                             Text(
                                 text = "Full Storage",
-                                color = if (scanMode == 0) ElectricCyan else TextSecondary,
+                                color = if (scanMode == 0) palette.electricCyan else palette.textSecondary,
                                 fontSize = 12.sp,
                                 fontWeight = FontWeight.SemiBold,
-                                fontFamily = PlusJakartaSans
+                                fontFamily = PlusJakartaSans,
+                                textAlign = TextAlign.Center
                             )
                         }
 
                         Box(
                             modifier = Modifier
                                 .weight(1f)
+                                .heightIn(min = 42.dp)
                                 .clip(RoundedCornerShape(10.dp))
-                                .background(if (scanMode == 1) NoirElevatedSurface else NoirPitchBlack)
+                                .background(if (scanMode == 1) palette.elevatedSurface else palette.pitchBlack)
                                 .clickable { scanMode = 1 }
-                                .padding(vertical = 8.dp),
+                                .padding(horizontal = 6.dp, vertical = 10.dp),
                             contentAlignment = Alignment.Center
                         ) {
                             Text(
                                 text = "Select Folders",
-                                color = if (scanMode == 1) ElectricCyan else TextSecondary,
+                                color = if (scanMode == 1) palette.electricCyan else palette.textSecondary,
                                 fontSize = 12.sp,
                                 fontWeight = FontWeight.SemiBold,
-                                fontFamily = PlusJakartaSans
+                                fontFamily = PlusJakartaSans,
+                                textAlign = TextAlign.Center
                             )
                         }
                     }
 
                     if (scanMode == 0) {
                         Text(
-                            text = "Scans MediaStore and standard music directories across device storage and SD cards. Includes automatic deduplication and ghost file pruning.",
-                            color = TextSecondary,
+                            text = "MediaStore-first incremental discovery with complementary filesystem scanning for unindexed audio and SD cards. Unchanged tracks are skipped automatically.",
+                            color = palette.textSecondary,
                             fontSize = 12.sp,
                             fontFamily = PlusJakartaSans
                         )
                     } else {
                         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             Text(
-                                text = "Select directories to scan (faster, scoped):",
-                                color = TextPrimary,
+                                text = "Select directories or SAF folders to scan:",
+                                color = palette.textPrimary,
                                 fontSize = 12.sp,
                                 fontWeight = FontWeight.SemiBold,
                                 fontFamily = PlusJakartaSans
@@ -318,8 +420,9 @@ fun MediaScanDialog(
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
+                                        .defaultMinSize(minHeight = 44.dp)
                                         .clip(RoundedCornerShape(8.dp))
-                                        .background(NoirElevatedSurface)
+                                        .background(palette.pitchBlack.copy(alpha = 0.55f))
                                         .clickable {
                                             if (isChecked) selectedFolders.remove(folderPath)
                                             else selectedFolders.add(folderPath)
@@ -334,43 +437,130 @@ fun MediaScanDialog(
                                             else selectedFolders.remove(folderPath)
                                         },
                                         colors = CheckboxDefaults.colors(
-                                            checkedColor = ElectricCyan,
-                                            checkmarkColor = NoirPitchBlack,
-                                            uncheckedColor = TextTertiary
+                                            checkedColor = palette.electricCyan,
+                                            checkmarkColor = palette.accentOnPrimary,
+                                            uncheckedColor = palette.textTertiary
                                         ),
                                         modifier = Modifier.size(20.dp)
                                     )
                                     Spacer(modifier = Modifier.width(8.dp))
-                                    Column {
+                                    Column(modifier = Modifier.weight(1f)) {
                                         Text(
                                             text = folderPath.substringAfterLast('/'),
-                                            color = TextPrimary,
+                                            color = palette.textPrimary,
                                             fontSize = 12.sp,
                                             fontWeight = FontWeight.Medium,
                                             fontFamily = PlusJakartaSans
                                         )
                                         Text(
                                             text = folderPath,
-                                            color = TextTertiary,
+                                            color = palette.textTertiary,
                                             fontSize = 10.sp,
                                             fontFamily = PlusJakartaSans,
-                                            maxLines = 1,
+                                            maxLines = 2,
                                             overflow = TextOverflow.Ellipsis
                                         )
                                     }
                                 }
                             }
 
+                            // Persisted SAF Tree URIs
+                            savedSafFolders.forEach { safUri ->
+                                val isSafChecked = selectedSafUris.contains(safUri)
+                                val displayUri = Uri.decode(safUri).substringAfterLast(':').ifBlank { safUri }
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .defaultMinSize(minHeight = 44.dp)
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .background(palette.pitchBlack.copy(alpha = 0.7f))
+                                        .border(0.5.dp, palette.electricCyan.copy(alpha = 0.35f), RoundedCornerShape(8.dp))
+                                        .clickable {
+                                            if (isSafChecked) selectedSafUris.remove(safUri)
+                                            else selectedSafUris.add(safUri)
+                                        }
+                                        .padding(horizontal = 8.dp, vertical = 6.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Checkbox(
+                                        checked = isSafChecked,
+                                        onCheckedChange = {
+                                            if (it) selectedSafUris.add(safUri)
+                                            else selectedSafUris.remove(safUri)
+                                        },
+                                        colors = CheckboxDefaults.colors(
+                                            checkedColor = palette.electricCyan,
+                                            checkmarkColor = palette.accentOnPrimary,
+                                            uncheckedColor = palette.textTertiary
+                                        ),
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = "SAF: $displayUri",
+                                            color = palette.electricCyan,
+                                            fontSize = 11.5.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            fontFamily = PlusJakartaSans,
+                                            maxLines = 2,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                    IconButton(
+                                        onClick = {
+                                            selectedSafUris.remove(safUri)
+                                            onRemoveSafFolder(safUri)
+                                        },
+                                        modifier = Modifier.size(40.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.DeleteOutline,
+                                            contentDescription = "Remove SAF Folder",
+                                            tint = palette.textTertiary,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                    }
+                                }
+                            }
+
+                            OutlinedButton(
+                                onClick = { safFolderPicker.launch(null) },
+                                shape = RoundedCornerShape(10.dp),
+                                border = BorderStroke(1.dp, palette.electricCyan.copy(alpha = 0.5f)),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 48.dp)
+                                    .testTag("pick_saf_folder_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.CreateNewFolder,
+                                    contentDescription = null,
+                                    tint = palette.electricCyan,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(
+                                    text = "Choose Folder via System Picker (SAF)",
+                                    color = palette.electricCyan,
+                                    fontSize = 11.5.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    fontFamily = PlusJakartaSans,
+                                    textAlign = TextAlign.Center
+                                )
+                            }
+
                             // Quick base path pre-fill chips (Internal & SD Cards)
                             Text(
                                 text = "Pre-fill Storage Base Path:",
-                                color = TextTertiary,
+                                color = palette.textTertiary,
                                 fontSize = 11.sp,
                                 fontFamily = PlusJakartaSans
                             )
-                            Row(
+                            FlowRow(
                                 modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
                                 storageRoots.forEach { root ->
                                     val isSdCard = root != "/storage/emulated/0"
@@ -378,14 +568,14 @@ fun MediaScanDialog(
                                     Box(
                                         modifier = Modifier
                                             .clip(RoundedCornerShape(8.dp))
-                                            .background(NoirInteractiveSurface)
-                                            .border(0.5.dp, GlassBorder, RoundedCornerShape(8.dp))
+                                            .background(palette.interactiveSurface)
+                                            .border(0.5.dp, palette.glassBorder, RoundedCornerShape(8.dp))
                                             .clickable { customPathInput = "$root/" }
-                                            .padding(horizontal = 8.dp, vertical = 5.dp)
+                                            .padding(horizontal = 8.dp, vertical = 6.dp)
                                     ) {
                                         Text(
                                             text = label,
-                                            color = ElectricCyan,
+                                            color = palette.electricCyan,
                                             fontSize = 11.sp,
                                             fontWeight = FontWeight.SemiBold,
                                             fontFamily = PlusJakartaSans
@@ -398,7 +588,7 @@ fun MediaScanDialog(
                             OutlinedTextField(
                                 value = customPathInput,
                                 onValueChange = { customPathInput = it },
-                                placeholder = { Text("e.g. /storage/emulated/0/MyFLACs", color = TextTertiary, fontSize = 11.5.sp, fontFamily = PlusJakartaSans) },
+                                placeholder = { Text("e.g. /storage/emulated/0/MyFLACs", color = palette.textTertiary, fontSize = 11.5.sp, fontFamily = PlusJakartaSans) },
                                 singleLine = true,
                                 shape = RoundedCornerShape(12.dp),
                                 trailingIcon = {
@@ -410,17 +600,17 @@ fun MediaScanDialog(
                                                 customPathInput = ""
                                             }
                                         }) {
-                                            Icon(Icons.Default.Check, contentDescription = "Add", tint = ElectricCyan, modifier = Modifier.size(16.dp))
+                                            Icon(Icons.Default.Check, contentDescription = "Add", tint = palette.electricCyan, modifier = Modifier.size(16.dp))
                                         }
                                     }
                                 },
                                 colors = OutlinedTextFieldDefaults.colors(
-                                    focusedContainerColor = NoirElevatedSurface,
-                                    unfocusedContainerColor = NoirElevatedSurface,
-                                    focusedBorderColor = ElectricCyan,
-                                    unfocusedBorderColor = GlassBorder,
-                                    focusedTextColor = TextPrimary,
-                                    unfocusedTextColor = TextPrimary
+                                    focusedContainerColor = palette.elevatedSurface,
+                                    unfocusedContainerColor = palette.elevatedSurface,
+                                    focusedBorderColor = palette.electricCyan,
+                                    unfocusedBorderColor = palette.glassBorder,
+                                    focusedTextColor = palette.textPrimary,
+                                    unfocusedTextColor = palette.textPrimary
                                 ),
                                 modifier = Modifier.fillMaxWidth()
                             )
@@ -430,16 +620,16 @@ fun MediaScanDialog(
             }
         },
         confirmButton = {
-            if (scanProgress.isScanning) {
+            if (isPipelineRunning) {
                 Button(
                     onClick = onDismiss,
-                    colors = ButtonDefaults.buttonColors(containerColor = NoirInteractiveSurface),
+                    colors = ButtonDefaults.buttonColors(containerColor = palette.interactiveSurface),
                     shape = RoundedCornerShape(12.dp),
-                    modifier = Modifier.testTag("scan_run_in_background_button")
+                    modifier = Modifier.testTag("scan_browse_library_button")
                 ) {
                     Text(
-                        text = "Run in Background",
-                        color = ElectricCyan,
+                        text = "Browse Library",
+                        color = palette.electricCyan,
                         fontWeight = FontWeight.SemiBold,
                         fontFamily = PlusJakartaSans
                     )
@@ -447,16 +637,21 @@ fun MediaScanDialog(
             } else {
                 Button(
                     onClick = {
-                        val folders = if (scanMode == 1) selectedFolders.toList().takeIf { it.isNotEmpty() } else null
-                        onStartScan(folders)
+                        if (scanMode == 1) {
+                            val local = selectedFolders.toList().takeIf { it.isNotEmpty() }
+                            val saf = selectedSafUris.toList()
+                            onStartScan(local, saf)
+                        } else {
+                            onStartScan(null, emptyList())
+                        }
                     },
-                    colors = ButtonDefaults.buttonColors(containerColor = ElectricCyan),
+                    colors = ButtonDefaults.buttonColors(containerColor = palette.electricCyan),
                     shape = RoundedCornerShape(12.dp),
                     modifier = Modifier.testTag("start_scan_button")
                 ) {
                     Text(
                         text = if (scanMode == 1) "Scan Selected Folders" else "Start Full Scan",
-                        color = NoirPitchBlack,
+                        color = palette.accentOnPrimary,
                         fontWeight = FontWeight.Bold,
                         fontFamily = PlusJakartaSans
                     )
@@ -464,13 +659,96 @@ fun MediaScanDialog(
             }
         },
         dismissButton = {
-            if (!scanProgress.isScanning) {
+            if (isPipelineRunning) {
+                TextButton(
+                    onClick = onCancelScan,
+                    modifier = Modifier.testTag("scan_cancel_button")
+                ) {
+                    Text("Cancel", color = palette.textSecondary, fontFamily = PlusJakartaSans)
+                }
+            } else {
                 TextButton(onClick = onDismiss) {
-                    Text("Close", color = TextSecondary, fontFamily = PlusJakartaSans)
+                    Text("Close", color = palette.textSecondary, fontFamily = PlusJakartaSans)
                 }
             }
         },
-        containerColor = NoirElevatedSurface,
+        containerColor = palette.elevatedSurface,
         shape = RoundedCornerShape(20.dp)
     )
+}
+
+@Composable
+private fun ScanStageRow(
+    title: String,
+    status: StageStatus,
+    counterLabel: String,
+    progressFraction: Float?
+) {
+    val palette = AurisColors
+    val dotColor = when (status) {
+        StageStatus.DONE, StageStatus.SKIPPED -> palette.bitPerfectEmerald
+        StageStatus.RUNNING -> palette.electricCyan
+        StageStatus.ERROR -> palette.errorRed
+        StageStatus.PENDING -> palette.textTertiary
+    }
+
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Row(
+                modifier = Modifier
+                    .weight(1f)
+                    .padding(end = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(7.dp)
+                        .clip(CircleShape)
+                        .background(dotColor)
+                )
+                Text(
+                    text = title,
+                    color = if (status == StageStatus.PENDING) palette.textTertiary else palette.textPrimary,
+                    fontSize = 11.5.sp,
+                    fontWeight = if (status == StageStatus.RUNNING) FontWeight.SemiBold else FontWeight.Normal,
+                    fontFamily = PlusJakartaSans
+                )
+            }
+            Text(
+                text = counterLabel,
+                color = dotColor,
+                fontSize = 11.sp,
+                fontWeight = FontWeight.Medium,
+                fontFamily = PlusJakartaSans
+            )
+        }
+
+        if (status == StageStatus.RUNNING) {
+            if (progressFraction != null) {
+                LinearProgressIndicator(
+                    progress = { progressFraction },
+                    color = palette.electricCyan,
+                    trackColor = palette.interactiveSurface,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(3.dp)
+                        .clip(RoundedCornerShape(2.dp))
+                )
+            } else {
+                LinearProgressIndicator(
+                    color = palette.electricCyan,
+                    trackColor = palette.interactiveSurface,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(3.dp)
+                        .clip(RoundedCornerShape(2.dp))
+                )
+            }
+        }
+    }
 }

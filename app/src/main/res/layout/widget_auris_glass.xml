@@ -5,7 +5,10 @@
     android:layout_height="match_parent"
     android:background="@drawable/bg_widget_glass"
     android:orientation="vertical"
-    android:padding="14dp">
+    android:paddingStart="14dp"
+    android:paddingTop="12dp"
+    android:paddingEnd="14dp"
+    android:paddingBottom="10dp">
 
     <!-- Top Track & Artwork Row -->
     <LinearLayout
@@ -15,13 +18,20 @@
         android:gravity="center_vertical"
         android:orientation="horizontal">
 
-        <ImageView
-            android:id="@+id/widget_album_art"
-            android:layout_width="62dp"
-            android:layout_height="62dp"
-            android:contentDescription="Artwork"
-            android:scaleType="centerCrop"
-            android:src="@drawable/auris_splash_logo" />
+        <FrameLayout
+            android:layout_width="64dp"
+            android:layout_height="64dp"
+            android:background="@drawable/bg_widget_art_frame"
+            android:clipToOutline="true">
+
+            <ImageView
+                android:id="@+id/widget_album_art"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:contentDescription="Artwork"
+                android:scaleType="centerCrop"
+                android:src="@drawable/auris_splash_logo" />
+        </FrameLayout>
 
         <LinearLayout
             android:layout_width="0dp"
@@ -37,9 +47,9 @@
                 android:ellipsize="end"
                 android:fontFamily="@font/plus_jakarta_sans"
                 android:maxLines="1"
-                android:text="Auris Master"
-                android:textColor="#F5F7FA"
-                android:textSize="14.5sp"
+                android:text="No Active Track"
+                android:textColor="#F3F5F8"
+                android:textSize="15sp"
                 android:textStyle="bold" />
 
             <TextView
@@ -50,38 +60,38 @@
                 android:ellipsize="end"
                 android:fontFamily="@font/plus_jakarta_sans"
                 android:maxLines="1"
-                android:text="Audiophile Artist"
-                android:textColor="#A0AEC0"
+                android:text="Auris Audio Engine • Idle"
+                android:textColor="#A7B0BE"
                 android:textSize="12sp" />
 
             <TextView
                 android:id="@+id/widget_track_album"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="1dp"
+                android:layout_marginTop="2dp"
                 android:ellipsize="end"
                 android:fontFamily="@font/plus_jakarta_sans"
                 android:maxLines="1"
-                android:text="Master Studio Album"
-                android:textColor="#00D9F5"
+                android:text="Tap to open Auris"
+                android:textColor="#CBD5E1"
                 android:textSize="11sp" />
         </LinearLayout>
     </LinearLayout>
 
-    <!-- Sleek Aurora Progress Bar -->
+    <!-- Hairline Platinum Progress -->
     <ProgressBar
         android:id="@+id/widget_progress_bar"
         style="?android:attr/progressBarStyleHorizontal"
         android:layout_width="match_parent"
-        android:layout_height="4dp"
+        android:layout_height="3dp"
         android:layout_marginTop="8dp"
         android:layout_marginBottom="8dp"
         android:max="100"
         android:progress="0"
-        android:progressTint="#00D9F5"
-        android:progressBackgroundTint="#1E293B" />
+        android:progressBackgroundTint="#24FFFFFF"
+        android:progressTint="#D6DCE6" />
 
-    <!-- Bottom Transport Row -->
+    <!-- Minimal Unboxed Transport Row -->
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
@@ -90,22 +100,22 @@
 
         <ImageButton
             android:id="@+id/widget_btn_shuffle"
-            android:layout_width="36dp"
-            android:layout_height="36dp"
+            android:layout_width="40dp"
+            android:layout_height="40dp"
             android:background="?android:attr/selectableItemBackgroundBorderless"
             android:contentDescription="Shuffle"
-            android:padding="6dp"
+            android:padding="9dp"
             android:scaleType="fitCenter"
             android:src="@drawable/ic_widget_shuffle" />
 
         <ImageButton
             android:id="@+id/widget_btn_prev"
-            android:layout_width="40dp"
-            android:layout_height="40dp"
-            android:layout_marginStart="14dp"
+            android:layout_width="44dp"
+            android:layout_height="44dp"
+            android:layout_marginStart="10dp"
             android:background="?android:attr/selectableItemBackgroundBorderless"
             android:contentDescription="Previous"
-            android:padding="7dp"
+            android:padding="10dp"
             android:scaleType="fitCenter"
             android:src="@drawable/ic_widget_prev" />
 
@@ -113,8 +123,8 @@
             android:id="@+id/widget_btn_play_pause"
             android:layout_width="48dp"
             android:layout_height="48dp"
-            android:layout_marginStart="14dp"
-            android:layout_marginEnd="14dp"
+            android:layout_marginStart="12dp"
+            android:layout_marginEnd="12dp"
             android:background="@drawable/bg_widget_play_btn"
             android:contentDescription="Play/Pause"
             android:padding="12dp"
@@ -123,22 +133,22 @@
 
         <ImageButton
             android:id="@+id/widget_btn_next"
-            android:layout_width="40dp"
-            android:layout_height="40dp"
-            android:layout_marginEnd="14dp"
+            android:layout_width="44dp"
+            android:layout_height="44dp"
+            android:layout_marginEnd="10dp"
             android:background="?android:attr/selectableItemBackgroundBorderless"
             android:contentDescription="Next"
-            android:padding="7dp"
+            android:padding="10dp"
             android:scaleType="fitCenter"
             android:src="@drawable/ic_widget_next" />
 
         <ImageButton
             android:id="@+id/widget_btn_repeat"
-            android:layout_width="36dp"
-            android:layout_height="36dp"
+            android:layout_width="40dp"
+            android:layout_height="40dp"
             android:background="?android:attr/selectableItemBackgroundBorderless"
             android:contentDescription="Repeat"
-            android:padding="6dp"
+            android:padding="9dp"
             android:scaleType="fitCenter"
             android:src="@drawable/ic_widget_repeat" />
     </LinearLayout>

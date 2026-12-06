@@ -15,6 +15,7 @@ import androidx.compose.ui.graphics.Color
 
 @Composable
 fun rememberAnimatedNoirBrush(): Brush {
+    val palette = AurisColors
     val infiniteTransition = rememberInfiniteTransition(label = "noir_aurora_ambient_transition")
     val shift by infiniteTransition.animateFloat(
         initialValue = 0f,
@@ -26,21 +27,35 @@ fun rememberAnimatedNoirBrush(): Brush {
         label = "noir_aurora_gradient_shift"
     )
 
-    return remember(shift) {
+    return remember(shift, palette.isDark) {
         val startX = shift * 240f
         val startY = shift * 320f
         val endX = 1000f + (1f - shift) * 260f
         val endY = 1900f + (1f - shift) * 240f
-        Brush.linearGradient(
-            colors = listOf(
-                NoirPitchBlack,                    // #050608
-                Color(0xFF070E1A),                 // Deep charcoal with delicate cyan undertone
-                NoirDarkBackground,                // #090B10
-                Color(0xFF0D0A1C),                 // Deep obsidian with delicate violet undertone
-                NoirPitchBlack                     // #050608
-            ),
-            start = Offset(startX, startY),
-            end = Offset(endX, endY)
-        )
+        if (palette.isDark) {
+            Brush.linearGradient(
+                colors = listOf(
+                    palette.pitchBlack,
+                    Color(0xFF101318),
+                    palette.darkBackground,
+                    Color(0xFF151820),
+                    palette.pitchBlack
+                ),
+                start = Offset(startX, startY),
+                end = Offset(endX, endY)
+            )
+        } else {
+            Brush.linearGradient(
+                colors = listOf(
+                    palette.pitchBlack,
+                    Color(0xFFF4F7FB),
+                    palette.darkBackground,
+                    Color(0xFFEDF2F8),
+                    palette.pitchBlack
+                ),
+                start = Offset(startX, startY),
+                end = Offset(endX, endY)
+            )
+        }
     }
 }

@@ -119,5 +119,55 @@ class StemIsolationProcessor {
         }
     }
 
+    /**
+     * Process normalized stereo float buffer [-1.0, +1.0] without 16-bit premature quantization.
+     */
+    fun processStereoFloats(buffer: FloatArray, size: Int, settings: StemSettings, sampleRate: Int = 0) {
+        if (!settings.isEnabled || settings.isNeutral) {
+            return
+        }
+
+        val vGain = settings.vocalsGain.coerceIn(0f, 2.0f)
+        val dGain = settings.drumsGain.coerceIn(0f, 2.0f)
+        val bGain = settings.bassGain.coerceIn(0f, 2.0f)
+        val iGain = settings.instrumentsGain.coerceIn(0f, 2.0f)
+
+        val bassAlpha = 0.035f
+        val midAlpha = 0.25f
+        val slewNorm = 4000f / 32768f
+
+        val frames = size / 2
+        for (i in 0 until frames) {
+            val idx = i * 2
+            val left = buffer[idx]
+            val right = buffer[idx + 1]
+
+            val mid = (left + right) * 0.5f
+            val side = (left - right) * 0.5f
+
+            bassPrevL += bassAlpha * (mid - bassPrevL)
+            val bass = bassPrevL
+
+            midPrevL += midAlpha * (mid - midPrevL)
+            val vocals = (midPrevL - bass).coerceIn(-1.0f, 1.0f)
+
+            val slewL = abs(left - prevSampleL)
+            val slewR = right - prevSampleR
+            val transientStrength = ((slewL + abs(slewR)) * 0.5f).coerceIn(0f, slewNorm) / slewNorm
+            val drums = (mid - midPrevL) + (bass * 0.35f * transientStrength)
+
+            val instruments = side + (mid - (vocals * 0.85f) - (bass * 0.85f))
+
+            prevSampleL = left
+            prevSampleR = right
+
+            val outL = (bass * bGain) + (vocals * vGain) + (drums * dGain * 0.5f) + (instruments * iGain)
+            val outR = (bass * bGain) + (vocals * vGain) + (drums * dGain * 0.5f) - (instruments * iGain * 0.2f) + (side * iGain)
+
+            buffer[idx] = outL.coerceIn(-1.0f, 1.0f)
+            buffer[idx + 1] = outR.coerceIn(-1.0f, 1.0f)
+        }
+    }
+
     private fun ttp(value: Float): Float = value
 }

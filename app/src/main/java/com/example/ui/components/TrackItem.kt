@@ -1,24 +1,29 @@
 package com.example.ui.components
 
-import android.graphics.Bitmap
-import android.graphics.BitmapFactory
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.union
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -52,36 +57,23 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.data.model.Track
-import com.example.ui.theme.BitPerfectEmerald
-import com.example.ui.theme.ElectricCyan
-import com.example.ui.theme.GlassBorder
-import com.example.ui.theme.NoirElevatedSurface
-import com.example.ui.theme.NoirInteractiveSurface
-import com.example.ui.theme.NoirPitchBlack
-import com.example.ui.theme.NoirSecondarySurface
+import com.example.ui.theme.AurisColors
 import com.example.ui.theme.PlusJakartaSans
-import com.example.ui.theme.TextPrimary
-import com.example.ui.theme.TextSecondary
-import com.example.ui.theme.TextTertiary
-import com.example.ui.theme.TubeAmber
-import java.io.File
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun TrackItem(
     track: Track,
     isCurrentTrack: Boolean,
     isPlaying: Boolean,
+    rawArtworkEnabled: Boolean = false,
     onClick: () -> Unit,
     onPlayNext: (() -> Unit)? = null,
     onAddToQueue: (() -> Unit)? = null,
@@ -91,7 +83,7 @@ fun TrackItem(
     onMoveDown: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
-    val context = LocalContext.current
+    val palette = AurisColors
     var showMenu by remember { mutableStateOf(false) }
     var showTrackInfoSheet by remember { mutableStateOf(false) }
 
@@ -99,14 +91,18 @@ fun TrackItem(
         ModalBottomSheet(
             onDismissRequest = { showTrackInfoSheet = false },
             sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-            containerColor = NoirElevatedSurface,
+            containerColor = palette.elevatedSurface,
+            contentColor = palette.textPrimary,
+            dragHandle = null,
             shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
-            tonalElevation = 10.dp
+            tonalElevation = 10.dp,
+            modifier = Modifier.windowInsetsPadding(WindowInsets.statusBars.union(WindowInsets.displayCutout).only(WindowInsetsSides.Top))
         ) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 20.dp, vertical = 8.dp)
+                    .navigationBarsPadding()
+                    .padding(horizontal = 20.dp, vertical = 14.dp)
                     .verticalScroll(rememberScrollState())
             ) {
                 Row(
@@ -116,18 +112,28 @@ fun TrackItem(
                 ) {
                     Text(
                         text = "TRACK METADATA INSPECTOR",
-                        color = ElectricCyan,
+                        color = palette.electricCyan,
                         fontSize = 13.sp,
                         fontWeight = FontWeight.Bold,
                         fontFamily = PlusJakartaSans,
-                        letterSpacing = 1.sp
+                        letterSpacing = 1.sp,
+                        modifier = Modifier
+                            .weight(1f)
+                            .padding(end = 8.dp)
                     )
-                    IconButton(onClick = { showTrackInfoSheet = false }) {
-                        Icon(imageVector = Icons.Default.Close, contentDescription = "Close", tint = TextSecondary)
+                    IconButton(
+                        onClick = { showTrackInfoSheet = false },
+                        modifier = Modifier.size(48.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Close,
+                            contentDescription = "Close",
+                            tint = palette.textSecondary
+                        )
                     }
                 }
 
-                HorizontalDivider(color = GlassBorder, modifier = Modifier.padding(vertical = 8.dp))
+                HorizontalDivider(color = palette.glassBorder, modifier = Modifier.padding(vertical = 8.dp))
 
                 TrackMetaRow("Title", track.title)
                 TrackMetaRow("Artist", track.artist)
@@ -156,7 +162,7 @@ fun TrackItem(
                     Spacer(modifier = Modifier.height(10.dp))
                     Text(
                         text = "EMBEDDED LYRICS AVAILABLE",
-                        color = ElectricCyan,
+                        color = palette.electricCyan,
                         fontSize = 11.sp,
                         fontWeight = FontWeight.Bold,
                         fontFamily = PlusJakartaSans
@@ -177,7 +183,7 @@ fun TrackItem(
             modifier = Modifier
                 .fillMaxWidth()
                 .clickable { onClick() }
-                .background(if (isCurrentTrack) Color(0x1F00D9F5) else Color.Transparent)
+                .background(if (isCurrentTrack) palette.electricCyan.copy(alpha = 0.12f) else Color.Transparent)
                 .padding(horizontal = 14.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp)
@@ -187,8 +193,12 @@ fun TrackItem(
                 modifier = Modifier
                     .size(48.dp)
                     .clip(RoundedCornerShape(20.dp))
-                    .background(NoirPitchBlack)
-                    .border(0.5.dp, if (isCurrentTrack) ElectricCyan.copy(alpha = 0.5f) else GlassBorder, RoundedCornerShape(20.dp)),
+                    .background(palette.pitchBlack)
+                    .border(
+                        0.5.dp,
+                        if (isCurrentTrack) palette.electricCyan.copy(alpha = 0.5f) else palette.glassBorder,
+                        RoundedCornerShape(20.dp)
+                    ),
                 contentAlignment = Alignment.Center
             ) {
                 com.example.data.art.AurisArtworkImage(
@@ -196,6 +206,7 @@ fun TrackItem(
                     artworkDrawable = track.artworkDrawable,
                     track = track,
                     targetSizePx = 128,
+                    rawArtworkEnabled = rawArtworkEnabled,
                     contentDescription = track.title,
                     contentScale = ContentScale.Crop,
                     modifier = Modifier.size(48.dp),
@@ -203,7 +214,7 @@ fun TrackItem(
                         Icon(
                             imageVector = if (isCurrentTrack && isPlaying) Icons.Default.Equalizer else Icons.Default.MusicNote,
                             contentDescription = null,
-                            tint = if (track.isHiRes) ElectricCyan else TextTertiary,
+                            tint = if (track.isHiRes) palette.electricCyan else palette.textTertiary,
                             modifier = Modifier.size(22.dp)
                         )
                     }
@@ -213,17 +224,18 @@ fun TrackItem(
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(14.dp)
+                            .heightIn(min = 14.dp)
                             .align(Alignment.BottomCenter)
-                            .background(ElectricCyan.copy(alpha = 0.92f)),
+                            .background(palette.electricCyan.copy(alpha = 0.92f)),
                         contentAlignment = Alignment.Center
                     ) {
                         Text(
                             text = if (isPlaying) "PLAY" else "PAUSE",
-                            color = NoirPitchBlack,
+                            color = palette.accentOnPrimary,
                             fontSize = 7.5.sp,
                             fontWeight = FontWeight.Bold,
-                            fontFamily = PlusJakartaSans
+                            fontFamily = PlusJakartaSans,
+                            maxLines = 1
                         )
                     }
                 }
@@ -231,11 +243,11 @@ fun TrackItem(
 
             // Track Metadata
             Column(modifier = Modifier.weight(1f)) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
+                FlowRow(
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    val badgeColor = if (track.isHiRes) ElectricCyan else TextSecondary
+                    val badgeColor = if (track.isHiRes) palette.electricCyan else palette.textSecondary
 
                     Text(
                         text = track.audioBadgeLabel,
@@ -247,13 +259,13 @@ fun TrackItem(
 
                     Text(
                         text = "•",
-                        color = Color(0x40FFFFFF),
+                        color = palette.textTertiary,
                         fontSize = 9.sp
                     )
 
                     Text(
                         text = "DR${track.dynamicRangeScore}",
-                        color = BitPerfectEmerald,
+                        color = palette.bitPerfectEmerald,
                         fontSize = 9.sp,
                         fontWeight = FontWeight.SemiBold,
                         fontFamily = PlusJakartaSans
@@ -261,13 +273,13 @@ fun TrackItem(
 
                     Text(
                         text = "•",
-                        color = Color(0x40FFFFFF),
+                        color = palette.textTertiary,
                         fontSize = 9.sp
                     )
 
                     Text(
                         text = track.format.substringBefore(" ").uppercase(),
-                        color = TextSecondary,
+                        color = palette.textSecondary,
                         fontSize = 9.sp,
                         fontWeight = FontWeight.SemiBold,
                         fontFamily = PlusJakartaSans
@@ -276,12 +288,12 @@ fun TrackItem(
                     if (track.hasLyrics) {
                         Text(
                             text = "•",
-                            color = Color(0x40FFFFFF),
+                            color = palette.textTertiary,
                             fontSize = 9.sp
                         )
                         Text(
                             text = "LYRICS",
-                            color = ElectricCyan,
+                            color = palette.electricCyan,
                             fontSize = 8.5.sp,
                             fontWeight = FontWeight.Bold,
                             fontFamily = PlusJakartaSans
@@ -293,30 +305,28 @@ fun TrackItem(
 
                 Text(
                     text = track.title,
-                    color = if (isCurrentTrack) ElectricCyan else TextPrimary,
+                    color = if (isCurrentTrack) palette.electricCyan else palette.textPrimary,
                     fontSize = 14.sp,
                     fontWeight = if (isCurrentTrack) FontWeight.Bold else FontWeight.SemiBold,
                     fontFamily = PlusJakartaSans,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.basicMarquee()
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
                 )
 
                 Text(
                     text = "${track.artist} • ${track.album}",
-                    color = TextSecondary,
+                    color = palette.textSecondary,
                     fontSize = 11.5.sp,
                     fontFamily = PlusJakartaSans,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.basicMarquee()
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
                 )
 
                 Spacer(modifier = Modifier.height(1.dp))
 
                 Text(
                     text = "${track.sampleRateFormatted} / ${track.bitDepthFormatted} • ${track.bitrateKbps} kbps",
-                    color = TextTertiary,
+                    color = palette.textTertiary,
                     fontSize = 10.sp,
                     fontFamily = PlusJakartaSans
                 )
@@ -329,7 +339,7 @@ fun TrackItem(
             ) {
                 Text(
                     text = track.durationFormatted,
-                    color = TextSecondary,
+                    color = palette.textSecondary,
                     fontSize = 11.sp,
                     fontFamily = PlusJakartaSans,
                     fontWeight = FontWeight.Normal
@@ -339,13 +349,13 @@ fun TrackItem(
                     IconButton(
                         onClick = { showMenu = true },
                         modifier = Modifier
-                            .size(36.dp)
+                            .size(44.dp)
                             .testTag("track_more_options_${track.id}")
                     ) {
                         Icon(
                             imageVector = Icons.Default.MoreVert,
                             contentDescription = "Options",
-                            tint = TextSecondary,
+                            tint = palette.textSecondary,
                             modifier = Modifier.size(18.dp)
                         )
                     }
@@ -354,36 +364,36 @@ fun TrackItem(
                         expanded = showMenu,
                         onDismissRequest = { showMenu = false },
                         modifier = Modifier
-                            .background(NoirElevatedSurface)
-                            .border(1.dp, GlassBorder, RoundedCornerShape(12.dp))
+                            .background(palette.elevatedSurface)
+                            .border(1.dp, palette.glassBorder, RoundedCornerShape(12.dp))
                     ) {
                         DropdownMenuItem(
-                            text = { Text("Play Now", color = TextPrimary, fontFamily = PlusJakartaSans, fontSize = 13.sp) },
-                            leadingIcon = { Icon(Icons.Default.PlayArrow, contentDescription = null, tint = ElectricCyan, modifier = Modifier.size(18.dp)) },
+                            text = { Text("Play Now", color = palette.textPrimary, fontFamily = PlusJakartaSans, fontSize = 13.sp) },
+                            leadingIcon = { Icon(Icons.Default.PlayArrow, contentDescription = null, tint = palette.electricCyan, modifier = Modifier.size(18.dp)) },
                             onClick = {
                                 showMenu = false
                                 onClick()
                             }
                         )
                         DropdownMenuItem(
-                            text = { Text("Play Next", color = TextPrimary, fontFamily = PlusJakartaSans, fontSize = 13.sp) },
-                            leadingIcon = { Icon(Icons.AutoMirrored.Filled.QueueMusic, contentDescription = null, tint = ElectricCyan, modifier = Modifier.size(18.dp)) },
+                            text = { Text("Play Next", color = palette.textPrimary, fontFamily = PlusJakartaSans, fontSize = 13.sp) },
+                            leadingIcon = { Icon(Icons.AutoMirrored.Filled.QueueMusic, contentDescription = null, tint = palette.electricCyan, modifier = Modifier.size(18.dp)) },
                             onClick = {
                                 showMenu = false
                                 onPlayNext?.invoke()
                             }
                         )
                         DropdownMenuItem(
-                            text = { Text("Add to Queue", color = TextPrimary, fontFamily = PlusJakartaSans, fontSize = 13.sp) },
-                            leadingIcon = { Icon(Icons.Default.Add, contentDescription = null, tint = ElectricCyan, modifier = Modifier.size(18.dp)) },
+                            text = { Text("Add to Queue", color = palette.textPrimary, fontFamily = PlusJakartaSans, fontSize = 13.sp) },
+                            leadingIcon = { Icon(Icons.Default.Add, contentDescription = null, tint = palette.electricCyan, modifier = Modifier.size(18.dp)) },
                             onClick = {
                                 showMenu = false
                                 onAddToQueue?.invoke()
                             }
                         )
                         DropdownMenuItem(
-                            text = { Text("Track Info", color = TextPrimary, fontFamily = PlusJakartaSans, fontSize = 13.sp) },
-                            leadingIcon = { Icon(Icons.Default.Info, contentDescription = null, tint = ElectricCyan, modifier = Modifier.size(18.dp)) },
+                            text = { Text("Track Info", color = palette.textPrimary, fontFamily = PlusJakartaSans, fontSize = 13.sp) },
+                            leadingIcon = { Icon(Icons.Default.Info, contentDescription = null, tint = palette.electricCyan, modifier = Modifier.size(18.dp)) },
                             onClick = {
                                 showMenu = false
                                 showTrackInfoSheet = true
@@ -392,8 +402,8 @@ fun TrackItem(
 
                         if (onPlayAsPosition != null) {
                             DropdownMenuItem(
-                                text = { Text("Play as", color = TextPrimary, fontFamily = PlusJakartaSans, fontSize = 13.sp) },
-                                leadingIcon = { Icon(Icons.Default.SwapVert, contentDescription = null, tint = ElectricCyan, modifier = Modifier.size(18.dp)) },
+                                text = { Text("Play as", color = palette.textPrimary, fontFamily = PlusJakartaSans, fontSize = 13.sp) },
+                                leadingIcon = { Icon(Icons.Default.SwapVert, contentDescription = null, tint = palette.electricCyan, modifier = Modifier.size(18.dp)) },
                                 onClick = {
                                     showMenu = false
                                     onPlayAsPosition.invoke()
@@ -403,8 +413,8 @@ fun TrackItem(
 
                         if (onMoveUp != null) {
                             DropdownMenuItem(
-                                text = { Text("Move Up", color = TextPrimary, fontFamily = PlusJakartaSans, fontSize = 13.sp) },
-                                leadingIcon = { Icon(Icons.Default.KeyboardArrowUp, contentDescription = null, tint = TextSecondary, modifier = Modifier.size(18.dp)) },
+                                text = { Text("Move Up", color = palette.textPrimary, fontFamily = PlusJakartaSans, fontSize = 13.sp) },
+                                leadingIcon = { Icon(Icons.Default.KeyboardArrowUp, contentDescription = null, tint = palette.textSecondary, modifier = Modifier.size(18.dp)) },
                                 onClick = {
                                     showMenu = false
                                     onMoveUp.invoke()
@@ -414,8 +424,8 @@ fun TrackItem(
 
                         if (onMoveDown != null) {
                             DropdownMenuItem(
-                                text = { Text("Move Down", color = TextPrimary, fontFamily = PlusJakartaSans, fontSize = 13.sp) },
-                                leadingIcon = { Icon(Icons.Default.KeyboardArrowDown, contentDescription = null, tint = TextSecondary, modifier = Modifier.size(18.dp)) },
+                                text = { Text("Move Down", color = palette.textPrimary, fontFamily = PlusJakartaSans, fontSize = 13.sp) },
+                                leadingIcon = { Icon(Icons.Default.KeyboardArrowDown, contentDescription = null, tint = palette.textSecondary, modifier = Modifier.size(18.dp)) },
                                 onClick = {
                                     showMenu = false
                                     onMoveDown.invoke()
@@ -424,10 +434,10 @@ fun TrackItem(
                         }
 
                         if (onRemoveFromPlaylist != null) {
-                            HorizontalDivider(color = GlassBorder)
+                            HorizontalDivider(color = palette.glassBorder)
                             DropdownMenuItem(
-                                text = { Text("Remove from Playlist", color = Color(0xFFF87171), fontFamily = PlusJakartaSans, fontSize = 13.sp) },
-                                leadingIcon = { Icon(Icons.Default.DeleteOutline, contentDescription = null, tint = Color(0xFFF87171), modifier = Modifier.size(18.dp)) },
+                                text = { Text("Remove from Playlist", color = palette.errorRed, fontFamily = PlusJakartaSans, fontSize = 13.sp) },
+                                leadingIcon = { Icon(Icons.Default.DeleteOutline, contentDescription = null, tint = palette.errorRed, modifier = Modifier.size(18.dp)) },
                                 onClick = {
                                     showMenu = false
                                     onRemoveFromPlaylist.invoke()
@@ -440,7 +450,7 @@ fun TrackItem(
         }
 
         HorizontalDivider(
-            color = Color(0x0EFFFFFF),
+            color = palette.subtleDivider,
             thickness = 0.5.dp,
             modifier = Modifier.padding(start = 74.dp)
         )
@@ -449,6 +459,7 @@ fun TrackItem(
 
 @Composable
 private fun TrackMetaRow(label: String, value: String) {
+    val palette = AurisColors
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -458,18 +469,20 @@ private fun TrackMetaRow(label: String, value: String) {
     ) {
         Text(
             text = label,
-            color = TextSecondary,
+            color = palette.textSecondary,
             fontSize = 12.sp,
             fontFamily = PlusJakartaSans,
-            modifier = Modifier.width(110.dp)
+            modifier = Modifier
+                .weight(0.38f)
+                .padding(end = 8.dp)
         )
         Text(
             text = value,
-            color = TextPrimary,
+            color = palette.textPrimary,
             fontSize = 12.5.sp,
             fontWeight = FontWeight.SemiBold,
             fontFamily = PlusJakartaSans,
-            modifier = Modifier.weight(1f)
+            modifier = Modifier.weight(0.62f)
         )
     }
 }

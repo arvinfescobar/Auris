@@ -1,8 +1,6 @@
 package com.example.ui.components
 
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -10,11 +8,21 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.union
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -46,26 +54,19 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.audio.engine.PlaybackRepeatMode
 import com.example.data.model.Track
-import com.example.ui.theme.ElectricCyan
-import com.example.ui.theme.GlassBorder
-import com.example.ui.theme.NoirElevatedSurface
-import com.example.ui.theme.NoirPitchBlack
-import com.example.ui.theme.NoirSecondarySurface
+import com.example.ui.theme.AurisColors
 import com.example.ui.theme.PlusJakartaSans
-import com.example.ui.theme.TextPrimary
-import com.example.ui.theme.TextSecondary
-import com.example.ui.theme.TextTertiary
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -73,6 +74,9 @@ fun PlaybackQueueSheet(
     queue: List<Track>,
     currentTrack: Track?,
     isPlaying: Boolean,
+    playedTrackIds: Set<Long> = emptySet(),
+    repeatMode: PlaybackRepeatMode = PlaybackRepeatMode.REPEAT_OFF,
+    rawArtworkEnabled: Boolean = false,
     onTrackClick: (index: Int, track: Track) -> Unit,
     onPlayNext: (Track) -> Unit = {},
     onRemoveFromQueue: (Int) -> Unit,
@@ -80,7 +84,7 @@ fun PlaybackQueueSheet(
     onClearQueue: () -> Unit,
     onDismiss: () -> Unit
 ) {
-    val context = LocalContext.current
+    val palette = AurisColors
     val listState = rememberLazyListState()
 
     var playAsTargetIndex by remember { mutableStateOf<Int?>(null) }
@@ -117,15 +121,20 @@ fun PlaybackQueueSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-        containerColor = NoirElevatedSurface,
+        containerColor = palette.elevatedSurface,
+        contentColor = palette.textPrimary,
+        dragHandle = null,
         shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
         tonalElevation = 8.dp,
-        modifier = Modifier.testTag("playback_queue_sheet")
+        modifier = Modifier
+            .windowInsetsPadding(WindowInsets.statusBars.union(WindowInsets.displayCutout).only(WindowInsetsSides.Top))
+            .testTag("playback_queue_sheet")
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 20.dp, vertical = 12.dp)
+                .navigationBarsPadding()
+                .padding(horizontal = 20.dp, vertical = 14.dp)
         ) {
             // Header
             Row(
@@ -134,18 +143,21 @@ fun PlaybackQueueSheet(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Row(
+                    modifier = Modifier
+                        .weight(1f)
+                        .padding(end = 6.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     Icon(
                         imageVector = Icons.Default.QueueMusic,
                         contentDescription = null,
-                        tint = ElectricCyan,
+                        tint = palette.electricCyan,
                         modifier = Modifier.size(22.dp)
                     )
                     Text(
                         text = "PLAYBACK QUEUE (${queue.size})",
-                        color = TextPrimary,
+                        color = palette.textPrimary,
                         fontSize = 14.sp,
                         fontWeight = FontWeight.Bold,
                         fontFamily = PlusJakartaSans,
@@ -161,7 +173,7 @@ fun PlaybackQueueSheet(
                         ) {
                             Text(
                                 text = "Clear",
-                                color = ElectricCyan,
+                                color = palette.electricCyan,
                                 fontSize = 12.sp,
                                 fontWeight = FontWeight.SemiBold,
                                 fontFamily = PlusJakartaSans
@@ -176,7 +188,7 @@ fun PlaybackQueueSheet(
                         Icon(
                             imageVector = Icons.Default.Close,
                             contentDescription = "Close Queue",
-                            tint = TextSecondary,
+                            tint = palette.textSecondary,
                             modifier = Modifier.size(20.dp)
                         )
                     }
@@ -184,7 +196,7 @@ fun PlaybackQueueSheet(
             }
 
             Spacer(modifier = Modifier.height(10.dp))
-            HorizontalDivider(color = GlassBorder)
+            HorizontalDivider(color = palette.glassBorder)
             Spacer(modifier = Modifier.height(10.dp))
 
             if (queue.isEmpty()) {
@@ -196,7 +208,7 @@ fun PlaybackQueueSheet(
                 ) {
                     Text(
                         text = "Playback queue is empty",
-                        color = TextSecondary,
+                        color = palette.textSecondary,
                         fontSize = 14.sp,
                         fontFamily = PlusJakartaSans
                     )
@@ -206,14 +218,17 @@ fun PlaybackQueueSheet(
                     state = listState,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(410.dp),
+                        .heightIn(max = 410.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     itemsIndexed(
                         items = queue,
                         key = { index, track -> "${track.id}_$index" }
                     ) { index, track ->
-                        val isCurrent = currentTrack?.id == track.id
+                        val isCurrent = index == 0 && currentTrack?.id == track.id
+                        val isPlayedDisabled = index > 0 &&
+                            repeatMode != PlaybackRepeatMode.REPEAT_ALL &&
+                            playedTrackIds.contains(track.id)
                         var showItemMenu by remember { mutableStateOf(false) }
 
                         Column(
@@ -226,10 +241,16 @@ fun PlaybackQueueSheet(
                                     .fillMaxWidth()
                                     .clip(RoundedCornerShape(16.dp))
                                     .clickable { onTrackClick(index, track) }
-                                    .background(if (isCurrent) Color(0x1F00D9F5) else Color.Transparent)
+                                    .background(
+                                        when {
+                                            isCurrent -> palette.electricCyan.copy(alpha = 0.12f)
+                                            isPlayedDisabled -> palette.secondarySurface.copy(alpha = 0.45f)
+                                            else -> Color.Transparent
+                                        }
+                                    )
                                     .border(
                                         width = 1.dp,
-                                        color = if (isCurrent) Color(0x3300D9F5) else Color.Transparent,
+                                        color = if (isCurrent) palette.electricCyan.copy(alpha = 0.25f) else Color.Transparent,
                                         shape = RoundedCornerShape(16.dp)
                                     )
                                     .padding(horizontal = 10.dp, vertical = 10.dp),
@@ -237,17 +258,44 @@ fun PlaybackQueueSheet(
                                 horizontalArrangement = Arrangement.SpaceBetween
                             ) {
                                 Row(
-                                    modifier = Modifier.weight(1f),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .alpha(if (isPlayedDisabled) 0.42f else 1f),
                                     verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
                                 ) {
+                                    // 1-based Queue Position (1 = Currently Playing, 2 = Next, 3+ = Upcoming)
+                                    Box(
+                                        modifier = Modifier
+                                            .defaultMinSize(minWidth = 26.dp, minHeight = 26.dp)
+                                            .clip(RoundedCornerShape(8.dp))
+                                            .background(
+                                                if (index == 0 && isCurrent) palette.electricCyan.copy(alpha = 0.18f)
+                                                else palette.secondarySurface
+                                            )
+                                            .padding(horizontal = 4.dp, vertical = 2.dp),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Text(
+                                            text = "${index + 1}",
+                                            color = when {
+                                                index == 0 && isCurrent -> palette.electricCyan
+                                                index == 1 -> palette.electricCyan.copy(alpha = 0.8f)
+                                                else -> palette.textTertiary
+                                            },
+                                            fontSize = 11.5.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            fontFamily = PlusJakartaSans
+                                        )
+                                    }
+
                                     // Album artwork thumbnail with established 20dp radius
                                     Box(
                                         modifier = Modifier
                                             .size(44.dp)
                                             .clip(RoundedCornerShape(20.dp))
-                                            .background(NoirPitchBlack)
-                                            .border(0.5.dp, GlassBorder, RoundedCornerShape(20.dp)),
+                                            .background(palette.pitchBlack)
+                                            .border(0.5.dp, palette.glassBorder, RoundedCornerShape(20.dp)),
                                         contentAlignment = Alignment.Center
                                     ) {
                                         com.example.data.art.AurisArtworkImage(
@@ -255,6 +303,7 @@ fun PlaybackQueueSheet(
                                             artworkDrawable = track.artworkDrawable,
                                             track = track,
                                             targetSizePx = 128,
+                                            rawArtworkEnabled = rawArtworkEnabled,
                                             contentDescription = track.title,
                                             contentScale = ContentScale.Crop,
                                             modifier = Modifier.fillMaxSize(),
@@ -262,7 +311,7 @@ fun PlaybackQueueSheet(
                                                 Icon(
                                                     imageVector = if (isCurrent) Icons.Default.Equalizer else Icons.Default.MusicNote,
                                                     contentDescription = null,
-                                                    tint = if (isCurrent) ElectricCyan else TextTertiary,
+                                                    tint = if (isCurrent) palette.electricCyan else palette.textTertiary,
                                                     modifier = Modifier.size(20.dp)
                                                 )
                                             }
@@ -272,22 +321,20 @@ fun PlaybackQueueSheet(
                                     Column(modifier = Modifier.weight(1f)) {
                                         Text(
                                             text = track.title,
-                                            color = if (isCurrent) ElectricCyan else TextPrimary,
+                                            color = if (isCurrent) palette.electricCyan else palette.textPrimary,
                                             fontSize = 13.5.sp,
                                             fontWeight = if (isCurrent) FontWeight.Bold else FontWeight.SemiBold,
                                             fontFamily = PlusJakartaSans,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                            modifier = Modifier.basicMarquee()
+                                            maxLines = 2,
+                                            overflow = TextOverflow.Ellipsis
                                         )
                                         Text(
                                             text = "${track.artist} • ${track.sampleRateFormatted}",
-                                            color = TextSecondary,
+                                            color = palette.textSecondary,
                                             fontSize = 11.sp,
                                             fontFamily = PlusJakartaSans,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                            modifier = Modifier.basicMarquee()
+                                            maxLines = 2,
+                                            overflow = TextOverflow.Ellipsis
                                         )
                                     }
                                 }
@@ -296,12 +343,33 @@ fun PlaybackQueueSheet(
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(4.dp)
                                 ) {
+                                    if (isPlayedDisabled) {
+                                        Box(
+                                            modifier = Modifier
+                                                .clip(RoundedCornerShape(6.dp))
+                                                .background(palette.secondarySurface)
+                                                .border(0.5.dp, palette.glassBorder, RoundedCornerShape(6.dp))
+                                                .padding(horizontal = 6.dp, vertical = 2.dp)
+                                                .testTag("queue_played_badge_$index")
+                                        ) {
+                                            Text(
+                                                text = "PLAYED",
+                                                color = palette.textTertiary,
+                                                fontSize = 8.5.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                fontFamily = PlusJakartaSans,
+                                                letterSpacing = 0.5.sp
+                                            )
+                                        }
+                                    }
                                     Text(
                                         text = track.durationFormatted,
-                                        color = TextTertiary,
+                                        color = palette.textTertiary,
                                         fontSize = 11.sp,
                                         fontFamily = PlusJakartaSans,
-                                        modifier = Modifier.padding(end = 2.dp)
+                                        modifier = Modifier
+                                            .alpha(if (isPlayedDisabled) 0.55f else 1f)
+                                            .padding(end = 2.dp)
                                     )
 
                                     // Three-dot ellipsis menu for Queue item actions
@@ -309,13 +377,13 @@ fun PlaybackQueueSheet(
                                         IconButton(
                                             onClick = { showItemMenu = true },
                                             modifier = Modifier
-                                                .size(34.dp)
+                                                .size(44.dp)
                                                 .testTag("queue_menu_btn_$index")
                                         ) {
                                             Icon(
                                                 imageVector = Icons.Default.MoreVert,
                                                 contentDescription = "Queue Item Options",
-                                                tint = TextSecondary,
+                                                tint = palette.textSecondary,
                                                 modifier = Modifier.size(18.dp)
                                             )
                                         }
@@ -324,63 +392,67 @@ fun PlaybackQueueSheet(
                                             expanded = showItemMenu,
                                             onDismissRequest = { showItemMenu = false },
                                             modifier = Modifier
-                                                .background(NoirElevatedSurface)
-                                                .border(1.dp, GlassBorder, RoundedCornerShape(14.dp))
+                                                .background(palette.elevatedSurface)
+                                                .border(1.dp, palette.glassBorder, RoundedCornerShape(14.dp))
                                         ) {
-                                            DropdownMenuItem(
-                                                text = {
-                                                    Text(
-                                                        "Play Next",
-                                                        color = TextPrimary,
-                                                        fontFamily = PlusJakartaSans,
-                                                        fontSize = 13.sp
-                                                    )
-                                                },
-                                                leadingIcon = {
-                                                    Icon(
-                                                        imageVector = Icons.AutoMirrored.Filled.QueueMusic,
-                                                        contentDescription = null,
-                                                        tint = ElectricCyan,
-                                                        modifier = Modifier.size(18.dp)
-                                                    )
-                                                },
-                                                onClick = {
-                                                    showItemMenu = false
-                                                    onPlayNext(track)
-                                                }
-                                            )
+                                            if (index > 1) {
+                                                DropdownMenuItem(
+                                                    text = {
+                                                        Text(
+                                                            "Play Next",
+                                                            color = palette.textPrimary,
+                                                            fontFamily = PlusJakartaSans,
+                                                            fontSize = 13.sp
+                                                        )
+                                                    },
+                                                    leadingIcon = {
+                                                        Icon(
+                                                            imageVector = Icons.AutoMirrored.Filled.QueueMusic,
+                                                            contentDescription = null,
+                                                            tint = palette.electricCyan,
+                                                            modifier = Modifier.size(18.dp)
+                                                        )
+                                                    },
+                                                    onClick = {
+                                                        showItemMenu = false
+                                                        onMoveQueueItem(index, 2)
+                                                    }
+                                                )
+                                            }
 
-                                            DropdownMenuItem(
-                                                text = {
-                                                    Text(
-                                                        "Play as",
-                                                        color = TextPrimary,
-                                                        fontFamily = PlusJakartaSans,
-                                                        fontSize = 13.sp
-                                                    )
-                                                },
-                                                leadingIcon = {
-                                                    Icon(
-                                                        imageVector = Icons.Default.SwapVert,
-                                                        contentDescription = null,
-                                                        tint = ElectricCyan,
-                                                        modifier = Modifier.size(18.dp)
-                                                    )
-                                                },
-                                                onClick = {
-                                                    showItemMenu = false
-                                                    playAsTargetIndex = index
-                                                    playAsTargetTrack = track
-                                                }
-                                            )
+                                            if (index > 0) {
+                                                DropdownMenuItem(
+                                                    text = {
+                                                        Text(
+                                                            "Play as",
+                                                            color = palette.textPrimary,
+                                                            fontFamily = PlusJakartaSans,
+                                                            fontSize = 13.sp
+                                                        )
+                                                    },
+                                                    leadingIcon = {
+                                                        Icon(
+                                                            imageVector = Icons.Default.SwapVert,
+                                                            contentDescription = null,
+                                                            tint = palette.electricCyan,
+                                                            modifier = Modifier.size(18.dp)
+                                                        )
+                                                    },
+                                                    onClick = {
+                                                        showItemMenu = false
+                                                        playAsTargetIndex = index
+                                                        playAsTargetTrack = track
+                                                    }
+                                                )
 
-                                            HorizontalDivider(color = GlassBorder)
+                                                HorizontalDivider(color = palette.glassBorder)
+                                            }
 
                                             DropdownMenuItem(
                                                 text = {
                                                     Text(
                                                         "Remove from Queue",
-                                                        color = Color(0xFFF87171),
+                                                        color = palette.errorRed,
                                                         fontFamily = PlusJakartaSans,
                                                         fontSize = 13.sp
                                                     )
@@ -389,7 +461,7 @@ fun PlaybackQueueSheet(
                                                     Icon(
                                                         imageVector = Icons.Default.DeleteOutline,
                                                         contentDescription = null,
-                                                        tint = Color(0xFFF87171),
+                                                        tint = palette.errorRed,
                                                         modifier = Modifier.size(18.dp)
                                                     )
                                                 },
@@ -404,7 +476,7 @@ fun PlaybackQueueSheet(
                             }
 
                             HorizontalDivider(
-                                color = Color(0x0FFFFFFF),
+                                color = palette.subtleDivider,
                                 thickness = 0.5.dp,
                                 modifier = Modifier.padding(start = 66.dp)
                             )
