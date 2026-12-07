@@ -260,6 +260,12 @@ class AudioEngine(private val context: Context) {
     private val _settings = MutableStateFlow(enginePrefsStore.loadSettings())
     val settings: StateFlow<AudiophileSettings> = _settings.asStateFlow()
 
+    private val _isExternalAudioOutputConnected = MutableStateFlow(false)
+    val isExternalAudioOutputConnected: StateFlow<Boolean> = _isExternalAudioOutputConnected.asStateFlow()
+
+    private val _activeDspSummary = MutableStateFlow("")
+    val activeDspSummary: StateFlow<String> = _activeDspSummary.asStateFlow()
+
     private val _signalPath = MutableStateFlow(defaultSignalPath())
     val signalPath: StateFlow<SignalPathInfo> = _signalPath.asStateFlow()
 
@@ -511,6 +517,16 @@ class AudioEngine(private val context: Context) {
             }
         }
         val initialConv = _dspSettings.value.convolution
+        val initialExt = computeExternalAudioOutputConnected()
+        _isExternalAudioOutputConnected.value = initialExt
+        if (!initialExt && _settings.value.isAurisSoundEnabled) {
+            val disarmed = _settings.value.copy(isAurisSoundEnabled = false)
+            _settings.value = disarmed
+            enginePrefsStore.saveSettings(disarmed)
+            dspProcessor.setAurisSoundEnabled(false)
+        } else {
+            dspProcessor.setAurisSoundEnabled(initialExt && _settings.value.isAurisSoundEnabled)
+        }
         dspProcessor.updateFiltersWithoutFir(_dspSettings.value, 48000)
         if (initialConv.isEnabled) {
             if (NativeFirConvolver.isLibraryLoaded && Looper.myLooper() == Looper.getMainLooper()) {
@@ -580,15 +596,17 @@ class AudioEngine(private val context: Context) {
             val trackNow = _currentTrack.value
             val updatedTrackRate = trackNow?.sampleRate?.coerceIn(8000, 768000) ?: 48000
             val activeFirSum = if (current.convolution.isEnabled) _firSummary.value else null
+            val aurisBoostDb = dspProcessor.getAurisSoundPredictedBoostDb()
             val resolvedAuto = DspProcessor.resolveAutoPreampDb(
                 settings = current,
                 sampleRate = updatedTrackRate,
                 firSummary = activeFirSum,
                 trackReplayGainDb = currentTrackReplayGainDb,
-                trackReplayGainPeak = currentTrackReplayGainPeak
+                trackReplayGainPeak = currentTrackReplayGainPeak,
+                extraAurisSoundBoostDb = aurisBoostDb
             )
             _dspClipTelemetry.value = telemetry.copy(
-                recommendedPreampDb = if (current.isMasterDspEnabled && current.replayGain.preventClipping) {
+                recommendedPreampDb = if ((current.isMasterDspEnabled || aurisBoostDb > 0.01f) && current.replayGain.preventClipping) {
                     lockedAutoPreampDb ?: resolvedAuto
                 } else {
                     resolvedAuto
@@ -626,6 +644,7 @@ class AudioEngine(private val context: Context) {
                 val callback = object : AudioDeviceCallback() {
                     override fun onAudioDevicesAdded(addedDevices: Array<out AudioDeviceInfo>?) {
                         refreshAudioRouteVolumeLabel()
+                        refreshExternalAudioOutputAndSyncAurisSound()
                         updateSignalPath()
                         val rate = lastTelemetry?.actualSampleRate?.takeIf { it > 0 } ?: 48000
                         val buf = lastTelemetry?.bufferSizeInFrames?.takeIf { it > 0 } ?: _settings.value.latencyProfile.frames
@@ -637,6 +656,8 @@ class AudioEngine(private val context: Context) {
                         val removedExternal = removedDevices?.any { dev ->
                             dev.type == AudioDeviceInfo.TYPE_WIRED_HEADPHONES ||
                                 dev.type == AudioDeviceInfo.TYPE_WIRED_HEADSET ||
+                                dev.type == AudioDeviceInfo.TYPE_LINE_ANALOG ||
+                                dev.type == AudioDeviceInfo.TYPE_AUX_LINE ||
                                 dev.type == AudioDeviceInfo.TYPE_USB_DEVICE ||
                                 dev.type == AudioDeviceInfo.TYPE_USB_HEADSET ||
                                 dev.type == AudioDeviceInfo.TYPE_USB_ACCESSORY ||
@@ -646,6 +667,7 @@ class AudioEngine(private val context: Context) {
                             pause()
                         }
                         refreshAudioRouteVolumeLabel()
+                        refreshExternalAudioOutputAndSyncAurisSound()
                         updateSignalPath()
                         val rate = lastTelemetry?.actualSampleRate?.takeIf { it > 0 } ?: 48000
                         val buf = lastTelemetry?.bufferSizeInFrames?.takeIf { it > 0 } ?: _settings.value.latencyProfile.frames
@@ -702,6 +724,7 @@ class AudioEngine(private val context: Context) {
                     when (intent?.action) {
                         UsbManager.ACTION_USB_DEVICE_ATTACHED -> {
                             usbAudioManager.refreshUsbState()
+                            refreshExternalAudioOutputAndSyncAurisSound()
                             updateSignalPath()
                             refreshDeviceCapabilities()
                             val rate = lastTelemetry?.actualSampleRate?.takeIf { it > 0 } ?: 48000
@@ -711,6 +734,7 @@ class AudioEngine(private val context: Context) {
                         }
                         UsbManager.ACTION_USB_DEVICE_DETACHED -> {
                             usbAudioManager.refreshUsbState()
+                            refreshExternalAudioOutputAndSyncAurisSound()
                             if (!_isPlaying.value) {
                                 mediaDecoder.releaseWarmStream()
                                 lastTelemetry = null
@@ -909,7 +933,8 @@ class AudioEngine(private val context: Context) {
         val isUsb = !isBt && (usbAudioManager.isUsbAudioConnected() || halCap.isUsbAudioDetected || t?.isUsbRouted == true)
         val isWired = !isBt && !isUsb && hasWiredAnalogOutput()
         val heavyDsp = (dsp.isMasterDspEnabled && (dsp.convolution.isEnabled || dsp.spatial.safEnabled)) ||
-            (stems.isEnabled && stems.modifiesPcm)
+            (stems.isEnabled && stems.modifiesPcm) ||
+            (st.isAurisSoundEnabled && computeExternalAudioOutputConnected())
         val sr = t?.actualSampleRate?.takeIf { it > 0 } ?: track?.sampleRate?.takeIf { it > 0 } ?: 48000
         val bits = track?.bitDepth?.takeIf { it > 0 } ?: 16
         val burst = t?.framesPerBurst?.takeIf { it > 0 } ?: halCap.nativeBurstFrames
@@ -943,6 +968,46 @@ class AudioEngine(private val context: Context) {
         } catch (_: Exception) {
             false
         }
+    }
+
+    fun computeExternalAudioOutputConnected(): Boolean {
+        if (usbAudioManager.isUsbAudioConnected()) return true
+        if (bluetoothManager.isBluetoothAudioActive()) return true
+        if (hasWiredAnalogOutput()) return true
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            return try {
+                audioManager.getDevices(AudioManager.GET_DEVICES_OUTPUTS).any { dev ->
+                    dev.type == AudioDeviceInfo.TYPE_WIRED_HEADPHONES ||
+                        dev.type == AudioDeviceInfo.TYPE_WIRED_HEADSET ||
+                        dev.type == AudioDeviceInfo.TYPE_LINE_ANALOG ||
+                        dev.type == AudioDeviceInfo.TYPE_AUX_LINE ||
+                        dev.type == AudioDeviceInfo.TYPE_USB_DEVICE ||
+                        dev.type == AudioDeviceInfo.TYPE_USB_HEADSET ||
+                        dev.type == AudioDeviceInfo.TYPE_USB_ACCESSORY ||
+                        dev.type == AudioDeviceInfo.TYPE_BLUETOOTH_A2DP ||
+                        (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+                            (dev.type == AudioDeviceInfo.TYPE_BLE_HEADSET ||
+                                dev.type == AudioDeviceInfo.TYPE_BLE_SPEAKER))
+                }
+            } catch (_: Exception) {
+                false
+            }
+        }
+        return false
+    }
+
+    private fun refreshExternalAudioOutputAndSyncAurisSound(): Boolean {
+        val extConnected = computeExternalAudioOutputConnected()
+        _isExternalAudioOutputConnected.value = extConnected
+        val cur = _settings.value
+        val effectiveAurisSound = extConnected && cur.isAurisSoundEnabled
+        if (!extConnected && cur.isAurisSoundEnabled) {
+            val disarmed = cur.copy(isAurisSoundEnabled = false)
+            _settings.value = disarmed
+            enginePrefsStore.saveSettings(disarmed)
+        }
+        dspProcessor.setAurisSoundEnabled(effectiveAurisSound)
+        return effectiveAurisSound
     }
 
     private fun acquireAudioFocus(): Int {
@@ -1016,7 +1081,8 @@ class AudioEngine(private val context: Context) {
             val st = _settings.value
             val heavyDsp = (_dspSettings.value.isMasterDspEnabled &&
                 (_dspSettings.value.convolution.isEnabled || _dspSettings.value.spatial.safEnabled)) ||
-                (_stemSettings.value.isEnabled && _stemSettings.value.modifiesPcm)
+                (_stemSettings.value.isEnabled && _stemSettings.value.modifiesPcm) ||
+                (st.isAurisSoundEnabled && _isExternalAudioOutputConnected.value)
             val rateHint = _currentTrack.value?.sampleRate ?: 48000
             val warmSnap = mediaDecoder.prewarmOutputStream(
                 engineSettings = st,
@@ -1041,18 +1107,24 @@ class AudioEngine(private val context: Context) {
         } else {
             newSettings
         }
-        _settings.value = safeSettings
-        enginePrefsStore.saveSettings(safeSettings)
-        val audioPathChanged = prevSettings.outputEngine != safeSettings.outputEngine ||
-            prevSettings.isMmapExclusiveEnabled != safeSettings.isMmapExclusiveEnabled ||
-            prevSettings.isTransferEngineEnabled != safeSettings.isTransferEngineEnabled ||
-            prevSettings.transferEngineMode != safeSettings.transferEngineMode ||
-            prevSettings.routingPreference != safeSettings.routingPreference ||
-            prevSettings.isRawPcmEnabled != safeSettings.isRawPcmEnabled
+        val extConnected = computeExternalAudioOutputConnected()
+        _isExternalAudioOutputConnected.value = extConnected
+        val clampedAuris = safeSettings.copy(
+            isAurisSoundEnabled = safeSettings.isAurisSoundEnabled && extConnected
+        )
+        dspProcessor.setAurisSoundEnabled(clampedAuris.isAurisSoundEnabled)
+        _settings.value = clampedAuris
+        enginePrefsStore.saveSettings(clampedAuris)
+        val audioPathChanged = prevSettings.outputEngine != clampedAuris.outputEngine ||
+            prevSettings.isMmapExclusiveEnabled != clampedAuris.isMmapExclusiveEnabled ||
+            prevSettings.isTransferEngineEnabled != clampedAuris.isTransferEngineEnabled ||
+            prevSettings.transferEngineMode != clampedAuris.transferEngineMode ||
+            prevSettings.routingPreference != clampedAuris.routingPreference ||
+            prevSettings.isRawPcmEnabled != clampedAuris.isRawPcmEnabled
         if (audioPathChanged && !_isPlaying.value) {
-            if (safeSettings.outputEngine != OutputEngineType.AAUDIO_MMAP_EXCLUSIVE ||
-                !safeSettings.isTransferEngineEnabled ||
-                safeSettings.transferEngineMode == TransferEngineMode.STANDARD_PCM
+            if (clampedAuris.outputEngine != OutputEngineType.AAUDIO_MMAP_EXCLUSIVE ||
+                !clampedAuris.isTransferEngineEnabled ||
+                clampedAuris.transferEngineMode == TransferEngineMode.STANDARD_PCM
             ) {
                 mediaDecoder.releaseWarmStream()
                 lastTelemetry = null
@@ -1061,7 +1133,7 @@ class AudioEngine(private val context: Context) {
             }
         }
         updateSignalPath()
-        if (safeSettings.isGaplessEnabled != prevGapless) {
+        if (clampedAuris.isGaplessEnabled != prevGapless) {
             preloadNextTrackForGapless()
         }
     }
@@ -1134,6 +1206,23 @@ class AudioEngine(private val context: Context) {
 
     fun toggleSpectrumVisualizerShowPeaks(show: Boolean) {
         updateSettings(_settings.value.copy(spectrumVisualizerShowPeaks = show))
+    }
+
+    fun toggleSpectrumColor(enabled: Boolean) {
+        updateSettings(_settings.value.copy(isSpectrumColorEnabled = enabled))
+    }
+
+    fun toggleAurisSound(enabled: Boolean) {
+        val extConnected = computeExternalAudioOutputConnected()
+        _isExternalAudioOutputConnected.value = extConnected
+        val effective = enabled && extConnected
+        dspProcessor.setAurisSoundEnabled(effective)
+        updateSettings(_settings.value.copy(isAurisSoundEnabled = effective))
+        val trackRate = lastTelemetry?.actualSampleRate?.takeIf { it > 0 }
+            ?: _currentTrack.value?.sampleRate?.coerceIn(8000, 768000)
+            ?: 48000
+        refreshStaticClipTelemetry(_dspSettings.value, trackRate)
+        applyPerPlaybackVolumeGuard(forceReevaluate = true)
     }
 
     fun toggleShakeToShuffle(enabled: Boolean) {
@@ -1276,11 +1365,12 @@ class AudioEngine(private val context: Context) {
         sampleRate: Int,
         firSummaryOverride: FirImpulseSummary? = null
     ): DspSettings {
-        if (!candidate.isMasterDspEnabled || !candidate.replayGain.preventClipping) {
+        val aurisBoostDb = dspProcessor.getAurisSoundPredictedBoostDb()
+        if ((!candidate.isMasterDspEnabled && aurisBoostDb <= 0.01f) || !candidate.replayGain.preventClipping) {
             lockedAutoPreampDb = null
             return candidate
         }
-        val activeFirSum = if (candidate.convolution.isEnabled) {
+        val activeFirSum = if (candidate.isMasterDspEnabled && candidate.convolution.isEnabled) {
             firSummaryOverride ?: _firSummary.value
         } else {
             null
@@ -1290,7 +1380,8 @@ class AudioEngine(private val context: Context) {
             sampleRate = sampleRate,
             firSummary = activeFirSum,
             trackReplayGainDb = currentTrackReplayGainDb,
-            trackReplayGainPeak = currentTrackReplayGainPeak
+            trackReplayGainPeak = currentTrackReplayGainPeak,
+            extraAurisSoundBoostDb = aurisBoostDb
         )
         lockedAutoPreampDb = resolvedPreamp
         return candidate.copy(
@@ -1302,14 +1393,16 @@ class AudioEngine(private val context: Context) {
     }
 
     private fun computeEffectiveRecommendedPreamp(settings: DspSettings, sampleRate: Int): Pair<Float, Float> {
-        val activeFirSum = if (settings.convolution.isEnabled) _firSummary.value else null
-        val (predictedBoostDb, _) = DspProcessor.computePresetClipHeadroom(settings, sampleRate, activeFirSum)
+        val activeFirSum = if (settings.isMasterDspEnabled && settings.convolution.isEnabled) _firSummary.value else null
+        val aurisBoostDb = dspProcessor.getAurisSoundPredictedBoostDb()
+        val (predictedBoostDb, _) = DspProcessor.computePresetClipHeadroom(settings, sampleRate, activeFirSum, aurisBoostDb)
         val rec = DspProcessor.resolveAutoPreampDb(
             settings = settings,
             sampleRate = sampleRate,
             firSummary = activeFirSum,
             trackReplayGainDb = currentTrackReplayGainDb,
-            trackReplayGainPeak = currentTrackReplayGainPeak
+            trackReplayGainPeak = currentTrackReplayGainPeak,
+            extraAurisSoundBoostDb = aurisBoostDb
         )
         return predictedBoostDb to rec
     }
@@ -1319,18 +1412,20 @@ class AudioEngine(private val context: Context) {
         sampleRate: Int,
         resetClipState: Boolean = false
     ) {
-        if (!settings.isMasterDspEnabled) {
+        val aurisBoostDb = dspProcessor.getAurisSoundPredictedBoostDb()
+        if (!settings.isMasterDspEnabled && aurisBoostDb <= 0.01f) {
             _dspClipTelemetry.value = DspClipTelemetry()
             return
         }
-        val activeFirSum = if (settings.convolution.isEnabled) _firSummary.value else null
-        val (predictedNetBoostDb, _) = DspProcessor.computePresetClipHeadroom(settings, sampleRate, activeFirSum)
+        val activeFirSum = if (settings.isMasterDspEnabled && settings.convolution.isEnabled) _firSummary.value else null
+        val (predictedNetBoostDb, _) = DspProcessor.computePresetClipHeadroom(settings, sampleRate, activeFirSum, aurisBoostDb)
         val recPreamp = DspProcessor.resolveAutoPreampDb(
             settings = settings,
             sampleRate = sampleRate,
             firSummary = activeFirSum,
             trackReplayGainDb = currentTrackReplayGainDb,
-            trackReplayGainPeak = currentTrackReplayGainPeak
+            trackReplayGainPeak = currentTrackReplayGainPeak,
+            extraAurisSoundBoostDb = aurisBoostDb
         )
         val current = if (resetClipState) DspClipTelemetry() else _dspClipTelemetry.value
         val liveStillClipping = !resetClipState && _isPlaying.value && current.isClipping &&
@@ -1750,6 +1845,7 @@ class AudioEngine(private val context: Context) {
 
         refreshAudioRouteVolumeLabel()
 
+        val isAurisSoundActive = refreshExternalAudioOutputAndSyncAurisSound()
         val isBtActive = bluetoothManager.isBluetoothAudioActive()
         val btDevice = bluetoothManager.connectedDevice.value
         val isMmapRequested = st.isMmapExclusiveEnabled && st.outputEngine == OutputEngineType.AAUDIO_MMAP_EXCLUSIVE
@@ -1776,13 +1872,14 @@ class AudioEngine(private val context: Context) {
             activeSampleRate = t?.actualSampleRate ?: 0,
             activeEncoding = t?.actualEncoding ?: 0,
             activeChannels = t?.actualChannelCount ?: 0,
-            isDspBypassed = !isDspActive && !isStemsModifyingPcm,
+            isDspBypassed = !isDspActive && !isStemsModifyingPcm && !isAurisSoundActive,
             isSoftwareVolumeBypassed = isUnityVolume,
             fallbackOrErrorReason = t?.usbFallbackReason
         )
         val usbInfo = usbAudioManager.refreshUsbState(usbSnapshot)
         val isUsbConnected = !isBtActive && usbInfo.isConnected
         val isUsbBitPerfectVerified = isUsbConnected &&
+            !isAurisSoundActive &&
             usbInfo.bitPerfectStatus == UsbBitPerfectStatus.USB_BIT_PERFECT
 
         val usbRateStr = if (halCap.maxNativeSampleRate % 1000 == 0) {
@@ -1797,7 +1894,14 @@ class AudioEngine(private val context: Context) {
             null
         }
 
+        val isVerifiedExclusiveNow = isAAudioBackendActive && t?.actualSharingMode == "EXCLUSIVE" && isMmapInUse
         val transportBadgeText = when {
+            isAurisSoundActive -> when {
+                isBtActive -> "BLUETOOTH + AURIS SOUND"
+                isVerifiedExclusiveNow -> "EXCLUSIVE + AURIS SOUND"
+                isAAudioBackendActive -> "SHARED + AURIS SOUND"
+                else -> "STANDARD + AURIS SOUND"
+            }
             isBtActive -> if (isDspActive) "BLUETOOTH+DSP" else "BLUETOOTH"
             isUsbConnected && isAAudioBackendActive && t?.actualSharingMode == "EXCLUSIVE" ->
                 directHalManager.determineVerifiedBadge(
@@ -1859,14 +1963,36 @@ class AudioEngine(private val context: Context) {
         }
 
         val safSuffix = if (dsp.spatial.safEnabled) " + Spatial SAF" else ""
+        val activeStageList = buildList {
+            if (isDspActive) {
+                if (dsp.isPeqEnabled && dsp.peqBands.any { it.isEnabled && (kotlin.math.abs(it.gainDb) > 0.01f || it.filterType != com.example.audio.dsp.PeqFilterType.PEAKING) }) add("PEQ")
+                if (dsp.convolution.isEnabled) add("FIR")
+                if (dsp.spatial.safEnabled) add("Spatial")
+                if (dsp.crossfeed.isEnabled) add("Crossfeed")
+                if (dsp.harmonic.isEnabled) add("Harmonic")
+                if (dsp.dynamics.isEnabled || dsp.dynamics.limiterEnabled) add("Dynamics")
+                if (dsp.replayGain.isEnabled || dsp.replayGain.preventClipping) add("Headroom")
+                if (dsp.spatial.isMonoFold || dsp.spatial.invertRightPolarity ||
+                    kotlin.math.abs(dsp.spatial.stereoWidth - 1f) > 0.01f ||
+                    kotlin.math.abs(dsp.spatial.midSideBalanceDb) > 0.01f
+                ) add("M/S")
+                if (kotlin.math.abs(dsp.balance.balanceTrimDb) > 0.01f) add("Balance")
+            }
+            if (isStemsModifyingPcm) add("Stems")
+            if (isAurisSoundActive) add("Auris Sound")
+        }
+        _activeDspSummary.value = activeStageList.joinToString(" • ")
+
         val activeStagesLabel = buildList {
             if (dsp.isPeqEnabled && dsp.peqBands.any { it.isEnabled && (kotlin.math.abs(it.gainDb) > 0.01f || it.filterType != com.example.audio.dsp.PeqFilterType.PEAKING) }) add("PEQ")
             if (dsp.convolution.isEnabled) add("FIR")
             if (dsp.crossfeed.isEnabled) add("Crossfeed")
         }.ifEmpty { listOf("Active") }.joinToString(" + ")
+        val aurisSoundSuffix = if (isAurisSoundActive) " + Auris Sound" else ""
         val dspDesc = when {
-            isBtActive && isDspActive -> "Bluetooth Pre-Transmission DSP Active$safSuffix"
-            isDspActive -> if (dsp.is64BitProcessingEnabled) "64-Bit Precision DSP Active ($activeStagesLabel$safSuffix)" else "32-Bit DSP Active ($activeStagesLabel$safSuffix)"
+            isBtActive && isDspActive -> "Bluetooth Pre-Transmission DSP Active$safSuffix$aurisSoundSuffix"
+            isDspActive -> (if (dsp.is64BitProcessingEnabled) "64-Bit Precision DSP Active ($activeStagesLabel$safSuffix)" else "32-Bit DSP Active ($activeStagesLabel$safSuffix)") + aurisSoundSuffix
+            isAurisSoundActive -> "64-Bit Auris Sound Active"
             else -> "Bypassed (In-App DSP Disabled)"
         }
 
@@ -1939,6 +2065,7 @@ class AudioEngine(private val context: Context) {
             verifiedDirectPcm = verifiedMixerBypass &&
                 !isDspActive &&
                 !isStemsModifyingPcm &&
+                !isAurisSoundActive &&
                 isSampleRateMatched &&
                 verifiedDigitalVolumeBypass
 
@@ -1947,6 +2074,8 @@ class AudioEngine(private val context: Context) {
                     "Verified: True • Official Android USB BIT-PERFECT unmodified PCM ($actualRateKhz kHz / $actualFormatBits) verified via AudioMixerAttributes."
                 verifiedDirectPcm ->
                     "Verified: True • Bit-perfect unmodified PCM ($actualRateKhz kHz / $actualFormatBits) direct to AAudio EXCLUSIVE."
+                isAurisSoundActive ->
+                    "False: Auris Sound modifies PCM before output."
                 isStemsModifyingPcm ->
                     "False: 4-Stem Source Separation modifies PCM before output."
                 isDspActive ->
@@ -1972,13 +2101,16 @@ class AudioEngine(private val context: Context) {
         }
 
         val finalTransportBadge = when {
+            isAurisSoundActive -> transportBadgeText
             isStemsModifyingPcm && isDspActive -> "ACOUSTICS ACTIVE"
             isStemsModifyingPcm -> "STEMS ACTIVE"
             else -> transportBadgeText
         }
 
         val finalDspSummary = when {
+            isStemsModifyingPcm && isDspActive && isAurisSoundActive -> "DSP + 4-Stem Separation + Auris Sound"
             isStemsModifyingPcm && isDspActive -> "DSP + 4-Stem Separation Active"
+            isStemsModifyingPcm && isAurisSoundActive -> "4-Stem Separation + Auris Sound"
             isStemsModifyingPcm -> "4-Stem DSP Separation"
             else -> dspDesc
         }
@@ -2060,7 +2192,7 @@ class AudioEngine(private val context: Context) {
             isBitPerfect = verifiedDirectPcm,
             isBitPerfectVerified = verifiedDirectPcm,
             bitPerfectAuditReason = finalDirectReason,
-            dspBypassed = !isDspActive && !isStemsModifyingPcm,
+            dspBypassed = !isDspActive && !isStemsModifyingPcm && !isAurisSoundActive,
             audioFlingerBypassed = verifiedMixerBypass,
             isMixerBypassedVerified = verifiedMixerBypass,
             mixerBypassAuditReason = mixerBypassReason,
@@ -2491,9 +2623,10 @@ class AudioEngine(private val context: Context) {
 
     private fun computeTrackOrDspExcessDb(track: Track?, settings: DspSettings, sampleRate: Int): Float {
         var excessDb = 0f
-        if (settings.isMasterDspEnabled && !settings.replayGain.preventClipping) {
-            val activeFirSum = if (settings.convolution.isEnabled) _firSummary.value else null
-            val (predictedBoostDb, _) = DspProcessor.computePresetClipHeadroom(settings, sampleRate, activeFirSum)
+        val aurisBoostDb = dspProcessor.getAurisSoundPredictedBoostDb()
+        if ((settings.isMasterDspEnabled || aurisBoostDb > 0.01f) && !settings.replayGain.preventClipping) {
+            val activeFirSum = if (settings.isMasterDspEnabled && settings.convolution.isEnabled) _firSummary.value else null
+            val (predictedBoostDb, _) = DspProcessor.computePresetClipHeadroom(settings, sampleRate, activeFirSum, aurisBoostDb)
             val appliedPreamp = if (settings.replayGain.isEnabled) settings.replayGain.preampGainDb else 0f
             excessDb = maxOf(excessDb, (predictedBoostDb + appliedPreamp).coerceAtLeast(0f))
         }
@@ -3278,5 +3411,8 @@ class AudioEngine(private val context: Context) {
         spectralObservatory.markPlaybackActive(false)
         spectralObservatory.shutdown()
         sleepTimerJob?.cancel()
+        if (com.example.audio.service.AudioEngineHolder.instance === this) {
+            com.example.audio.service.AudioEngineHolder.instance = null
+        }
     }
 }

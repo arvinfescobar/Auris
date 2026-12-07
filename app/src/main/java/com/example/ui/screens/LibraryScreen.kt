@@ -135,6 +135,18 @@ enum class LibraryCategory(val title: String, val icon: ImageVector) {
     FOLDERS("Folders", Icons.Default.Folder)
 }
 
+fun formatAlbumDurationSummary(totalDurationMs: Long): String {
+    val totalMins = (totalDurationMs.coerceAtLeast(0L) / 1000L) / 60L
+    val hours = totalMins / 60L
+    val mins = totalMins % 60L
+    return when {
+        hours > 0L && mins > 0L -> "$hours hr $mins mins"
+        hours > 0L -> "$hours hr"
+        totalMins == 1L -> "1 min"
+        else -> "$totalMins mins"
+    }
+}
+
 data class AlbumGroup(
     val albumKey: String,
     val albumTitle: String,
@@ -146,11 +158,7 @@ data class AlbumGroup(
     val artworkUri: String?
 ) {
     val totalDurationFormatted: String
-        get() {
-            val totalSec = tracks.sumOf { it.durationMs } / 1000
-            val mins = totalSec / 60
-            return "%d min".format(mins)
-        }
+        get() = formatAlbumDurationSummary(tracks.sumOf { it.durationMs })
 }
 
 data class FolderGroup(
@@ -1551,22 +1559,76 @@ fun AlbumDetailScreen(
         Spacer(modifier = Modifier.height(10.dp))
         HorizontalDivider(color = palette.glassBorder)
 
-        // Album Tracks list (sorted by disc and track number) with preserved scroll position
+        // Album Tracks list (sorted by disc and track number; multi-disc grouped under Disc 1, Disc 2, ...)
+        val orderedTracks = remember(album.tracks) {
+            album.tracks.sortedWith(
+                compareBy<Track> { if (it.discNumber > 0) it.discNumber else 1 }
+                    .thenBy { if (it.trackNumber > 0) it.trackNumber else Int.MAX_VALUE }
+                    .thenBy { it.title.lowercase() }
+            )
+        }
+        val positiveDiscs = remember(orderedTracks) {
+            orderedTracks.mapNotNull { it.discNumber.takeIf { d -> d > 0 } }.distinct()
+        }
+        val hasMultipleDiscs = positiveDiscs.size > 1
+        val discGroups = remember(orderedTracks, hasMultipleDiscs) {
+            if (!hasMultipleDiscs) emptyList()
+            else orderedTracks.groupBy { if (it.discNumber > 0) it.discNumber else 1 }
+                .entries
+                .sortedBy { it.key }
+        }
+
         LazyColumn(
             state = listState,
             modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(bottom = 24.dp, top = 6.dp)
         ) {
-            items(album.tracks, key = { it.id }) { track ->
-                TrackItem(
-                    track = track,
-                    isCurrentTrack = currentTrack?.id == track.id,
-                    isPlaying = isPlaying && currentTrack?.id == track.id,
-                    rawArtworkEnabled = rawArtworkEnabled,
-                    onClick = { onTrackClick(track) },
-                    onPlayNext = { onPlayNext(track) },
-                    onAddToQueue = { onAddToQueue(track) }
-                )
+            if (hasMultipleDiscs) {
+                discGroups.forEach { (discNum, discTracks) ->
+                    item(key = "disc_header_$discNum") {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(top = 10.dp, bottom = 4.dp)
+                        ) {
+                            Text(
+                                text = "Disc $discNum",
+                                color = palette.electricCyan,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Bold,
+                                fontFamily = PlusJakartaSans,
+                                letterSpacing = 0.6.sp,
+                                modifier = Modifier
+                                    .padding(horizontal = 4.dp, vertical = 4.dp)
+                                    .testTag("disc_section_header_$discNum")
+                            )
+                            HorizontalDivider(color = palette.glassBorder.copy(alpha = 0.55f))
+                        }
+                    }
+                    items(discTracks, key = { it.id }) { track ->
+                        TrackItem(
+                            track = track,
+                            isCurrentTrack = currentTrack?.id == track.id,
+                            isPlaying = isPlaying && currentTrack?.id == track.id,
+                            rawArtworkEnabled = rawArtworkEnabled,
+                            onClick = { onTrackClick(track) },
+                            onPlayNext = { onPlayNext(track) },
+                            onAddToQueue = { onAddToQueue(track) }
+                        )
+                    }
+                }
+            } else {
+                items(orderedTracks, key = { it.id }) { track ->
+                    TrackItem(
+                        track = track,
+                        isCurrentTrack = currentTrack?.id == track.id,
+                        isPlaying = isPlaying && currentTrack?.id == track.id,
+                        rawArtworkEnabled = rawArtworkEnabled,
+                        onClick = { onTrackClick(track) },
+                        onPlayNext = { onPlayNext(track) },
+                        onAddToQueue = { onAddToQueue(track) }
+                    )
+                }
             }
         }
     }
@@ -1593,8 +1655,7 @@ fun ArtistDetailScreen(
     modifier: Modifier = Modifier
 ) {
     val palette = AurisColors
-    val totalSec = tracks.sumOf { it.durationMs } / 1000
-    val durationText = "%d min".format(totalSec / 60)
+    val durationText = formatAlbumDurationSummary(tracks.sumOf { it.durationMs })
     val albumCount = tracks.map { it.album }.distinct().size
 
     Column(

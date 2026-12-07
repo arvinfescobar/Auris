@@ -1,0 +1,854 @@
+package com.example.ui.components
+
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.foundation.layout.displayCutout
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.only
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.union
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.ExpandLess
+import androidx.compose.material.icons.filled.ExpandMore
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.Text
+import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.example.ui.theme.AurisColors
+import com.example.ui.theme.PlusJakartaSans
+
+enum class GlossaryCategory(val code: String, val title: String) {
+    AUDIO_ARCHITECTURE("A", "Audio Architecture"),
+    PCM_SIGNAL_INTEGRITY("B", "PCM & Signal Integrity"),
+    TRANSPORT_HARDWARE("C", "Audio Transport & Hardware"),
+    DSP_PROCESSING("D", "DSP & Processing"),
+    RUNTIME_PERFORMANCE("E", "Runtime & Performance")
+}
+
+data class AudioGlossaryEntry(
+    val id: String,
+    val category: GlossaryCategory,
+    val term: String,
+    val conciseDefinition: String,
+    val technicalExplanation: String,
+    val relationToAuris: String
+)
+
+object AudioEngineeringGlossaryCatalog {
+    val entries: List<AudioGlossaryEntry> by lazy {
+        val raw = listOf(
+            // A. Audio Architecture
+            AudioGlossaryEntry(
+                id = "aaudio",
+                category = GlossaryCategory.AUDIO_ARCHITECTURE,
+                term = "AAudio",
+                conciseDefinition = "Low-latency native Android C/C++ audio stream API introduced in Android 8.0.",
+                technicalExplanation = "AAudio bypasses higher-level Java managed wrappers to write PCM frames directly into shared or exclusive ring buffers with predictable callback timing and performance mode hints (AAUDIO_PERFORMANCE_MODE_LOW_LATENCY).",
+                relationToAuris = "Auris implements a dedicated C++ AAudio engine (aaudio_jni.cpp) supporting both MMAP Exclusive and Shared streams, configurable performance profiles, and sample-accurate position reporting."
+            ),
+            AudioGlossaryEntry(
+                id = "aaudio_mmap_exclusive",
+                category = GlossaryCategory.AUDIO_ARCHITECTURE,
+                term = "AAudio MMAP Exclusive",
+                conciseDefinition = "Direct kernel-to-DSP DMA memory mapping that eliminates Android AudioFlinger mixing.",
+                technicalExplanation = "When supported by the device HAL, AAudio allocates an MMAP hardware buffer shared exclusively between the application process and the audio DSP/DAC driver, avoiding intermediate OS mixing threads and resampling.",
+                relationToAuris = "Auris requests AAUDIO_SHARING_MODE_EXCLUSIVE with MMAP enabled and verifies the actual granted stream policy and sharing mode in real time—never reporting EXCLUSIVE unless confirmed by the native AAudio stream."
+            ),
+            AudioGlossaryEntry(
+                id = "audioflinger",
+                category = GlossaryCategory.AUDIO_ARCHITECTURE,
+                term = "AudioFlinger",
+                conciseDefinition = "Android's core system audio server responsible for mixing multiple audio streams.",
+                technicalExplanation = "AudioFlinger receives streams from standard apps, mixes them together at a common system sample rate (typically 48 kHz), applies device-wide effects (equalizers, loudness limiters, spatializer), and forwards the composite buffer to the HAL.",
+                relationToAuris = "When MMAP Exclusive or Android 14+ USB Bit-Perfect routing is unavailable, Auris falls back cleanly to Shared/Standard mixing and transparently reflects the true path in the signal badge and Capabilities Inspector."
+            ),
+            AudioGlossaryEntry(
+                id = "audiomixerattributes",
+                category = GlossaryCategory.AUDIO_ARCHITECTURE,
+                term = "AudioMixerAttributes",
+                conciseDefinition = "Android 14+ (API 34) API enabling bit-perfect USB DAC mixer negotiation.",
+                technicalExplanation = "Allows apps to request MIXER_BEHAVIOR_BIT_PERFECT for a specific USB AudioDeviceInfo and AudioFormat via AudioManager.setPreferredMixerAttributes, instructing the Android mixer to skip volume attenuation, mixing, and DSP on that route.",
+                relationToAuris = "Auris queries supported mixer configurations and registers active mixer attribute listeners on Android 14+ to verify genuine hardware BIT_PERFECT USB DAC routing without guesswork."
+            ),
+            AudioGlossaryEntry(
+                id = "audiotrack",
+                category = GlossaryCategory.AUDIO_ARCHITECTURE,
+                term = "AudioTrack",
+                conciseDefinition = "Android SDK PCM streaming API supporting managed, direct, and hardware offload paths.",
+                technicalExplanation = "Provides low-level Java/Kotlin playback using native sample rates, 16-bit, 24-bit, 32-bit integer or IEEE float encodings, performance mode flags, and direct hardware buffer sizing.",
+                relationToAuris = "Used in Auris as the AudioTrack Direct / Offload output engine and as the verified Android 14+ USB Bit-Perfect transport when Direct HAL or MMAP Exclusive is not active."
+            ),
+            AudioGlossaryEntry(
+                id = "audiotrack_direct_offload",
+                category = GlossaryCategory.AUDIO_ARCHITECTURE,
+                term = "AudioTrack Direct / Offload",
+                conciseDefinition = "Direct hardware PCM routing option that lowers CPU overhead and supports native sample rates.",
+                technicalExplanation = "Routes uncompressed or direct PCM output with reduced mixer intervention on compatible HAL routes, allowing sample-rate switching and improved power efficiency compared to standard software mixing.",
+                relationToAuris = "Selectable in Auris Engine under Output Engine ('AudioTrack Direct Offload') and audited against actual hardware sample rates and encodings."
+            ),
+            AudioGlossaryEntry(
+                id = "hal",
+                category = GlossaryCategory.AUDIO_ARCHITECTURE,
+                term = "HAL (Hardware Abstraction Layer)",
+                conciseDefinition = "Vendor boundary translating Android audio commands into chipset and codec driver calls.",
+                technicalExplanation = "Audio HAL implementations define whether fast MMAP tunnels, RAW PCM, direct sample rates (e.g., 88.2/96/192 kHz), or USB bit-perfect endpoints actually exist on a specific phone or tablet.",
+                relationToAuris = "Auris never overrides or fakes HAL status: Engine Truth Audit separates user-requested flags from actual verified HAL stream attributes."
+            ),
+
+            // B. PCM & Signal Integrity
+            AudioGlossaryEntry(
+                id = "bit_depth",
+                category = GlossaryCategory.PCM_SIGNAL_INTEGRITY,
+                term = "Bit Depth",
+                conciseDefinition = "Number of bits used to represent each PCM sample's amplitude precision.",
+                technicalExplanation = "16-bit PCM offers ~96 dB theoretical dynamic range (144 dB for 24-bit; virtually unlimited floating-point headroom for 32-bit float/64-bit internal processing). Higher internal bit depth avoids cumulative rounding noise during DSP.",
+                relationToAuris = "Auris decodes 16/24/32-bit PCM cleanly, processes active Studio DSP at 64-bit double precision, and selects output encodings (INT16, INT24, INT32, FLOAT) supported by the active hardware route."
+            ),
+            AudioGlossaryEntry(
+                id = "bit_perfect",
+                category = GlossaryCategory.PCM_SIGNAL_INTEGRITY,
+                term = "Bit-Perfect Output",
+                conciseDefinition = "Delivery of audio samples from file to DAC without alteration, resampling, or DSP.",
+                technicalExplanation = "Every bit of decoded PCM arrives at the DAC unchanged at its native sample rate and bit depth—zero OS software volume scaling, mixing, spatializing, or sample rate conversion.",
+                relationToAuris = "Requires Direct PCM enabled, Studio DSP / Auris Sound bypassed, and either a verified Android 14+ USB BIT_PERFECT mixer path or verified Direct HAL exclusive path matching the track's native format."
+            ),
+            AudioGlossaryEntry(
+                id = "clipping",
+                category = GlossaryCategory.PCM_SIGNAL_INTEGRITY,
+                term = "Clipping",
+                conciseDefinition = "Waveform distortion occurring when sample peaks exceed 0.0 dBFS digital maximum.",
+                technicalExplanation = "Boosted EQ bands, harmonics, convolution peaks, or inter-sample overs exceeding +/-1.0 normalized amplitude get hard-truncated, introducing harsh odd-order harmonic distortion.",
+                relationToAuris = "Auris measures real-time sample and true-peak overs in both the DSP processor and the Now Playing Volume Pop-up (turning red on clip) and provides Anti-Clipping Guard headroom reduction."
+            ),
+            AudioGlossaryEntry(
+                id = "dbfs",
+                category = GlossaryCategory.PCM_SIGNAL_INTEGRITY,
+                term = "dBFS (Decibels Full Scale)",
+                conciseDefinition = "Digital amplitude scale where 0.0 dBFS is the highest unclipped representable signal.",
+                technicalExplanation = "All digital signals sit at or below 0.0 dBFS during final integer conversion. Attenuation moves downward into negative dBFS (e.g., -6.0 dBFS halves peak amplitude).",
+                relationToAuris = "Auris displays analog volume attenuation in dBFS, measures true-peak levels in dBFS, and maintains 0.0 dBFS unity gain when Digital Volume Bypass is active."
+            ),
+            AudioGlossaryEntry(
+                id = "direct_pcm",
+                category = GlossaryCategory.PCM_SIGNAL_INTEGRITY,
+                term = "Direct PCM Mode",
+                conciseDefinition = "Auris transport preference that requests unmodified native-rate PCM hardware routing.",
+                technicalExplanation = "Attempts to bypass software resampling and system DSP when the active audio device supports the track's exact sample rate and PCM encoding natively.",
+                relationToAuris = "Configurable in Engine ('Direct PCM Mode'); automatically falls back safely when DSP is active or hardware requires sample-rate matching."
+            ),
+            AudioGlossaryEntry(
+                id = "dynamic_range",
+                category = GlossaryCategory.PCM_SIGNAL_INTEGRITY,
+                term = "Dynamic Range (DR)",
+                conciseDefinition = "Ratio between the loudest peak passages and the quietest musical floor of a recording.",
+                technicalExplanation = "Higher DR ratings (e.g., DR12–DR16) typically indicate less aggressive mastering compression and more preserved transient contrast compared to heavily limited DR4–DR6 masters.",
+                relationToAuris = "Shown on the Now Playing metadata badge and Audio Metadata inspector for every track."
+            ),
+            AudioGlossaryEntry(
+                id = "gapless_playback",
+                category = GlossaryCategory.PCM_SIGNAL_INTEGRITY,
+                term = "Gapless Playback",
+                conciseDefinition = "Seamless sample-continuous transition between adjacent album tracks without silence gaps.",
+                technicalExplanation = "Live albums, classical suites, and concept records split seamlessly across file boundaries require pre-decoding the upcoming track and stripping encoder padding/pre-skip cleanly.",
+                relationToAuris = "When enabled in Engine, Auris pre-queues and feeds the next stream into the continuous playback loop without tearing down the active audio sink."
+            ),
+            AudioGlossaryEntry(
+                id = "linear_raw_pcm",
+                category = GlossaryCategory.PCM_SIGNAL_INTEGRITY,
+                term = "Linear PCM / RAW PCM",
+                conciseDefinition = "Uncompressed pulse-code modulation samples representing instantaneous audio pressure levels.",
+                technicalExplanation = "RAW PCM prioritizes uncompressed integer/float frames directly on low-latency FAST/RAW HAL paths while requesting OS spatializer and system effect bypass without falsely claiming exclusive DAC ownership.",
+                relationToAuris = "Can be enabled independently or alongside Direct PCM Mode in Auris Engine to optimize shared, AudioTrack, Bluetooth, or USB routes."
+            ),
+            AudioGlossaryEntry(
+                id = "resampling",
+                category = GlossaryCategory.PCM_SIGNAL_INTEGRITY,
+                term = "Resampling / SRC",
+                conciseDefinition = "Mathematical conversion of audio from one sample rate to another (e.g., 44.1 kHz to 48 kHz).",
+                technicalExplanation = "Hardware clocks that only accept fixed rates (such as 48 kHz internal phone speakers or certain Bluetooth links) require SRC interpolation, which must use clean anti-imaging filtering to avoid aliasing.",
+                relationToAuris = "Auris preserves native track sample rates whenever supported by the sink (especially USB DACs) and only adapts rates cleanly when required by hardware constraints or FIR alignment."
+            ),
+            AudioGlossaryEntry(
+                id = "sample_rate",
+                category = GlossaryCategory.PCM_SIGNAL_INTEGRITY,
+                term = "Sample Rate",
+                conciseDefinition = "Number of amplitude snapshots captured per second (Hz or kHz).",
+                technicalExplanation = "By the Nyquist theorem, a sample rate f_s captures frequencies up to f_s / 2 (e.g., 44.1 kHz covers >20 kHz audible range, while 96 kHz / 192 kHz extend ultrasonic bandwidth and allow gentler anti-aliasing filters).",
+                relationToAuris = "Auris tracks source vs. hardware negotiated sample rates up to 384/768 kHz and displays actual active output sample rates in Engine Diagnostics."
+            ),
+
+            // C. Audio Transport & Hardware
+            AudioGlossaryEntry(
+                id = "adaptive_dma",
+                category = GlossaryCategory.TRANSPORT_HARDWARE,
+                term = "Adaptive DMA Buffer Size",
+                conciseDefinition = "Dynamic ring-buffer scaling that adjusts hardware frame count based on route and CPU load.",
+                technicalExplanation = "Different outputs (USB DAC, Bluetooth A2DP, wired jack, MMAP vs. Shared) and heavy FIR/spatial loads have vastly different scheduling margins. Adaptive scaling raises DMA frames when needed to eliminate clicks without manual guesswork.",
+                relationToAuris = "Enabled in Engine; dynamically computes safe DMA burst frames while respecting the user's selected Latency Profile as a minimum baseline."
+            ),
+            AudioGlossaryEntry(
+                id = "digital_volume_bypass",
+                category = GlossaryCategory.TRANSPORT_HARDWARE,
+                term = "Android Digital Volume Bypass",
+                conciseDefinition = "Locks digital PCM output gain at 0.0 dBFS unity for downstream analog or DAC amplification.",
+                technicalExplanation = "Digital volume attenuation reduces effective bit depth at low listening levels. Locking 0.0 dBFS preserves full source resolution into external headphone amplifiers or hardware USB DAC volume controls.",
+                relationToAuris = "Available in Engine and verified per route in AudioEngine; disables software digital scaling when hardware control is intended."
+            ),
+            AudioGlossaryEntry(
+                id = "mixer_effects_bypass",
+                category = GlossaryCategory.TRANSPORT_HARDWARE,
+                term = "Android Mixer & Effects Bypass",
+                conciseDefinition = "Requests disabling device-level sound enhancers, Dolby/spatializer, and OEM normalizers.",
+                technicalExplanation = "Sets stream bypass flags (such as OS Spatializer exemption and non-effect audio attributes) so system OEM equalizers or aggressive DRC limiters do not color Auris's clean output.",
+                relationToAuris = "Controlled via 'Bypass Android Mixer & Effects' in Auris Engine."
+            ),
+            AudioGlossaryEntry(
+                id = "stream_lockdown",
+                category = GlossaryCategory.TRANSPORT_HARDWARE,
+                term = "Auris Stream Lockdown",
+                conciseDefinition = "Priority Do Not Disturb playback protection that prevents notification ducks and interruptions.",
+                technicalExplanation = "Acquires exclusive AUDIOFOCUS_GAIN and activates Priority DND (explicitly allowing media and optionally silencing alarms) during active exclusive playback, restoring your prior DND state when paused or stopped.",
+                relationToAuris = "Managed safely in Auris Engine with explicit Notification Policy permission verification."
+            ),
+            AudioGlossaryEntry(
+                id = "bluetooth_a2dp",
+                category = GlossaryCategory.TRANSPORT_HARDWARE,
+                term = "Bluetooth A2DP & Codecs",
+                conciseDefinition = "Wireless stereo audio profile carrying SBC, AAC, aptX, aptX HD, or LDAC bitstreams.",
+                technicalExplanation = "Bluetooth compresses PCM over wireless RF using a negotiated codec configuration (bit depth, sample rate, and bitrate) between phone and headphones.",
+                relationToAuris = "Auris inspects real negotiated Bluetooth A2DP codec telemetry, applies conservative adaptive DMA buffers for RF jitter resilience, and exposes dedicated Bluetooth sink status in Engine."
+            ),
+            AudioGlossaryEntry(
+                id = "dac",
+                category = GlossaryCategory.TRANSPORT_HARDWARE,
+                term = "DAC (Digital-to-Analog Converter)",
+                conciseDefinition = "Hardware silicon translating discrete digital PCM numbers into continuous analog voltage.",
+                technicalExplanation = "Quality depends on clock precision (low jitter), reconstruction filtering, channel separation, and analog output stage linearity.",
+                relationToAuris = "Auris supports both internal phone/tablet DACs and external USB-C DACs/dongles with full capability inspection."
+            ),
+            AudioGlossaryEntry(
+                id = "dma_ring_buffer",
+                category = GlossaryCategory.TRANSPORT_HARDWARE,
+                term = "DMA Ring Buffer",
+                conciseDefinition = "Circular hardware memory queue bridging decoded audio frames to the DAC clock.",
+                technicalExplanation = "The audio thread writes ahead into the ring buffer while DMA hardware reads out at fixed clock intervals. Smaller buffers reduce latency; larger buffers absorb background CPU spikes.",
+                relationToAuris = "Configurable across 10 Latency Profiles from 64 frames (~1.3 ms) up to 32,768 frames (~682.7 ms) in Auris Engine."
+            ),
+            AudioGlossaryEntry(
+                id = "buffer_underrun",
+                category = GlossaryCategory.TRANSPORT_HARDWARE,
+                term = "Buffer Underrun (XRun)",
+                conciseDefinition = "Audible click or dropout caused when the audio thread fails to refill the DMA buffer in time.",
+                technicalExplanation = "Occurs if decoding, convolution, or OS background scheduling stalls longer than the buffer headroom allows before the DAC reaches the end of queued samples.",
+                relationToAuris = "Tracked in real time by Auris (shown in FIR Engine Status and ANDE Benchmark diagnostics) and mitigated by Adaptive DMA Buffer scaling."
+            ),
+            AudioGlossaryEntry(
+                id = "usb_uac",
+                category = GlossaryCategory.TRANSPORT_HARDWARE,
+                term = "USB Audio Class (UAC 1.0/2.0/3.0)",
+                conciseDefinition = "Standard USB protocol governing external DAC sample rates, bit depths, and clock sync.",
+                technicalExplanation = "Asynchronous UAC 2.0/3.0 interfaces let the external DAC's precision master oscillator pace incoming audio packets from the Android host, overcoming phone clock jitter and supporting 192–768 kHz PCM.",
+                relationToAuris = "Auris reads USB host descriptors alongside AudioDeviceInfo and Android 14+ AudioMixerAttributes to display true USB DAC capabilities."
+            ),
+
+            // D. DSP & Processing
+            AudioGlossaryEntry(
+                id = "dsp_64bit",
+                category = GlossaryCategory.DSP_PROCESSING,
+                term = "64-bit Double-Precision DSP",
+                conciseDefinition = "IEEE-754 double-precision (64-bit) floating-point filter math eliminating truncation distortion.",
+                technicalExplanation = "Low-frequency biquad IIR filters and steep EQ coefficients suffer precision loss at 32-bit float due to narrow pole placement near DC. Computing filter states in 64-bit Double preserves transparent phase and noise floor below -300 dB.",
+                relationToAuris = "Core math foundation of Auris's Studio DSP pipeline (`DspProcessor.kt`), running Parametric EQ, Crossfeed, Tube Warmth, Pultec, and Stereo Width at 64-bit internal precision."
+            ),
+            AudioGlossaryEntry(
+                id = "ambisonics",
+                category = GlossaryCategory.DSP_PROCESSING,
+                term = "Ambisonics (ACN / SN3D)",
+                conciseDefinition = "Full-sphere 3D soundfield representation encoded via spherical harmonic components.",
+                technicalExplanation = "Represents directional pressure and velocity fields across orders (1st–3rd order) using ACN channel ordering and SN3D normalization so an entire 3D acoustic scene can be rotated continuously before binaural decoding.",
+                relationToAuris = "Implemented natively in C++ (`AurisSpatialEngine.cpp`) using SAF spherical harmonics, supporting 1st–3rd order decoding, ACN/FuMa, SN3D/N3D, and scene Yaw/Pitch rotation."
+            ),
+            AudioGlossaryEntry(
+                id = "anti_clipping_guard",
+                category = GlossaryCategory.DSP_PROCESSING,
+                term = "Anti-Clipping Guard",
+                conciseDefinition = "Automatic headroom protection that detects digital clipping and scales playback cleanly.",
+                technicalExplanation = "Monitors decoded/processed signal peaks per track playback and smoothly steps attenuation down when clipping occurs instead of pumping gain up and down mid-phrase.",
+                relationToAuris = "Integrated both into Studio DSP true-peak protection and the Now Playing vertical Volume Pop-up SVG Anti-Clipping Guard toggle."
+            ),
+            AudioGlossaryEntry(
+                id = "auris_sound_profile",
+                category = GlossaryCategory.DSP_PROCESSING,
+                term = "Auris Sound (Chronosonic XVX Profile)",
+                conciseDefinition = "Single-tap external-output reference acoustic profile modeling a 3m Wilson Chronosonic XVX stereo soundstage.",
+                technicalExplanation = "Uses dual-channel FIR convolution and interaural time/level/cross-talk modeling to project out-of-head stereo loudspeaker imaging with early reflections and extended 20 Hz–30 kHz response while protecting peaks.",
+                relationToAuris = "Appears in Now Playing controls exclusively when wired headphones, USB DAC, or Bluetooth output is connected; renders without clipping or duplicate DSP collisions."
+            ),
+            AudioGlossaryEntry(
+                id = "binaural_rendering",
+                category = GlossaryCategory.DSP_PROCESSING,
+                term = "Binaural Rendering",
+                conciseDefinition = "Headphone spatialization using human ear acoustic cues to localize sounds in 3D space.",
+                technicalExplanation = "Convolves audio sources with left/right ear directional impulse responses incorporating Interaural Time Differences (ITD), Interaural Level Differences (ILD), and pinna spectral notches.",
+                relationToAuris = "Drives Auris's native C++ SAF Binaural 3D, Virtual Speaker, Surround, and SOFA HRTF spatial rendering modes."
+            ),
+            AudioGlossaryEntry(
+                id = "crossfeed",
+                category = GlossaryCategory.DSP_PROCESSING,
+                term = "Crossfeed",
+                conciseDefinition = "Subtle delayed, low-pass filtered L/R bleed reducing exaggerated headphone stereo fatigue.",
+                technicalExplanation = "On physical speakers, your right ear hears the left speaker slightly delayed (~220–300 us) and shadowed by your head above ~700 Hz. Crossfeed restores this natural acoustic cue on headphones.",
+                relationToAuris = "Dedicated stage inside Auris Acoustics (`DspCrossfeedStage`) with adjustable blend amount and head-shadow cutoff frequency."
+            ),
+            AudioGlossaryEntry(
+                id = "fdn_room_acoustics",
+                category = GlossaryCategory.DSP_PROCESSING,
+                term = "FDN Room Acoustics",
+                conciseDefinition = "Feedback Delay Network reverberator synthesizing realistic early reflections and room decay.",
+                technicalExplanation = "Combines discrete early-reflection taps with an orthogonal multi-delay feedback matrix to create diffuse, metallic-free room ambience parameterized by size and RT60.",
+                relationToAuris = "Executed in C++ inside `AurisSpatialEngine.cpp` to place virtual speakers or binaural sources in a natural listening room."
+            ),
+            AudioGlossaryEntry(
+                id = "fir_convolution",
+                category = GlossaryCategory.DSP_PROCESSING,
+                term = "FIR Filter / Convolution",
+                conciseDefinition = "Finite Impulse Response filtering capable of arbitrary magnitude and phase responses.",
+                technicalExplanation = "Convolves incoming PCM audio with a measured or synthesized impulse response (.wav IR or built-in calibration profile), enabling linear-phase room correction, headphone target curves, and speaker modeling.",
+                relationToAuris = "Powered by `FirImpulseEngine` and partitioned FFT overlap-add convolution with adaptive CPU-calibrated tap budgets and custom .WAV IR import."
+            ),
+            AudioGlossaryEntry(
+                id = "head_tracking_3dof",
+                category = GlossaryCategory.DSP_PROCESSING,
+                term = "Head Tracking (3-DOF)",
+                conciseDefinition = "Real-time yaw, pitch, and roll head orientation anchoring virtual sources in physical space.",
+                technicalExplanation = "Samples device IMU rotation vectors during playback and rotates spatial rendering coordinates oppositely to listener head motion so virtual speakers stay anchored in front of you.",
+                relationToAuris = "Uses Android's `TYPE_ROTATION_VECTOR` sensor locally in memory with instant Recenter support and automatic release when playback pauses."
+            ),
+            AudioGlossaryEntry(
+                id = "hrir_hrtf",
+                category = GlossaryCategory.DSP_PROCESSING,
+                term = "HRIR / HRTF",
+                conciseDefinition = "Head-Related Impulse Response / Transfer Function describing ear pinna, head, and torso filtering.",
+                technicalExplanation = "Time-domain HRIR (or frequency-domain HRTF) pairs measured around a human head or dummy torso capture directional filtering across azimuth and elevation.",
+                relationToAuris = "Auris bundles the KEMAR minimal-phase HRIR dataset natively and supports importing custom measured `.sofa` HRTF files."
+            ),
+            AudioGlossaryEntry(
+                id = "parametric_eq",
+                category = GlossaryCategory.DSP_PROCESSING,
+                term = "Parametric Equalizer (PEQ)",
+                conciseDefinition = "Precision multi-band equalizer with independent frequency, gain, Q-factor, and filter slope control.",
+                technicalExplanation = "Unlike fixed graphic EQs, parametric biquad filters target exact acoustic resonances or headphone dips (peaking, low/high shelf) without disturbing neighboring octaves.",
+                relationToAuris = "Auris provides a 10-band 64-bit Parametric EQ stage with real-time frequency response visualization and custom preset persistence."
+            ),
+            AudioGlossaryEntry(
+                id = "sofa_format",
+                category = GlossaryCategory.DSP_PROCESSING,
+                term = "SOFA (AES69 Standard)",
+                conciseDefinition = "Spatially Oriented Format for Acoustics standardizing HDF5/NetCDF-4 HRTF & directivity files.",
+                technicalExplanation = "Stores multi-direction impulse responses (`Data.IR`), source positions (`SourcePosition`), receiver geometry (`R=1` or `R=2`), and sample rate metadata inside structured HDF5 datasets.",
+                relationToAuris = "Auris includes a dedicated native C++ `.sofa` loader (`AurisSofaReader.cpp` / `libmysofa` / `zlib`) plus a standalone SOFA spatial mode in Acoustics."
+            ),
+            AudioGlossaryEntry(
+                id = "saf",
+                category = GlossaryCategory.DSP_PROCESSING,
+                term = "Spatial Audio Framework (SAF)",
+                conciseDefinition = "Open-source C/C++ spatial audio engineering library powering Auris's native 3D DSP core.",
+                technicalExplanation = "Provides vectorized spherical harmonic transforms, VBAP/AllRAD speaker panning, binaural SH/HRIR decoding, Eigen linear algebra, and KissFFT frequency transforms.",
+                relationToAuris = "Compiled natively in Auris NDK (`SAF v1.3.4`) alongside Eigen 3.4.0, libmysofa, zlib, and KissFFT."
+            ),
+
+            // E. Runtime & Performance
+            AudioGlossaryEntry(
+                id = "adaptive_convolver_bench",
+                category = GlossaryCategory.RUNTIME_PERFORMANCE,
+                term = "Adaptive Convolver Benchmarking",
+                conciseDefinition = "Automated CPU & memory calibration determining safe maximum FIR tap length for your device.",
+                technicalExplanation = "Benchmarks partitioned convolution throughput against CPU core count and free memory so high-tap FIR filters run without inducing buffer underruns on mid-range hardware.",
+                relationToAuris = "Results appear under 'FIR CONVOLUTION ENGINE STATUS' in Auris Engine and can be re-evaluated manually."
+            ),
+            AudioGlossaryEntry(
+                id = "ande",
+                category = GlossaryCategory.RUNTIME_PERFORMANCE,
+                term = "ANDE (Auris Native Decode Engine)",
+                conciseDefinition = "Auris's native C++17 / ARM64 NEON audio decoding and direct RIFF/WAVE PCM pipeline.",
+                technicalExplanation = "Combines direct `pread()` zero-overhead RIFF/RF64 WAV streaming, native NDK `libmediandk` codec workers, and ARM64 NEON SIMD PCM kernels to minimize allocations and jitter during playback.",
+                relationToAuris = "Powers Auris's playback engine and includes an interactive on-device throughput & 96 kHz simultaneous DSP benchmark in Engine."
+            ),
+            AudioGlossaryEntry(
+                id = "arm64_neon",
+                category = GlossaryCategory.RUNTIME_PERFORMANCE,
+                term = "ARM64 NEON SIMD",
+                conciseDefinition = "128-bit Advanced SIMD vector instructions accelerating PCM format packing and DSP math.",
+                technicalExplanation = "Processes four 32-bit integers/floats or two 64-bit doubles simultaneously in CPU vector registers (`<arm_neon.h>`), slashing PCM conversion and FIR inner-loop CPU cycles.",
+                relationToAuris = "Compiled into Auris's native C++ library for PCM packing, RMS/peak metering, gain ramping, and convolution inner loops."
+            ),
+            AudioGlossaryEntry(
+                id = "mediacodec_libmediandk",
+                category = GlossaryCategory.RUNTIME_PERFORMANCE,
+                term = "MediaCodec / libmediandk",
+                conciseDefinition = "Android hardware/platform decoder framework invoked natively for FLAC, MP3, AAC, Vorbis, and Opus.",
+                technicalExplanation = "Executes native C/C++ extractor and codec loops via `AMediaCodec` and `AMediaExtractor` to decode compressed bitstreams cleanly to linear PCM without Java GC pressure.",
+                relationToAuris = "Handles compressed formats inside ANDE while uncompressed RIFF/WAVE PCM streams directly via Auris's `pread()` reader."
+            ),
+            AudioGlossaryEntry(
+                id = "partitioned_convolution",
+                category = GlossaryCategory.RUNTIME_PERFORMANCE,
+                term = "Partitioned Convolution",
+                conciseDefinition = "FFT block-partitioning method that keeps long FIR filters low-latency and CPU-efficient.",
+                technicalExplanation = "Splits a multi-thousand-tap impulse response into uniform FFT segments via KissFFT overlap-add, performing frequency-domain multiplication instead of O(N^2) time-domain MACs.",
+                relationToAuris = "Used by Auris's FIR Convolution and Auris Sound engines to maintain smooth real-time playback on mobile hardware."
+            )
+        )
+        raw.sortedWith(compareBy<AudioGlossaryEntry> { it.category.code }.thenBy { it.term.lowercase() })
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun AudioEngineeringGlossarySheet(
+    onDismiss: () -> Unit
+) {
+    val palette = AurisColors
+    var searchQuery by remember { mutableStateOf("") }
+    var selectedCategory by remember { mutableStateOf<GlossaryCategory?>(null) }
+    var expandedIds by remember { mutableStateOf<Set<String>>(emptySet()) }
+
+    val filteredEntries = remember(searchQuery, selectedCategory) {
+        val q = searchQuery.trim().lowercase()
+        AudioEngineeringGlossaryCatalog.entries.filter { entry ->
+            val categoryMatch = selectedCategory == null || entry.category == selectedCategory
+            val queryMatch = q.isEmpty() ||
+                entry.term.lowercase().contains(q) ||
+                entry.conciseDefinition.lowercase().contains(q) ||
+                entry.technicalExplanation.lowercase().contains(q) ||
+                entry.relationToAuris.lowercase().contains(q)
+            categoryMatch && queryMatch
+        }
+    }
+
+    val groupedListItems = remember(filteredEntries) {
+        buildList {
+            GlossaryCategory.entries.forEach { category ->
+                val catEntries = filteredEntries
+                    .filter { it.category == category }
+                    .sortedBy { it.term.lowercase() }
+                if (catEntries.isNotEmpty()) {
+                    add(GlossaryListItem.CategoryHeader(category))
+                    catEntries.forEach { add(GlossaryListItem.EntryItem(it)) }
+                }
+            }
+        }
+    }
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        containerColor = palette.elevatedSurface,
+        contentColor = palette.textPrimary,
+        dragHandle = null,
+        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+        tonalElevation = 8.dp,
+        modifier = Modifier
+            .windowInsetsPadding(WindowInsets.statusBars.union(WindowInsets.displayCutout).only(WindowInsetsSides.Top))
+            .testTag("audio_glossary_sheet")
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .padding(horizontal = 18.dp, vertical = 14.dp)
+        ) {
+            // Top bar with Back / Close controls
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.weight(1f)
+                ) {
+                    IconButton(
+                        onClick = onDismiss,
+                        modifier = Modifier
+                            .size(48.dp)
+                            .testTag("glossary_back_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                            contentDescription = "Back",
+                            tint = palette.textPrimary
+                        )
+                    }
+                    Column {
+                        Text(
+                            text = "AUDIO ENGINEERING GLOSSARY",
+                            color = palette.electricCyan,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Bold,
+                            fontFamily = PlusJakartaSans,
+                            letterSpacing = 0.9.sp
+                        )
+                        Text(
+                            text = "${filteredEntries.size} verified Auris engineering terms",
+                            color = palette.textTertiary,
+                            fontSize = 11.sp,
+                            fontFamily = PlusJakartaSans
+                        )
+                    }
+                }
+
+                IconButton(
+                    onClick = onDismiss,
+                    modifier = Modifier
+                        .size(48.dp)
+                        .testTag("glossary_close_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Close,
+                        contentDescription = "Close Glossary",
+                        tint = palette.textSecondary
+                    )
+                }
+            }
+
+            Spacer(modifier = Modifier.height(8.dp))
+
+            // Search Input
+            OutlinedTextField(
+                value = searchQuery,
+                onValueChange = { searchQuery = it },
+                singleLine = true,
+                placeholder = {
+                    Text(
+                        text = "Search terms, DSP, AAudio, SOFA...",
+                        color = palette.textTertiary,
+                        fontSize = 12.5.sp,
+                        fontFamily = PlusJakartaSans
+                    )
+                },
+                leadingIcon = {
+                    Icon(
+                        imageVector = Icons.Default.Search,
+                        contentDescription = null,
+                        tint = palette.electricCyan,
+                        modifier = Modifier.size(18.dp)
+                    )
+                },
+                trailingIcon = {
+                    if (searchQuery.isNotEmpty()) {
+                        IconButton(
+                            onClick = { searchQuery = "" },
+                            modifier = Modifier.testTag("glossary_clear_search_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Close,
+                                contentDescription = "Clear search",
+                                tint = palette.textSecondary,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
+                    }
+                },
+                shape = RoundedCornerShape(14.dp),
+                colors = OutlinedTextFieldDefaults.colors(
+                    focusedBorderColor = palette.electricCyan,
+                    unfocusedBorderColor = palette.glassBorder,
+                    focusedContainerColor = palette.secondarySurface,
+                    unfocusedContainerColor = palette.secondarySurface,
+                    focusedTextColor = palette.textPrimary,
+                    unfocusedTextColor = palette.textPrimary,
+                    cursorColor = palette.electricCyan
+                ),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("glossary_search_input")
+            )
+
+            Spacer(modifier = Modifier.height(10.dp))
+
+            // Category Filter Chips
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                GlossaryCategoryChip(
+                    label = "All",
+                    selected = selectedCategory == null,
+                    onClick = { selectedCategory = null },
+                    testTag = "glossary_cat_all"
+                )
+                GlossaryCategory.entries.forEach { cat ->
+                    GlossaryCategoryChip(
+                        label = "${cat.code}. ${cat.title}",
+                        selected = selectedCategory == cat,
+                        onClick = { selectedCategory = if (selectedCategory == cat) null else cat },
+                        testTag = "glossary_cat_${cat.code.lowercase()}"
+                    )
+                }
+            }
+
+            Spacer(modifier = Modifier.height(10.dp))
+            HorizontalDivider(color = palette.glassBorder)
+
+            if (groupedListItems.isEmpty()) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 36.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = "No matching engineering terms found.",
+                        color = palette.textSecondary,
+                        fontSize = 13.sp,
+                        fontFamily = PlusJakartaSans
+                    )
+                }
+            } else {
+                LazyColumn(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f, fill = false)
+                        .heightIn(max = 540.dp)
+                        .testTag("glossary_entries_list")
+                ) {
+                    itemsIndexed(
+                        items = groupedListItems,
+                        key = { _, item ->
+                            when (item) {
+                                is GlossaryListItem.CategoryHeader -> "cat_${item.category.code}"
+                                is GlossaryListItem.EntryItem -> "entry_${item.entry.id}"
+                            }
+                        }
+                    ) { _, item ->
+                        when (item) {
+                            is GlossaryListItem.CategoryHeader -> {
+                                Text(
+                                    text = "${item.category.code}. ${item.category.title.uppercase()}",
+                                    color = palette.electricCyan,
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    fontFamily = PlusJakartaSans,
+                                    letterSpacing = 0.9.sp,
+                                    modifier = Modifier.padding(top = 14.dp, bottom = 6.dp, start = 2.dp)
+                                )
+                            }
+
+                            is GlossaryListItem.EntryItem -> {
+                                val entry = item.entry
+                                val isExpanded = expandedIds.contains(entry.id)
+                                GlossaryEntryCard(
+                                    entry = entry,
+                                    isExpanded = isExpanded,
+                                    onToggleExpand = {
+                                        expandedIds = if (isExpanded) {
+                                            expandedIds - entry.id
+                                        } else {
+                                            expandedIds + entry.id
+                                        }
+                                    }
+                                )
+                                Spacer(modifier = Modifier.height(8.dp))
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+private sealed class GlossaryListItem {
+    data class CategoryHeader(val category: GlossaryCategory) : GlossaryListItem()
+    data class EntryItem(val entry: AudioGlossaryEntry) : GlossaryListItem()
+}
+
+@Composable
+private fun GlossaryCategoryChip(
+    label: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+    testTag: String
+) {
+    val palette = AurisColors
+    Box(
+        modifier = Modifier
+            .defaultMinSize(minHeight = 36.dp)
+            .clip(RoundedCornerShape(100.dp))
+            .background(
+                if (selected) palette.electricCyan.copy(alpha = if (palette.isDark) 0.22f else 0.16f)
+                else palette.secondarySurface
+            )
+            .border(
+                width = 0.75.dp,
+                color = if (selected) palette.electricCyan else palette.glassBorder,
+                shape = RoundedCornerShape(100.dp)
+            )
+            .clickable(onClick = onClick)
+            .padding(horizontal = 12.dp, vertical = 6.dp)
+            .testTag(testTag),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(
+            text = label,
+            color = if (selected) palette.electricCyan else palette.textSecondary,
+            fontSize = 11.sp,
+            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+            fontFamily = PlusJakartaSans
+        )
+    }
+}
+
+@Composable
+private fun GlossaryEntryCard(
+    entry: AudioGlossaryEntry,
+    isExpanded: Boolean,
+    onToggleExpand: () -> Unit
+) {
+    val palette = AurisColors
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .aurisGlassPanel(
+                shape = RoundedCornerShape(14.dp),
+                tintColor = palette.secondarySurface,
+                tintAlpha = if (palette.isDark) 0.58f else 0.68f,
+                borderColor = if (isExpanded) palette.electricCyan.copy(alpha = 0.45f) else palette.glassBorder,
+                borderWidth = 0.75.dp
+            )
+            .clickable(onClick = onToggleExpand)
+            .padding(12.dp)
+            .testTag("glossary_entry_${entry.id}")
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .padding(end = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
+                Text(
+                    text = entry.term,
+                    color = palette.textPrimary,
+                    fontSize = 13.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    fontFamily = PlusJakartaSans
+                )
+                Text(
+                    text = entry.conciseDefinition,
+                    color = palette.textSecondary,
+                    fontSize = 11.5.sp,
+                    lineHeight = 16.sp,
+                    fontFamily = PlusJakartaSans
+                )
+            }
+            Icon(
+                imageVector = if (isExpanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                contentDescription = if (isExpanded) "Collapse ${entry.term}" else "Expand ${entry.term}",
+                tint = if (isExpanded) palette.electricCyan else palette.textTertiary,
+                modifier = Modifier.size(20.dp)
+            )
+        }
+
+        AnimatedVisibility(
+            visible = isExpanded,
+            enter = expandVertically() + fadeIn(),
+            exit = shrinkVertically() + fadeOut()
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                HorizontalDivider(color = palette.glassBorder)
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(
+                        text = "TECHNICAL EXPLANATION",
+                        color = palette.electricCyan,
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.Bold,
+                        fontFamily = PlusJakartaSans,
+                        letterSpacing = 0.7.sp
+                    )
+                    Text(
+                        text = entry.technicalExplanation,
+                        color = palette.textSecondary,
+                        fontSize = 11.5.sp,
+                        lineHeight = 16.5.sp,
+                        fontFamily = PlusJakartaSans
+                    )
+                }
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(
+                        text = "RELATION TO AURIS",
+                        color = palette.bitPerfectEmerald,
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.Bold,
+                        fontFamily = PlusJakartaSans,
+                        letterSpacing = 0.7.sp
+                    )
+                    Text(
+                        text = entry.relationToAuris,
+                        color = palette.textSecondary,
+                        fontSize = 11.5.sp,
+                        lineHeight = 16.5.sp,
+                        fontFamily = PlusJakartaSans
+                    )
+                }
+            }
+        }
+    }
+}

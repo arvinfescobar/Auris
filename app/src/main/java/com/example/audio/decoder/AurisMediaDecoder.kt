@@ -503,6 +503,7 @@ class AurisMediaDecoder(
                 trackBitDepth = track.bitDepth,
                 dspSettings = dspSettings,
                 stemSettings = stemSettings,
+                aurisSoundActive = { dspProcessor.isAurisSoundActiveOrRamping() },
                 onTelemetry = onTelemetry
             )
             val resources = PlaybackSessionResources(sessionTelemetry)
@@ -702,7 +703,10 @@ class AurisMediaDecoder(
             try {
                 val curDsp = dspSettings()
                 val curStems = stemSettings()
-                val isBypass = !curDsp.isMasterDspEnabled && !(curStems.isEnabled && curStems.modifiesPcm)
+                val curSettings = audiophileSettings()
+                val isBypass = !curDsp.isMasterDspEnabled &&
+                    !(curStems.isEnabled && curStems.modifiesPcm) &&
+                    !curSettings.isAurisSoundEnabled
                 val isWavTrack = track.format.equals("WAV", ignoreCase = true) ||
                     track.filePath.endsWith(".wav", ignoreCase = true)
                 val allowFloatHint = isBypass && !isWavTrack && track.bitDepth >= 24 &&
@@ -716,6 +720,7 @@ class AurisMediaDecoder(
                             trackBitDepth = track.bitDepth,
                             dspSettings = dspSettings,
                             stemSettings = stemSettings,
+                            aurisSoundActive = { audiophileSettings().isAurisSoundEnabled },
                             onTelemetry = {}
                         )
                     ).apply { andeSource = andeOpened.source }
@@ -778,6 +783,7 @@ class AurisMediaDecoder(
                         trackBitDepth = track.bitDepth,
                         dspSettings = dspSettings,
                         stemSettings = stemSettings,
+                        aurisSoundActive = { audiophileSettings().isAurisSoundEnabled },
                         onTelemetry = {}
                     )
                 )
@@ -880,7 +886,11 @@ class AurisMediaDecoder(
         } else {
             val curDsp = dspSettings()
             val curStems = stemSettings()
-            val isBypass = !curDsp.isMasterDspEnabled && !(curStems.isEnabled && curStems.modifiesPcm)
+            val curSettings = audiophileSettings()
+            val isBypass = !curDsp.isMasterDspEnabled &&
+                !(curStems.isEnabled && curStems.modifiesPcm) &&
+                !dspProcessor.isAurisSoundActiveOrRamping() &&
+                !curSettings.isAurisSoundEnabled
             val isWavTrack = track.format.equals("WAV", ignoreCase = true) ||
                 track.filePath.endsWith(".wav", ignoreCase = true)
             val allowFloatHint = isBypass && !isWavTrack && track.bitDepth >= 24 &&
@@ -1428,7 +1438,10 @@ class AurisMediaDecoder(
 
         val currentDsp = dspSettings()
         val currentStems = stemSettings()
-        val isProcessingBypassed = !currentDsp.isMasterDspEnabled && !(currentStems.isEnabled && currentStems.modifiesPcm)
+        val engineSettings = audiophileSettings()
+        val isProcessingBypassed = !currentDsp.isMasterDspEnabled &&
+            !(currentStems.isEnabled && currentStems.modifiesPcm) &&
+            !engineSettings.isAurisSoundEnabled
         val extractorPcmEncoding = if (format.containsKey(MediaFormat.KEY_PCM_ENCODING)) {
             format.getInteger(MediaFormat.KEY_PCM_ENCODING)
         } else {
@@ -1439,7 +1452,6 @@ class AurisMediaDecoder(
                 (extractorPcmEncoding == AudioFormat.ENCODING_PCM_24BIT_PACKED ||
                     extractorPcmEncoding == AudioFormat.ENCODING_PCM_32BIT))
 
-        val engineSettings = audiophileSettings()
         val targetDevice = resolvePreferredTargetDevice(engineSettings.routingPreference)
         val isRawPcmMime = mime.equals("audio/raw", ignoreCase = true) ||
             mime.equals("audio/x-wav", ignoreCase = true)
@@ -1661,7 +1673,9 @@ class AurisMediaDecoder(
             ?.toIntOrNull()
             ?.takeIf { it > 0 } ?: activeProfile.frames
         val heavyDspActive = (curCurDsp.isMasterDspEnabled && (curCurDsp.convolution.isEnabled || curCurDsp.spatial.safEnabled)) ||
-            (curCurStems.isEnabled && curCurStems.modifiesPcm)
+            (curCurStems.isEnabled && curCurStems.modifiesPcm) ||
+            dspProcessor.isAurisSoundActiveOrRamping() ||
+            currentEngineSettings.isAurisSoundEnabled
         val dmaPlan = DirectHalManager.computeAdaptiveDmaPlan(
             baseProfile = activeProfile,
             isAdaptiveEnabled = currentEngineSettings.isAdaptiveDmaBufferEnabled,
@@ -1704,7 +1718,10 @@ class AurisMediaDecoder(
             emptyList()
         }
         val curHasBpConfigs = curSupportedUsbBpAttrs.isNotEmpty()
-        val curBypass = !curCurDsp.isMasterDspEnabled && !(curCurStems.isEnabled && curCurStems.modifiesPcm)
+        val curAurisSoundActive = dspProcessor.isAurisSoundActiveOrRamping() || currentEngineSettings.isAurisSoundEnabled
+        val curBypass = !curCurDsp.isMasterDspEnabled &&
+            !(curCurStems.isEnabled && curCurStems.modifiesPcm) &&
+            !curAurisSoundActive
         val curSoftVol = !currentEngineSettings.bypassAndroidVolume && !isUnityVolume()
         val curUsbBpEligible = curIsUsbTarget &&
             curTargetDevice != null &&
@@ -1725,6 +1742,7 @@ class AurisMediaDecoder(
             if (curIsUsbTarget && Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE && curHasBpConfigs) {
                 sessionTelemetry.usbMixerState.fallbackReason = when {
                     !currentEngineSettings.isBitPerfectEnabled -> "Direct PCM / USB Bit-Perfect disabled in Settings."
+                    curAurisSoundActive -> "Auris Sound modifies PCM; BIT_PERFECT bypassed."
                     curCurStems.isEnabled && curCurStems.modifiesPcm -> "4-Stem Source Separation modifies PCM; BIT_PERFECT bypassed."
                     curCurDsp.isMasterDspEnabled -> "In-app DSP / EQ modifies PCM; BIT_PERFECT bypassed."
                     state.isSpeedCustom -> "Playback speed / pitch processing active; BIT_PERFECT bypassed."
@@ -2050,7 +2068,9 @@ class AurisMediaDecoder(
             ?.toIntOrNull()
             ?.takeIf { it > 0 } ?: activeProfile.frames
         val heavyDspActive = (curCurDsp.isMasterDspEnabled && (curCurDsp.convolution.isEnabled || curCurDsp.spatial.safEnabled)) ||
-            (curCurStems.isEnabled && curCurStems.modifiesPcm)
+            (curCurStems.isEnabled && curCurStems.modifiesPcm) ||
+            dspProcessor.isAurisSoundActiveOrRamping() ||
+            currentEngineSettings.isAurisSoundEnabled
         val fallbackDmaPlan = DirectHalManager.computeAdaptiveDmaPlan(
             baseProfile = activeProfile,
             isAdaptiveEnabled = currentEngineSettings.isAdaptiveDmaBufferEnabled,
@@ -2080,7 +2100,10 @@ class AurisMediaDecoder(
             emptyList()
         }
         val curHasBpConfigs = curSupportedUsbBpAttrs.isNotEmpty()
-        val curBypass = !curCurDsp.isMasterDspEnabled && !(curCurStems.isEnabled && curCurStems.modifiesPcm)
+        val curAurisSoundActive = dspProcessor.isAurisSoundActiveOrRamping() || currentEngineSettings.isAurisSoundEnabled
+        val curBypass = !curCurDsp.isMasterDspEnabled &&
+            !(curCurStems.isEnabled && curCurStems.modifiesPcm) &&
+            !curAurisSoundActive
         val curSoftVol = !currentEngineSettings.bypassAndroidVolume && !isUnityVolume()
         val curUsbBpEligible = curIsUsbTarget &&
             curTargetDevice != null &&
@@ -2198,7 +2221,10 @@ class AurisMediaDecoder(
         frameBuffer.position(frameOffset)
         frameBuffer.limit(frameOffset + frameSize)
 
-        val bypassLive = !dspLive.isMasterDspEnabled && !(stemsLive.isEnabled && stemsLive.modifiesPcm)
+        val bypassLive = !dspLive.isMasterDspEnabled &&
+            !(stemsLive.isEnabled && stemsLive.modifiesPcm) &&
+            !dspProcessor.isAurisSoundActiveOrRamping() &&
+            !liveSettings.isAurisSoundEnabled
         val speedActive = abs(curSpeed.speed - 1.0f) > 0.005f || !curSpeed.pitchLock
         val loopPreampActive = activeLoop != null && activeLoop.isActive && abs(activeLoop.preampDb) > 0.01f
         val rawOrDirectRequested = liveSettings.isBitPerfectEnabled || liveSettings.isRawPcmEnabled
@@ -2353,7 +2379,7 @@ class AurisMediaDecoder(
             interleaved = timedFloats,
             sampleCount = timedFloatCount,
             sampleRateHz = state.actualSinkSampleRate,
-            bitDepth = if (dspLive.isMasterDspEnabled) 32 else encodingBitDepth(state.pcmEncoding),
+            bitDepth = if (dspLive.isMasterDspEnabled || dspProcessor.isAurisSoundActiveOrRamping()) 32 else encodingBitDepth(state.pcmEncoding),
             channels = 2
         )
 
@@ -2666,7 +2692,10 @@ class AurisMediaDecoder(
             val dspLive = dspSettings()
             val stemsLive = stemSettings()
             val liveSettings = audiophileSettings()
-            val bypassLive = !dspLive.isMasterDspEnabled && !(stemsLive.isEnabled && stemsLive.modifiesPcm)
+            val aurisSoundNow = dspProcessor.isAurisSoundActiveOrRamping() || liveSettings.isAurisSoundEnabled
+            val bypassLive = !dspLive.isMasterDspEnabled &&
+                !(stemsLive.isEnabled && stemsLive.modifiesPcm) &&
+                !aurisSoundNow
             val liveSoftwareAttenuating = !liveSettings.bypassAndroidVolume && !isUnityVolume()
 
             if (sessionTelemetry.appliedUsbMixerAttr != null &&
@@ -2683,6 +2712,7 @@ class AurisMediaDecoder(
                 sessionTelemetry.usbMixerState.listenerBehavior = "DEFAULT"
                 sessionTelemetry.usbMixerState.fallbackReason = when {
                     !liveSettings.isBitPerfectEnabled -> "Direct PCM / USB Bit-Perfect disabled in Settings."
+                    aurisSoundNow -> "Auris Sound active; USB BIT_PERFECT cleared to DEFAULT."
                     stemsLive.isEnabled && stemsLive.modifiesPcm -> "4-Stem Source Separation enabled; USB BIT_PERFECT cleared to DEFAULT."
                     dspLive.isMasterDspEnabled -> "In-app DSP / EQ enabled; USB BIT_PERFECT cleared to DEFAULT."
                     else -> "Software volume attenuation enabled; USB BIT_PERFECT cleared to DEFAULT."
@@ -2819,7 +2849,9 @@ class AurisMediaDecoder(
         }
         val dspEos = dspSettings()
         val stemsEos = stemSettings()
-        val bypassEos = !dspEos.isMasterDspEnabled && !(stemsEos.isEnabled && stemsEos.modifiesPcm)
+        val bypassEos = !dspEos.isMasterDspEnabled &&
+            !(stemsEos.isEnabled && stemsEos.modifiesPcm) &&
+            !dspProcessor.isAurisSoundActiveOrRamping()
         val applyEosDither = !bypassEos || state.actualSinkSampleRate != state.sampleRate || eosSpeedActive || eosLoopPreamp ||
             maxOf(state.track.bitDepth, encodingBitDepth(state.pcmEncoding)) > encodingBitDepth(state.targetOutputEncoding)
         if (combinedTail.size >= 2) {
@@ -4566,7 +4598,9 @@ class AurisMediaDecoder(
 
         val liveDsp = session.dspSettings()
         val liveStems = session.stemSettings()
-        val bypassNow = !liveDsp.isMasterDspEnabled && !(liveStems.isEnabled && liveStems.modifiesPcm)
+        val bypassNow = !liveDsp.isMasterDspEnabled &&
+            !(liveStems.isEnabled && liveStems.modifiesPcm) &&
+            !session.aurisSoundActive()
         val activeOutRate = when {
             usedAAudio && activeNatRef != null ->
                 activeNatRef.getTelemetry()?.sampleRate?.takeIf { it > 0 } ?: session.actualSinkSampleRate
@@ -4758,6 +4792,7 @@ class AurisMediaDecoder(
         val trackBitDepth: Int,
         val dspSettings: () -> DspSettings,
         val stemSettings: () -> StemSettings,
+        val aurisSoundActive: () -> Boolean = { false },
         val onTelemetry: (StreamRuntimeTelemetry) -> Unit
     ) {
         val usbMixerState = UsbMixerRuntimeState()

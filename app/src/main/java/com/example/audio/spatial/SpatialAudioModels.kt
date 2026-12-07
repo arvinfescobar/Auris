@@ -10,7 +10,8 @@ enum class SafSpatialMode(
     SURROUND(2, "Surround Virtualization", "Surround"),
     AMBISONICS(3, "Ambisonics Scene", "Ambisonics"),
     ROOM_ACOUSTICS(4, "Room Acoustics", "Room"),
-    HEAD_TRACKING(5, "Head Tracking", "Head Track");
+    HEAD_TRACKING(5, "Head Tracking", "Head Track"),
+    SOFA(6, "SOFA HRTF", "SOFA");
 
     companion object {
         fun fromCode(code: Int): SafSpatialMode =

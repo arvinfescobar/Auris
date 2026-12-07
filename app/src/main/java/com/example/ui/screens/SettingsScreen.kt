@@ -33,21 +33,25 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Audiotrack
-import androidx.compose.material.icons.filled.Brightness6
+import androidx.compose.material.icons.automirrored.outlined.VolumeUp
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.GraphicEq
-import androidx.compose.material.icons.filled.HighQuality
-import androidx.compose.material.icons.filled.Lock
-import androidx.compose.material.icons.filled.Memory
-import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.material.icons.filled.Route
-import androidx.compose.material.icons.filled.Security
-import androidx.compose.material.icons.filled.Shuffle
-import androidx.compose.material.icons.filled.Speed
-import androidx.compose.material.icons.filled.Tune
-import androidx.compose.material.icons.filled.VolumeOff
+import androidx.compose.material.icons.outlined.AllInclusive
+import androidx.compose.material.icons.outlined.AltRoute
+import androidx.compose.material.icons.outlined.Brightness6
+import androidx.compose.material.icons.outlined.DeveloperBoard
+import androidx.compose.material.icons.outlined.GraphicEq
+import androidx.compose.material.icons.outlined.HighQuality
+import androidx.compose.material.icons.outlined.Layers
+import androidx.compose.material.icons.outlined.Lock
+import androidx.compose.material.icons.outlined.Memory
+import androidx.compose.material.icons.outlined.NotificationsOff
+import androidx.compose.material.icons.outlined.Refresh
+import androidx.compose.material.icons.outlined.Route
+import androidx.compose.material.icons.outlined.Security
+import androidx.compose.material.icons.outlined.Shuffle
+import androidx.compose.material.icons.outlined.Speed
+import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -334,10 +338,10 @@ fun SettingsScreen(
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 Icon(
-                    imageVector = Icons.Default.Brightness6,
+                    imageVector = Icons.Outlined.Brightness6,
                     contentDescription = null,
                     tint = palette.electricCyan,
-                    modifier = Modifier.size(18.dp)
+                    modifier = Modifier.size(20.dp)
                 )
                 Text(
                     text = "Select glassmorphic canvas style across Auris & Splash",
@@ -383,68 +387,60 @@ fun SettingsScreen(
 
             HorizontalDivider(color = palette.glassBorder)
 
-            // Hardware-evaluated Raw Cover Art Mode
+            // Hardware-evaluated Raw Cover Art Mode (compact row + status badge; concise capability note only when unsupported)
             val rawSupported = rawCoverArtReport?.isSupported ?: false
             val rawChecked = settings.isRawCoverArtEnabled && rawSupported
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
+                        .heightIn(min = 48.dp)
                         .alpha(if (rawSupported) 1f else 0.62f),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Row(
-                        modifier = Modifier.weight(1f).padding(end = 8.dp),
+                        modifier = Modifier.weight(1f).padding(end = 10.dp),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
                         Icon(
-                            imageVector = Icons.Default.HighQuality,
+                            imageVector = Icons.Outlined.HighQuality,
                             contentDescription = null,
                             tint = if (rawChecked) palette.electricCyan else palette.textTertiary,
                             modifier = Modifier.size(20.dp)
                         )
-                        Column {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                Text(
-                                    text = "Raw Cover Art Mode",
-                                    color = palette.textPrimary,
-                                    fontSize = 13.5.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    fontFamily = PlusJakartaSans
-                                )
-                                Box(
-                                    modifier = Modifier
-                                        .aurisGlassPanel(
-                                            shape = RoundedCornerShape(100.dp),
-                                            tintColor = if (rawSupported) palette.bitPerfectEmerald else palette.tubeAmber,
-                                            tintAlpha = 0.15f,
-                                            accentColor = if (rawSupported) palette.bitPerfectEmerald else palette.tubeAmber,
-                                            borderColor = (if (rawSupported) palette.bitPerfectEmerald else palette.tubeAmber).copy(alpha = 0.42f),
-                                            borderWidth = 0.75.dp
-                                        )
-                                        .padding(horizontal = 7.dp, vertical = 2.dp)
-                                ) {
-                                    Text(
-                                        text = rawCoverArtReport?.tierLabel ?: "Checking Hardware",
-                                        color = if (rawSupported) palette.bitPerfectEmerald else palette.tubeAmber,
-                                        fontSize = 9.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        fontFamily = PlusJakartaSans
-                                    )
-                                }
-                            }
+                        FlowRow(
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
                             Text(
-                                text = rawCoverArtReport?.reason
-                                    ?: "Evaluates RAM, CPU cores, 64-bit ABI, and active DSP headroom before permitting full-resolution artwork.",
-                                color = palette.textSecondary,
-                                fontSize = 11.sp,
+                                text = "Raw Cover Art Mode",
+                                color = palette.textPrimary,
+                                fontSize = 13.5.sp,
+                                fontWeight = FontWeight.SemiBold,
                                 fontFamily = PlusJakartaSans
                             )
+                            Box(
+                                modifier = Modifier
+                                    .aurisGlassPanel(
+                                        shape = RoundedCornerShape(100.dp),
+                                        tintColor = if (rawSupported) palette.bitPerfectEmerald else palette.tubeAmber,
+                                        tintAlpha = 0.15f,
+                                        accentColor = if (rawSupported) palette.bitPerfectEmerald else palette.tubeAmber,
+                                        borderColor = (if (rawSupported) palette.bitPerfectEmerald else palette.tubeAmber).copy(alpha = 0.42f),
+                                        borderWidth = 0.75.dp
+                                    )
+                                    .padding(horizontal = 7.dp, vertical = 2.dp)
+                            ) {
+                                Text(
+                                    text = rawCoverArtReport?.tierLabel ?: "Checking Hardware",
+                                    color = if (rawSupported) palette.bitPerfectEmerald else palette.tubeAmber,
+                                    fontSize = 9.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    fontFamily = PlusJakartaSans
+                                )
+                            }
                         }
                     }
                     Switch(
@@ -462,6 +458,15 @@ fun SettingsScreen(
                         modifier = Modifier
                             .minimumInteractiveComponentSize()
                             .testTag("toggle_raw_cover_art")
+                    )
+                }
+                if (!rawSupported && !rawCoverArtReport?.reason.isNullOrBlank()) {
+                    Text(
+                        text = rawCoverArtReport!!.reason,
+                        color = palette.textTertiary,
+                        fontSize = 10.5.sp,
+                        fontFamily = PlusJakartaSans,
+                        modifier = Modifier.padding(start = 32.dp)
                     )
                 }
             }
@@ -567,13 +572,8 @@ fun SettingsScreen(
             HorizontalDivider(color = palette.glassBorder)
 
             SettingToggleRow(
-                icon = Icons.Default.Memory,
+                icon = Icons.Outlined.Memory,
                 title = "Transfer Engine",
-                subtitle = if (settings.isTransferEngineEnabled) {
-                    "Active (${settings.transferEngineMode.title}): ${settings.transferEngineMode.subtitle}"
-                } else {
-                    "Disabled: routes using fallback standard Android AudioTrack path"
-                },
                 checked = settings.isTransferEngineEnabled,
                 onCheckedChange = onTransferEngineToggle,
                 testTag = "toggle_transfer_engine"
@@ -685,9 +685,8 @@ fun SettingsScreen(
         // Section: Auris Stream Lockdown (Priority DND & Playback Protection)
         SettingsSection(title = "AURIS STREAM LOCKDOWN") {
             SettingToggleRow(
-                icon = Icons.Default.Lock,
-                title = "Auris Stream Lockdown",
-                subtitle = "When MMAP Exclusive is active, uses Priority DND (never Total Silence) to silence notifications and calls while explicitly allowing Auris media playback and holding AUDIOFOCUS_GAIN. Restores previous DND policy when stopped.",
+                icon = Icons.Outlined.Lock,
+                title = "Stream Lockdown",
                 checked = settings.isStreamLockdownEnabled,
                 onCheckedChange = { checked ->
                     onToggleStreamLockdown(checked)
@@ -699,9 +698,8 @@ fun SettingsScreen(
             HorizontalDivider(color = palette.glassBorder)
 
             SettingToggleRow(
-                icon = Icons.Default.VolumeOff,
-                title = "Also Silence Alarms in Lockdown",
-                subtitle = "When enabled, excludes alarms from Priority DND during active Lockdown; keep off to let alarms ring normally.",
+                icon = Icons.Outlined.NotificationsOff,
+                title = "Silence Alarms in Lockdown",
                 checked = settings.isLockdownMuteAlarms,
                 onCheckedChange = { muteAlarms ->
                     onToggleStreamLockdownMuteAlarms(muteAlarms)
@@ -735,7 +733,7 @@ fun SettingsScreen(
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Icon(
-                        imageVector = Icons.Default.Security,
+                        imageVector = Icons.Outlined.Security,
                         contentDescription = null,
                         tint = lockdownTint,
                         modifier = Modifier.size(16.dp)
@@ -790,17 +788,21 @@ fun SettingsScreen(
         // Section: Motion & Playback Gestures (Shake to Shuffle)
         SettingsSection(title = "MOTION & PLAYBACK GESTURES") {
             SettingToggleRow(
-                icon = Icons.Default.Shuffle,
+                icon = Icons.Outlined.Shuffle,
                 title = "Shake to Shuffle Playlist",
-                subtitle = if (isAccelerometerAvailable) {
-                    "Shake your device twice firmly while Auris is open to randomize the current playlist or queue without interrupting playback."
-                } else {
-                    "No hardware accelerometer detected on this device; enable preference to apply on supported hardware."
-                },
                 checked = settings.isShakeToShuffleEnabled,
                 onCheckedChange = onToggleShakeToShuffle,
                 testTag = "toggle_shake_to_shuffle"
             )
+            if (!isAccelerometerAvailable) {
+                Text(
+                    text = "Hardware accelerometer not detected on this device.",
+                    color = palette.tubeAmber,
+                    fontSize = 10.5.sp,
+                    fontFamily = PlusJakartaSans,
+                    modifier = Modifier.padding(start = 32.dp)
+                )
+            }
 
             if (settings.isShakeToShuffleEnabled) {
                 HorizontalDivider(color = palette.glassBorder)
@@ -878,10 +880,10 @@ fun SettingsScreen(
                         horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         Icon(
-                            imageVector = Icons.Default.Route,
+                            imageVector = Icons.Outlined.Route,
                             contentDescription = null,
                             tint = if (selected) palette.electricCyan else palette.textTertiary,
-                            modifier = Modifier.size(18.dp)
+                            modifier = Modifier.size(20.dp)
                         )
                         Column {
                             Text(
@@ -914,9 +916,8 @@ fun SettingsScreen(
             onResetClick = onResetAndroidBypassRequests
         ) {
             SettingToggleRow(
-                icon = Icons.Default.Tune,
+                icon = Icons.Outlined.Tune,
                 title = "Direct PCM Mode",
-                subtitle = "Routes unmodified PCM directly through Android Direct HAL without in-app resampling. Operates independently or paired alongside RAW PCM where HAL capabilities permit.",
                 checked = settings.isBitPerfectEnabled,
                 onCheckedChange = onToggleBitPerfect,
                 testTag = "toggle_bit_perfect"
@@ -925,9 +926,8 @@ fun SettingsScreen(
             HorizontalDivider(color = palette.glassBorder)
 
             SettingToggleRow(
-                icon = Icons.Default.GraphicEq,
+                icon = Icons.Outlined.GraphicEq,
                 title = "RAW PCM",
-                subtitle = "Prioritizes linear integer PCM (16/24/32-bit), native-rate FAST/RAW path, and OS Spatializer bypass on Shared, AudioTrack, Bluetooth, or USB paths without claiming unsupported bit-perfect hardware.",
                 checked = settings.isRawPcmEnabled,
                 onCheckedChange = onToggleRawPcm,
                 testTag = "toggle_raw_pcm"
@@ -936,9 +936,8 @@ fun SettingsScreen(
             HorizontalDivider(color = palette.glassBorder)
 
             SettingToggleRow(
-                icon = Icons.Default.Memory,
+                icon = Icons.Outlined.DeveloperBoard,
                 title = "AAudio MMAP Exclusive Stream",
-                subtitle = "Allocates real-time DMA memory mapping for sub-2ms hardware latency",
                 checked = settings.isMmapExclusiveEnabled,
                 onCheckedChange = onToggleMmapExclusive,
                 testTag = "toggle_mmap"
@@ -947,9 +946,8 @@ fun SettingsScreen(
             HorizontalDivider(color = palette.glassBorder)
 
             SettingToggleRow(
-                icon = Icons.Default.VolumeOff,
+                icon = Icons.Outlined.AltRoute,
                 title = "Bypass Android Mixer & Effects",
-                subtitle = "Disables device Dolby Atmos, equalizers, and loudness normalizers",
                 checked = settings.bypassDeviceDsp,
                 onCheckedChange = onToggleBypassDsp,
                 testTag = "toggle_bypass_dsp"
@@ -958,9 +956,8 @@ fun SettingsScreen(
             HorizontalDivider(color = palette.glassBorder)
 
             SettingToggleRow(
-                icon = Icons.Default.Audiotrack,
+                icon = Icons.Outlined.AllInclusive,
                 title = "Gapless Playback",
-                subtitle = "Pre-decodes next track into ring buffer with zero transition silence",
                 checked = settings.isGaplessEnabled,
                 onCheckedChange = onToggleGapless,
                 testTag = "toggle_gapless"
@@ -969,9 +966,8 @@ fun SettingsScreen(
             HorizontalDivider(color = palette.glassBorder)
 
             SettingToggleRow(
-                icon = Icons.Default.GraphicEq,
+                icon = Icons.AutoMirrored.Outlined.VolumeUp,
                 title = "Bypass Android Digital Volume",
-                subtitle = "Forces 0.0 dBFS digital line output to preserve full dynamic range",
                 checked = settings.bypassAndroidVolume,
                 onCheckedChange = onToggleBypassVolume,
                 testTag = "toggle_bypass_volume"
@@ -1002,10 +998,10 @@ fun SettingsScreen(
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     Icon(
-                        imageVector = Icons.Default.Memory,
+                        imageVector = Icons.Outlined.Memory,
                         contentDescription = "Inspect Device Audio Capabilities",
                         tint = palette.electricCyan,
-                        modifier = Modifier.size(22.dp)
+                        modifier = Modifier.size(20.dp)
                     )
                     Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         Text(
@@ -1111,13 +1107,8 @@ fun SettingsScreen(
             onResetClick = onResetBufferConfiguration
         ) {
             SettingToggleRow(
-                icon = Icons.Default.Memory,
+                icon = Icons.Outlined.Layers,
                 title = "Adaptive DMA Buffer Size",
-                subtitle = if (settings.isAdaptiveDmaBufferEnabled && adaptiveDmaPlanSummary.isNotBlank()) {
-                    "Auto-scales DMA ring buffer by connection (USB/BT/Wired), audio path (MMAP/Shared), DSP load & underruns.\n$adaptiveDmaPlanSummary"
-                } else {
-                    "Auto-scales DMA ring buffer frames for active connection, audio path, and playback load."
-                },
                 checked = settings.isAdaptiveDmaBufferEnabled,
                 onCheckedChange = onToggleAdaptiveDmaBuffer,
                 testTag = "toggle_adaptive_dma_buffer"
@@ -1143,10 +1134,10 @@ fun SettingsScreen(
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     Icon(
-                        imageVector = Icons.Default.Speed,
+                        imageVector = Icons.Outlined.Speed,
                         contentDescription = "DMA Hardware Latency Profile",
                         tint = palette.electricCyan,
-                        modifier = Modifier.size(22.dp)
+                        modifier = Modifier.size(20.dp)
                     )
                     Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         Text(
@@ -1157,10 +1148,12 @@ fun SettingsScreen(
                             fontFamily = PlusJakartaSans
                         )
                         Text(
-                            text = if (settings.isAdaptiveDmaBufferEnabled) {
-                                "Baseline minimum DMA profile (Adaptive scaling adjusts upward safely as needed)"
+                            text = if (settings.isAdaptiveDmaBufferEnabled && adaptiveDmaPlanSummary.isNotBlank()) {
+                                adaptiveDmaPlanSummary
+                            } else if (settings.isAdaptiveDmaBufferEnabled) {
+                                "Adaptive DMA floor (64f – 32,768f)"
                             } else {
-                                "Tap to choose hardware DMA ring buffer (64f – 32,768f)"
+                                "Tap to choose DMA ring buffer (64f – 32,768f)"
                             },
                             color = palette.textSecondary,
                             fontSize = 11.sp,
@@ -1209,7 +1202,7 @@ fun SettingsScreen(
                     .heightIn(min = 48.dp)
                     .testTag("reset_engine_all_button")
             ) {
-                Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
+                Icon(Icons.Outlined.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
                 Spacer(modifier = Modifier.width(8.dp))
                 Text(
                     text = "Reset Engine Settings to Default",
@@ -1430,21 +1423,25 @@ private fun OutputEngineOption(
 private fun SettingToggleRow(
     icon: ImageVector,
     title: String,
-    subtitle: String,
     checked: Boolean,
     onCheckedChange: (Boolean) -> Unit,
     testTag: String
 ) {
     val palette = AurisColors
     Row(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 48.dp)
+            .padding(vertical = 2.dp),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
     ) {
         Row(
-            modifier = Modifier.weight(1f).padding(end = 8.dp),
+            modifier = Modifier
+                .weight(1f)
+                .padding(end = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             Icon(
                 imageVector = icon,
@@ -1452,21 +1449,14 @@ private fun SettingToggleRow(
                 tint = if (checked) palette.electricCyan else palette.textTertiary,
                 modifier = Modifier.size(20.dp)
             )
-            Column {
-                Text(
-                    text = title,
-                    color = palette.textPrimary,
-                    fontSize = 13.5.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    fontFamily = PlusJakartaSans
-                )
-                Text(
-                    text = subtitle,
-                    color = palette.textSecondary,
-                    fontSize = 11.sp,
-                    fontFamily = PlusJakartaSans
-                )
-            }
+            Text(
+                text = title,
+                color = palette.textPrimary,
+                fontSize = 13.5.sp,
+                fontWeight = FontWeight.SemiBold,
+                fontFamily = PlusJakartaSans,
+                lineHeight = 18.sp
+            )
         }
 
         Switch(

@@ -342,7 +342,7 @@ class DspPreferencesStore(context: Context) {
                     val safObj = spaObj.optJSONObject("safConfig")
                     val safCfg = if (safObj != null) {
                         SafSpatialConfig(
-                            modeCode = safObj.optInt("modeCode", 0).coerceIn(0, 5),
+                            modeCode = safObj.optInt("modeCode", 0).coerceIn(0, 6),
                             hrtfInterpolationEnabled = safObj.optBoolean("hrtfInterpolationEnabled", true),
                             virtualLayoutCode = safObj.optInt("virtualLayoutCode", 0).coerceIn(0, 1),
                             virtualSpeakerBinauralOut = safObj.optBoolean("virtualSpeakerBinauralOut", true),

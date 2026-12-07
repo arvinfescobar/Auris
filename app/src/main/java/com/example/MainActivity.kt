@@ -279,6 +279,7 @@ fun MainAppScreen(viewModel: MainViewModel) {
     val isScanning by viewModel.isScanning.collectAsStateWithLifecycle()
     val playbackQueue by viewModel.playbackQueue.collectAsStateWithLifecycle()
     val playedQueueTrackIds by viewModel.playedQueueTrackIds.collectAsStateWithLifecycle()
+    val nextTrackInQueue by viewModel.nextTrackInQueue.collectAsStateWithLifecycle()
     val playlists by viewModel.playlists.collectAsStateWithLifecycle()
 
     val repeatMode by viewModel.repeatMode.collectAsStateWithLifecycle()
@@ -288,6 +289,8 @@ fun MainAppScreen(viewModel: MainViewModel) {
     val analogVolumeDb by viewModel.analogVolumeDb.collectAsStateWithLifecycle()
 
     val settings by viewModel.audiophileSettings.collectAsStateWithLifecycle()
+    val isExternalAudioOutputConnected by viewModel.isExternalAudioOutputConnected.collectAsStateWithLifecycle()
+    val activeDspSummary by viewModel.activeDspSummary.collectAsStateWithLifecycle()
 
     val dspSettings by viewModel.dspSettings.collectAsStateWithLifecycle()
     val dspClipTelemetry by viewModel.dspClipTelemetry.collectAsStateWithLifecycle()
@@ -578,7 +581,7 @@ fun MainAppScreen(viewModel: MainViewModel) {
     ) {
         val isCompactDisplay = maxWidth < 360.dp || maxHeight < 480.dp
         val useNavRail = maxWidth >= 680.dp && maxHeight >= 460.dp
-        val hideNavChrome = currentTab == ScreenTab.NOW_PLAYING && isLyricsVisible
+        val hideNavChrome = currentTab == ScreenTab.NOW_PLAYING
 
         if (currentTab != ScreenTab.NOW_PLAYING) {
             AurisAmbientBlurBackdrop(
@@ -675,10 +678,19 @@ fun MainAppScreen(viewModel: MainViewModel) {
                         spectrumVisualizerStyle = settings.spectrumVisualizerStyle,
                         spectrumVisualizerDamping = settings.spectrumVisualizerDamping,
                         spectrumVisualizerShowPeaks = settings.spectrumVisualizerShowPeaks,
+                        isSpectrumColorEnabled = settings.isSpectrumColorEnabled,
                         onToggleSpectrumVisualizer = { viewModel.toggleNowPlayingSpectrum(it) },
                         onSelectSpectrumStyle = { viewModel.setSpectrumVisualizerStyle(it) },
                         onSelectSpectrumDamping = { viewModel.setSpectrumVisualizerDamping(it) },
                         onToggleSpectrumShowPeaks = { viewModel.toggleSpectrumVisualizerShowPeaks(it) },
+                        onToggleSpectrumColor = { viewModel.toggleSpectrumColor(it) },
+                        nextTrack = nextTrackInQueue,
+                        activeDspSummary = activeDspSummary,
+                        isAurisSoundEnabled = settings.isAurisSoundEnabled,
+                        isExternalAudioOutputConnected = isExternalAudioOutputConnected,
+                        onToggleAurisSound = { viewModel.toggleAurisSound(it) },
+                        onNavigateToAcoustics = { viewModel.selectTab(ScreenTab.ACOUSTICS) },
+                        onSelectDestination = { viewModel.selectTab(it) },
                         isLoopActive = isLoopActive,
                         loopStartMs = loopStartMs,
                         loopEndMs = loopEndMs,

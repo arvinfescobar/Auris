@@ -272,6 +272,7 @@ SpatialTelemetry AurisSpatialEngine::getTelemetry() const {
     t.activeOrder = (config_.mode == SPATIAL_MODE_AMBISONICS) ? activeAmbiOrder_ : 0;
     t.usingCustomSofa = customSofaActive_;
     t.headTrackingApplied = config_.enabled &&
+        config_.mode != SPATIAL_MODE_SOFA &&
         (config_.headTrackingEnabled || config_.mode == SPATIAL_MODE_HEAD_TRACKING);
     t.hrirDirectionCount = customDirectivityActive_ ? activeDirDirs_ : activeHrirDirs_;
     t.hrirFilterLength = activeHrirLen_;
@@ -646,12 +647,11 @@ void AurisSpatialEngine::rebuildProcessingKernelsLocked() {
     sourceElevationDeg_.clear();
     sourceBaseGain_.clear();
 
-    const float htYaw = config_.headTrackingEnabled || config_.mode == SPATIAL_MODE_HEAD_TRACKING
-        ? headYawDeg_.load(std::memory_order_relaxed) : 0.0f;
-    const float htPitch = config_.headTrackingEnabled || config_.mode == SPATIAL_MODE_HEAD_TRACKING
-        ? headPitchDeg_.load(std::memory_order_relaxed) : 0.0f;
-    const float htRoll = config_.headTrackingEnabled || config_.mode == SPATIAL_MODE_HEAD_TRACKING
-        ? headRollDeg_.load(std::memory_order_relaxed) : 0.0f;
+    const bool allowHeadTrack = config_.mode != SPATIAL_MODE_SOFA &&
+        (config_.headTrackingEnabled || config_.mode == SPATIAL_MODE_HEAD_TRACKING);
+    const float htYaw = allowHeadTrack ? headYawDeg_.load(std::memory_order_relaxed) : 0.0f;
+    const float htPitch = allowHeadTrack ? headPitchDeg_.load(std::memory_order_relaxed) : 0.0f;
+    const float htRoll = allowHeadTrack ? headRollDeg_.load(std::memory_order_relaxed) : 0.0f;
 
     lastAppliedYaw_ = htYaw;
     lastAppliedPitch_ = htPitch;
@@ -910,6 +910,16 @@ void AurisSpatialEngine::rebuildProcessingKernelsLocked() {
                 ambiSpeakerDecMtx_.data()
             );
         }
+    } else if (config_.mode == SPATIAL_MODE_SOFA) {
+        // Standalone SOFA HRTF convolution using +/-30 deg stereo ears with zero stacked effects
+        HrirPairKernel kL, kR;
+        computeSingleHrirKernelLocked(30.0f, 0.0f, kL);
+        computeSingleHrirKernelLocked(-30.0f, 0.0f, kR);
+        sourceKernels_.push_back(std::move(kL));
+        sourceKernels_.push_back(std::move(kR));
+        sourceAzimuthDeg_ = {30.0f, -30.0f};
+        sourceElevationDeg_ = {0.0f, 0.0f};
+        sourceBaseGain_ = {1.0f, 1.0f};
     }
 
     rebuildEarlyReflectionsLocked();
@@ -917,7 +927,8 @@ void AurisSpatialEngine::rebuildProcessingKernelsLocked() {
 
 void AurisSpatialEngine::rebuildEarlyReflectionsLocked() {
     earlyTaps_.clear();
-    const bool needRoom = config_.roomEnabled || (config_.mode == SPATIAL_MODE_ROOM_ACOUSTICS);
+    const bool needRoom = config_.mode != SPATIAL_MODE_SOFA &&
+        (config_.roomEnabled || (config_.mode == SPATIAL_MODE_ROOM_ACOUSTICS));
     if (!needRoom) {
         fdnFeedbackGain_ = 0.0f;
         return;
@@ -1160,7 +1171,9 @@ int32_t AurisSpatialEngine::processInterleaved(
     }
 
     // Check if head-tracking orientation changed significantly since last kernel build
-    if (config_.enabled && (config_.headTrackingEnabled || config_.mode == SPATIAL_MODE_HEAD_TRACKING)) {
+    if (config_.enabled &&
+        config_.mode != SPATIAL_MODE_SOFA &&
+        (config_.headTrackingEnabled || config_.mode == SPATIAL_MODE_HEAD_TRACKING)) {
         const float curY = headYawDeg_.load(std::memory_order_relaxed);
         const float curP = headPitchDeg_.load(std::memory_order_relaxed);
         const float curR = headRollDeg_.load(std::memory_order_relaxed);
@@ -1481,9 +1494,20 @@ int32_t AurisSpatialEngine::processInterleaved(
             const float* inR = (inCh >= 2) ? &srcPlanar_[kMaxBlockFrames] : inL;
             std::memcpy(outLeftScratch_.data(), inL, static_cast<size_t>(frames) * sizeof(float));
             std::memcpy(outRightScratch_.data(), inR, static_cast<size_t>(frames) * sizeof(float));
+        } else if (config_.mode == SPATIAL_MODE_SOFA) {
+            const float* srcL = &srcPlanar_[0];
+            const float* srcR = (inCh >= 2) ? &srcPlanar_[kMaxBlockFrames] : srcL;
+            if (sourceKernels_.size() >= 2) {
+                convolveHrirBlock(srcL, frames, 0, sourceKernels_[0], 1.0f, outLeftScratch_.data(), outRightScratch_.data());
+                convolveHrirBlock(srcR, frames, 1, sourceKernels_[1], 1.0f, outLeftScratch_.data(), outRightScratch_.data());
+            } else {
+                std::memcpy(outLeftScratch_.data(), srcL, static_cast<size_t>(frames) * sizeof(float));
+                std::memcpy(outRightScratch_.data(), srcR, static_cast<size_t>(frames) * sizeof(float));
+            }
         }
 
-        if (config_.roomEnabled || config_.mode == SPATIAL_MODE_ROOM_ACOUSTICS) {
+        if (config_.mode != SPATIAL_MODE_SOFA &&
+            (config_.roomEnabled || config_.mode == SPATIAL_MODE_ROOM_ACOUSTICS)) {
             applyRoomAcoustics(outLeftScratch_.data(), outRightScratch_.data(), frames);
         }
 

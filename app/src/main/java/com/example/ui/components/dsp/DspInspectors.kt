@@ -41,7 +41,6 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
@@ -1102,38 +1101,11 @@ fun SpatialInspector(
     onRecenterHeadTracking: () -> Unit = {}
 ) {
     val palette = AurisColors
-    val context = LocalContext.current
     val cf = dspSettings.crossfeed
     val sp = dspSettings.spatial
     val saf = sp.safConfig
     val bal = dspSettings.balance
     val activeMode = SafSpatialMode.fromCode(saf.modeCode)
-    var sofaLoadFeedback by remember { mutableStateOf<String?>(null) }
-
-    val sofaPickerLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.OpenDocument()
-    ) { uri: Uri? ->
-        if (uri != null) {
-            try {
-                context.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
-            } catch (_: Exception) {}
-            var displayName = uri.lastPathSegment ?: "custom_hrtf.sofa"
-            try {
-                context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
-                    if (c.moveToFirst()) {
-                        val idx = c.getColumnIndex(OpenableColumns.DISPLAY_NAME)
-                        if (idx >= 0) displayName = c.getString(idx) ?: displayName
-                    }
-                }
-            } catch (_: Exception) {}
-            if (!displayName.lowercase().endsWith(".sofa")) {
-                sofaLoadFeedback = "Rejected '$displayName': only .sofa HRTF files are supported."
-            } else {
-                sofaLoadFeedback = null
-                onLoadCustomSofa(uri, displayName)
-            }
-        }
-    }
 
     InspectorShell(
         title = "SPATIAL AUDIO & CROSSFEED",
@@ -1153,7 +1125,7 @@ fun SpatialInspector(
                     text = if (sp.safEnabled) {
                         "${activeMode.label} • ${if (spatialRuntimeState.sofaStatus.isCustomLoaded) "Custom .SOFA" else "Built-in KEMAR"}"
                     } else {
-                        "Bypassed • Enable for 3D Binaural, Virtual Speakers, Surround, Ambisonics & Room"
+                        "Bypassed • Enable for 3D Binaural, Virtual Speakers, Surround, Ambisonics, Room & SOFA"
                     },
                     color = if (sp.safEnabled) palette.electricCyan else palette.textSecondary,
                     fontSize = 10.5.sp,
@@ -1292,182 +1264,95 @@ fun SpatialInspector(
             }
             SafSpatialMode.ROOM_ACOUSTICS,
             SafSpatialMode.HEAD_TRACKING -> Unit
-        }
-
-        // Room Acoustics block (toggleable alongside any mode, primary in Room mode)
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
-                Text("Room Acoustics (Early Reflections + FDN)", color = palette.textPrimary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, fontFamily = PlusJakartaSans)
-                Text("Size %.0f%% • RT60 %.2fs • Wet %.0f%%".format(saf.roomSize * 100f, saf.roomReverbTimeSec, saf.roomWetDryMix * 100f), color = palette.textSecondary, fontSize = 10.5.sp, fontFamily = PlusJakartaSans)
-            }
-            Switch(
-                checked = saf.roomEnabled,
-                onCheckedChange = { onUpdateSettings(dspSettings.copy(spatial = sp.copy(safConfig = saf.copy(roomEnabled = it)))) },
-                colors = SwitchDefaults.colors(
-                    checkedThumbColor = palette.accentOnPrimary,
-                    checkedTrackColor = palette.tubeAmber,
-                    uncheckedThumbColor = palette.textTertiary,
-                    uncheckedTrackColor = palette.interactiveSurface
-                ),
-                modifier = Modifier.testTag("saf_room_enable_switch")
-            )
-        }
-        if (saf.roomEnabled || activeMode == SafSpatialMode.ROOM_ACOUSTICS) {
-            CompactParameterSlider("Room Size", "%.0f%%".format(saf.roomSize * 100f), saf.roomSize, 0f..1f, palette.tubeAmber, "saf_room_size_slider") {
-                onUpdateSettings(dspSettings.copy(spatial = sp.copy(safConfig = saf.copy(roomSize = Math.round(it * 20f) / 20f))))
-            }
-            CompactParameterSlider("Reverb Time (RT60)", "%.2f s".format(saf.roomReverbTimeSec), saf.roomReverbTimeSec, 0.1f..2.5f, palette.tubeAmber, "saf_room_rt60_slider") {
-                onUpdateSettings(dspSettings.copy(spatial = sp.copy(safConfig = saf.copy(roomReverbTimeSec = Math.round(it * 20f) / 20f))))
-            }
-            CompactParameterSlider("Room Wet/Dry", "%.0f%%".format(saf.roomWetDryMix * 100f), saf.roomWetDryMix, 0f..1f, palette.bitPerfectEmerald, "saf_room_mix_slider") {
-                onUpdateSettings(dspSettings.copy(spatial = sp.copy(safConfig = saf.copy(roomWetDryMix = Math.round(it * 20f) / 20f))))
+            SafSpatialMode.SOFA -> {
+                SpatialSofaSection(
+                    spatialRuntimeState = spatialRuntimeState,
+                    onLoadCustomSofa = onLoadCustomSofa,
+                    onClearCustomSofa = onClearCustomSofa
+                )
             }
         }
 
-        // Custom SOFA HRTF / SourceDirectivity Import + Status
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(10.dp))
-                .background(palette.secondarySurface)
-                .border(1.dp, palette.glassBorder, RoundedCornerShape(10.dp))
-                .padding(10.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            FlowRow(
+        if (activeMode != SafSpatialMode.SOFA) {
+            // Room Acoustics block (toggleable alongside spatial modes, primary in Room mode)
+            Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
-                verticalArrangement = Arrangement.spacedBy(8.dp)
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Column(modifier = Modifier.widthIn(min = 180.dp).padding(end = 8.dp)) {
-                    Text("SOFA Personalized HRTF", color = palette.textPrimary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, fontFamily = PlusJakartaSans)
-                    val sofa = spatialRuntimeState.sofaStatus
-                    val importErr = spatialRuntimeState.sofaImportError
-                    val activeSizeSuffix = if (spatialRuntimeState.sofaFileSizeBytes > 0L) {
-                        val sizeMb = spatialRuntimeState.sofaFileSizeBytes / (1024f * 1024f)
-                        if (sizeMb >= 1f) String.format(java.util.Locale.US, " • %.1f MB", sizeMb) else ""
-                    } else ""
-                    val rLabel = if (sofa.numReceivers == 1) "Directivity R=1" else "${sofa.numReceivers} ears"
-                    Text(
-                        text = when {
-                            spatialRuntimeState.isLoadingSofa -> "Importing & streaming .SOFA dataset..."
-                            sofaLoadFeedback != null -> sofaLoadFeedback!!
-                            importErr.isNotBlank() -> importErr
-                            !sofa.isValid && sofa.errorMessage.isNotBlank() -> sofa.errorMessage
-                            sofa.isCustomLoaded -> "${spatialRuntimeState.activeSofaName.ifBlank { "Custom" }} • ${sofa.numMeasurements} dirs • $rLabel • ${sofa.irLength} taps @ ${sofa.sampleRate} Hz$activeSizeSuffix"
-                            else -> "Built-in KEMAR Minimal-Phase HRIR Dataset"
-                        },
-                        color = when {
-                            spatialRuntimeState.isLoadingSofa -> palette.electricCyan
-                            sofaLoadFeedback != null || importErr.isNotBlank() || !sofa.isValid -> palette.tubeAmber
-                            else -> palette.textSecondary
-                        },
-                        fontSize = 10.5.sp,
-                        fontFamily = PlusJakartaSans
-                    )
-                }
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    OutlinedButton(
-                        onClick = { sofaPickerLauncher.launch(arrayOf("*/*")) },
-                        enabled = !spatialRuntimeState.isLoadingSofa,
-                        shape = RoundedCornerShape(8.dp),
-                        modifier = Modifier.heightIn(min = 48.dp).testTag("spatial_sofa_load_button")
-                    ) {
-                        Icon(Icons.Default.FolderOpen, contentDescription = "Load SOFA HRTF", tint = palette.electricCyan, modifier = Modifier.size(14.dp))
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Text(
-                            text = if (spatialRuntimeState.isLoadingSofa) "Loading..." else "Load .SOFA",
-                            color = palette.electricCyan,
-                            fontSize = 11.sp,
-                            fontFamily = PlusJakartaSans
-                        )
-                    }
-                    if (spatialRuntimeState.sofaStatus.isCustomLoaded && !spatialRuntimeState.isLoadingSofa) {
-                        IconButton(
-                            onClick = {
-                                sofaLoadFeedback = null
-                                onClearCustomSofa()
-                            },
-                            modifier = Modifier.size(48.dp).testTag("spatial_sofa_clear_button")
-                        ) {
-                            Icon(Icons.Default.Delete, contentDescription = "Clear Custom SOFA", tint = palette.tubeAmber, modifier = Modifier.size(18.dp))
-                        }
-                    }
-                }
-            }
-            if (spatialRuntimeState.isLoadingSofa) {
-                LinearProgressIndicator(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(2.dp))
-                        .testTag("spatial_sofa_loading_indicator"),
-                    color = palette.electricCyan,
-                    trackColor = palette.interactiveSurface
-                )
-            }
-            val sofaNote = spatialRuntimeState.telemetry.validationWarning
-            if (sofaNote.isNotBlank() && spatialRuntimeState.sofaStatus.isCustomLoaded && !spatialRuntimeState.isLoadingSofa) {
-                Text(
-                    text = sofaNote,
-                    color = palette.textTertiary,
-                    fontSize = 10.sp,
-                    fontFamily = PlusJakartaSans,
-                    modifier = Modifier.testTag("spatial_sofa_validation_note")
-                )
-            }
-        }
-
-        // Real Gyroscope Head Tracking (TYPE_ROTATION_VECTOR)
-        FlowRow(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            Column(modifier = Modifier.widthIn(min = 180.dp).padding(end = 8.dp)) {
-                Text("Head Tracking (3-DOF Rotation Vector)", color = palette.textPrimary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, fontFamily = PlusJakartaSans)
-                Text(
-                    text = when {
-                        !spatialRuntimeState.isSensorAvailable -> "Hardware TYPE_ROTATION_VECTOR sensor unavailable on this device"
-                        saf.headTrackingEnabled && spatialRuntimeState.isTrackingActive ->
-                            String.format(java.util.Locale.US, "Active • Yaw %+.1f° / Pitch %+.1f° / Roll %+.1f°", spatialRuntimeState.headOrientation.yawDeg, spatialRuntimeState.headOrientation.pitchDeg, spatialRuntimeState.headOrientation.rollDeg)
-                        saf.headTrackingEnabled -> "Armed • Activates automatically while audio is playing"
-                        else -> "Disabled • Keeps soundfield locked to listener center"
-                    },
-                    color = if (!spatialRuntimeState.isSensorAvailable && saf.headTrackingEnabled) palette.tubeAmber else palette.textSecondary,
-                    fontSize = 10.5.sp,
-                    fontFamily = PlusJakartaSans
-                )
-            }
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                if (saf.headTrackingEnabled && spatialRuntimeState.isSensorAvailable) {
-                    OutlinedButton(
-                        onClick = onRecenterHeadTracking,
-                        shape = RoundedCornerShape(8.dp),
-                        modifier = Modifier.heightIn(min = 44.dp).testTag("recenter_head_tracking_button")
-                    ) {
-                        Text("Recenter", color = palette.tubeAmber, fontSize = 10.5.sp, fontFamily = PlusJakartaSans)
-                    }
+                Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                    Text("Room Acoustics (Early Reflections + FDN)", color = palette.textPrimary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, fontFamily = PlusJakartaSans)
+                    Text("Size %.0f%% • RT60 %.2fs • Wet %.0f%%".format(saf.roomSize * 100f, saf.roomReverbTimeSec, saf.roomWetDryMix * 100f), color = palette.textSecondary, fontSize = 10.5.sp, fontFamily = PlusJakartaSans)
                 }
                 Switch(
-                    checked = saf.headTrackingEnabled,
-                    onCheckedChange = { enabled ->
-                        onUpdateSettings(dspSettings.copy(spatial = sp.copy(safConfig = saf.copy(headTrackingEnabled = enabled))))
-                    },
+                    checked = saf.roomEnabled,
+                    onCheckedChange = { onUpdateSettings(dspSettings.copy(spatial = sp.copy(safConfig = saf.copy(roomEnabled = it)))) },
                     colors = SwitchDefaults.colors(
                         checkedThumbColor = palette.accentOnPrimary,
                         checkedTrackColor = palette.tubeAmber,
                         uncheckedThumbColor = palette.textTertiary,
                         uncheckedTrackColor = palette.interactiveSurface
                     ),
-                    modifier = Modifier.testTag("saf_head_tracking_switch")
+                    modifier = Modifier.testTag("saf_room_enable_switch")
                 )
+            }
+            if (saf.roomEnabled || activeMode == SafSpatialMode.ROOM_ACOUSTICS) {
+                CompactParameterSlider("Room Size", "%.0f%%".format(saf.roomSize * 100f), saf.roomSize, 0f..1f, palette.tubeAmber, "saf_room_size_slider") {
+                    onUpdateSettings(dspSettings.copy(spatial = sp.copy(safConfig = saf.copy(roomSize = Math.round(it * 20f) / 20f))))
+                }
+                CompactParameterSlider("Reverb Time (RT60)", "%.2f s".format(saf.roomReverbTimeSec), saf.roomReverbTimeSec, 0.1f..2.5f, palette.tubeAmber, "saf_room_rt60_slider") {
+                    onUpdateSettings(dspSettings.copy(spatial = sp.copy(safConfig = saf.copy(roomReverbTimeSec = Math.round(it * 20f) / 20f))))
+                }
+                CompactParameterSlider("Room Wet/Dry", "%.0f%%".format(saf.roomWetDryMix * 100f), saf.roomWetDryMix, 0f..1f, palette.bitPerfectEmerald, "saf_room_mix_slider") {
+                    onUpdateSettings(dspSettings.copy(spatial = sp.copy(safConfig = saf.copy(roomWetDryMix = Math.round(it * 20f) / 20f))))
+                }
+            }
+
+            // Real Gyroscope Head Tracking (TYPE_ROTATION_VECTOR)
+            FlowRow(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Column(modifier = Modifier.widthIn(min = 180.dp).padding(end = 8.dp)) {
+                    Text("Head Tracking (3-DOF Rotation Vector)", color = palette.textPrimary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, fontFamily = PlusJakartaSans)
+                    Text(
+                        text = when {
+                            !spatialRuntimeState.isSensorAvailable -> "Hardware TYPE_ROTATION_VECTOR sensor unavailable on this device"
+                            saf.headTrackingEnabled && spatialRuntimeState.isTrackingActive ->
+                                String.format(java.util.Locale.US, "Active • Yaw %+.1f° / Pitch %+.1f° / Roll %+.1f°", spatialRuntimeState.headOrientation.yawDeg, spatialRuntimeState.headOrientation.pitchDeg, spatialRuntimeState.headOrientation.rollDeg)
+                            saf.headTrackingEnabled -> "Armed • Activates automatically while audio is playing"
+                            else -> "Disabled • Keeps soundfield locked to listener center"
+                        },
+                        color = if (!spatialRuntimeState.isSensorAvailable && saf.headTrackingEnabled) palette.tubeAmber else palette.textSecondary,
+                        fontSize = 10.5.sp,
+                        fontFamily = PlusJakartaSans
+                    )
+                }
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    if (saf.headTrackingEnabled && spatialRuntimeState.isSensorAvailable) {
+                        OutlinedButton(
+                            onClick = onRecenterHeadTracking,
+                            shape = RoundedCornerShape(8.dp),
+                            modifier = Modifier.heightIn(min = 44.dp).testTag("recenter_head_tracking_button")
+                        ) {
+                            Text("Recenter", color = palette.tubeAmber, fontSize = 10.5.sp, fontFamily = PlusJakartaSans)
+                        }
+                    }
+                    Switch(
+                        checked = saf.headTrackingEnabled,
+                        onCheckedChange = { enabled ->
+                            onUpdateSettings(dspSettings.copy(spatial = sp.copy(safConfig = saf.copy(headTrackingEnabled = enabled))))
+                        },
+                        colors = SwitchDefaults.colors(
+                            checkedThumbColor = palette.accentOnPrimary,
+                            checkedTrackColor = palette.tubeAmber,
+                            uncheckedThumbColor = palette.textTertiary,
+                            uncheckedTrackColor = palette.interactiveSurface
+                        ),
+                        modifier = Modifier.testTag("saf_head_tracking_switch")
+                    )
+                }
             }
         }
 

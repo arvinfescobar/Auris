@@ -79,6 +79,7 @@ fun NowPlayingSpectrumVisualizer(
     style: SpectrumVisualizerStyle,
     damping: SpectrumVisualizerDamping,
     showPeaks: Boolean,
+    showColor: Boolean = false,
     isCompact: Boolean,
     modifier: Modifier = Modifier
 ) {
@@ -94,6 +95,7 @@ fun NowPlayingSpectrumVisualizer(
             style = style,
             damping = damping,
             showPeaks = showPeaks,
+            showColor = showColor,
             modifier = Modifier.fillMaxSize()
         )
     }
@@ -101,8 +103,8 @@ fun NowPlayingSpectrumVisualizer(
 
 /**
  * Pop-up configuration container opened from the Now Playing top bar Spectrum button.
- * Lets the user choose style, damping, and peak hold with a live preview before displaying
- * the visualizer on the album cover art—or turn the visualizer off from inside the config.
+ * Lets the user choose style, damping, peak hold, and frequency color with a live preview
+ * before displaying the visualizer on the album cover art—or turn the visualizer off from inside the config.
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -113,9 +115,11 @@ fun SpectrumVisualizerConfigDialog(
     style: SpectrumVisualizerStyle,
     damping: SpectrumVisualizerDamping,
     showPeaks: Boolean,
+    showColor: Boolean = false,
     onSelectStyle: (SpectrumVisualizerStyle) -> Unit,
     onSelectDamping: (SpectrumVisualizerDamping) -> Unit,
     onToggleShowPeaks: (Boolean) -> Unit,
+    onToggleShowColor: (Boolean) -> Unit = {},
     onSetEnabled: (Boolean) -> Unit,
     onDismiss: () -> Unit
 ) {
@@ -231,6 +235,7 @@ fun SpectrumVisualizerConfigDialog(
                         style = style,
                         damping = damping,
                         showPeaks = showPeaks,
+                        showColor = showColor,
                         modifier = Modifier.fillMaxSize()
                     )
                 }
@@ -290,6 +295,13 @@ fun SpectrumVisualizerConfigDialog(
                             accentColor = primaryTone,
                             onClick = { onToggleShowPeaks(!showPeaks) },
                             modifier = Modifier.testTag("spectrum_peaks_toggle")
+                        )
+                        VisualizerConfigChip(
+                            label = if (showColor) "Spectrum Color: On" else "Spectrum Color: Off",
+                            selected = showColor,
+                            accentColor = primaryTone,
+                            onClick = { onToggleShowColor(!showColor) },
+                            modifier = Modifier.testTag("spectrum_color_toggle")
                         )
                     }
                 }
@@ -357,6 +369,7 @@ fun NowPlayingSpectrumCanvas(
     style: SpectrumVisualizerStyle,
     damping: SpectrumVisualizerDamping,
     showPeaks: Boolean,
+    showColor: Boolean = false,
     modifier: Modifier = Modifier
 ) {
     val palette = AurisColors
@@ -442,6 +455,19 @@ fun NowPlayingSpectrumCanvas(
         palette.textPrimary.copy(alpha = 0.58f)
     }
     val gridHairline = palette.glassBorder.copy(alpha = if (palette.isDark) 0.50f else 0.72f)
+    val spectrumLowColor = if (palette.isDark) Color(0xFF38BDF8) else Color(0xFF0284C7)
+    val spectrumMidColor = if (palette.isDark) Color(0xFF34D399) else Color(0xFF059669)
+    val spectrumHighColor = if (palette.isDark) Color(0xFFFBBF24) else Color(0xFFD97706)
+
+    fun toneForBand(fraction: Float): Color {
+        if (!showColor) return primaryTone
+        val t = fraction.coerceIn(0f, 1f)
+        return if (t <= 0.5f) {
+            lerp(spectrumLowColor, spectrumMidColor, t * 2f)
+        } else {
+            lerp(spectrumMidColor, spectrumHighColor, (t - 0.5f) * 2f)
+        }
+    }
 
     Canvas(modifier = modifier) {
         val tickObserver = frameTick
@@ -473,12 +499,14 @@ fun NowPlayingSpectrumCanvas(
                     val barH = (amp * usableH).coerceAtLeast(1.5.dp.toPx())
                     val leftX = i * slotW + (slotW - barW) / 2f
                     val topY = baseY - barH
+                    val bandFrac = if (DISPLAY_BAR_COUNT > 1) i.toFloat() / (DISPLAY_BAR_COUNT - 1f) else 0f
+                    val barTone = toneForBand(bandFrac)
 
                     drawRoundRect(
                         brush = Brush.verticalGradient(
                             colors = listOf(
-                                primaryTone.copy(alpha = 0.86f),
-                                primaryTone.copy(alpha = 0.36f)
+                                barTone.copy(alpha = 0.88f),
+                                barTone.copy(alpha = 0.34f)
                             ),
                             startY = topY,
                             endY = baseY
@@ -491,7 +519,7 @@ fun NowPlayingSpectrumCanvas(
                     if (showPeaks && peakLevels[i] > 0.04f) {
                         val peakY = (baseY - peakLevels[i].coerceIn(0f, 1f) * usableH).coerceAtLeast(topPad)
                         drawLine(
-                            color = peakTone,
+                            color = if (showColor) barTone.copy(alpha = 0.82f) else peakTone,
                             start = Offset(leftX, peakY),
                             end = Offset(leftX + barW, peakY),
                             strokeWidth = 1.2.dp.toPx(),
@@ -524,22 +552,50 @@ fun NowPlayingSpectrumCanvas(
                 fillPath.lineTo(pts.last().x, baseY)
                 fillPath.close()
 
-                drawPath(
-                    path = fillPath,
-                    brush = Brush.verticalGradient(
-                        colors = listOf(
-                            primaryTone.copy(alpha = 0.26f),
-                            primaryTone.copy(alpha = 0.02f)
-                        ),
-                        startY = topPad,
-                        endY = baseY
+                if (showColor) {
+                    drawPath(
+                        path = fillPath,
+                        brush = Brush.horizontalGradient(
+                            colors = listOf(
+                                spectrumLowColor.copy(alpha = 0.24f),
+                                spectrumMidColor.copy(alpha = 0.24f),
+                                spectrumHighColor.copy(alpha = 0.24f)
+                            ),
+                            startX = 0f,
+                            endX = w
+                        )
                     )
-                )
-                drawPath(
-                    path = strokePath,
-                    color = primaryTone.copy(alpha = 0.90f),
-                    style = Stroke(width = 1.7.dp.toPx(), cap = StrokeCap.Round)
-                )
+                    drawPath(
+                        path = strokePath,
+                        brush = Brush.horizontalGradient(
+                            colors = listOf(
+                                spectrumLowColor.copy(alpha = 0.90f),
+                                spectrumMidColor.copy(alpha = 0.90f),
+                                spectrumHighColor.copy(alpha = 0.90f)
+                            ),
+                            startX = 0f,
+                            endX = w
+                        ),
+                        style = Stroke(width = 1.7.dp.toPx(), cap = StrokeCap.Round)
+                    )
+                } else {
+                    drawPath(
+                        path = fillPath,
+                        brush = Brush.verticalGradient(
+                            colors = listOf(
+                                primaryTone.copy(alpha = 0.26f),
+                                primaryTone.copy(alpha = 0.02f)
+                            ),
+                            startY = topPad,
+                            endY = baseY
+                        )
+                    )
+                    drawPath(
+                        path = strokePath,
+                        color = primaryTone.copy(alpha = 0.90f),
+                        style = Stroke(width = 1.7.dp.toPx(), cap = StrokeCap.Round)
+                    )
+                }
 
                 if (showPeaks) {
                     val peakPath = Path()
@@ -576,9 +632,11 @@ fun NowPlayingSpectrumCanvas(
                     val amp = smoothedLevels[i].coerceIn(0.03f, 1f)
                     val halfH = (amp * usableH * 0.48f).coerceAtLeast(1.5.dp.toPx())
                     val cx = i * slotW + slotW * 0.5f
+                    val bandFrac = if (DISPLAY_BAR_COUNT > 1) i.toFloat() / (DISPLAY_BAR_COUNT - 1f) else 0f
+                    val pulseTone = toneForBand(bandFrac)
 
                     drawLine(
-                        color = primaryTone.copy(alpha = 0.84f),
+                        color = pulseTone.copy(alpha = 0.86f),
                         start = Offset(cx, centerY - halfH),
                         end = Offset(cx, centerY + halfH),
                         strokeWidth = strokeW,
@@ -587,46 +645,16 @@ fun NowPlayingSpectrumCanvas(
 
                     if (showPeaks && peakLevels[i] > 0.05f) {
                         val peakHalf = (peakLevels[i].coerceIn(0f, 1f) * usableH * 0.48f)
+                        val dotTint = if (showColor) pulseTone.copy(alpha = 0.85f) else peakTone
                         drawCircle(
-                            color = peakTone,
+                            color = dotTint,
                             radius = strokeW * 0.55f,
                             center = Offset(cx, (centerY - peakHalf).coerceAtLeast(topPad))
                         )
                         drawCircle(
-                            color = peakTone,
+                            color = dotTint,
                             radius = strokeW * 0.55f,
                             center = Offset(cx, (centerY + peakHalf).coerceAtMost(baseY))
-                        )
-                    }
-                }
-            }
-
-            SpectrumVisualizerStyle.MONOLITH_DOTS -> {
-                val cols = 28
-                val rows = 6
-                val slotW = w / cols
-                val rowH = usableH / rows
-                val dotRadius = minOf(slotW * 0.28f, rowH * 0.32f).coerceIn(1.3.dp.toPx(), 2.8.dp.toPx())
-
-                for (c in 0 until cols) {
-                    val srcIdx = ((c.toFloat() / cols) * DISPLAY_BAR_COUNT).toInt().coerceIn(0, DISPLAY_BAR_COUNT - 1)
-                    val amp = smoothedLevels[srcIdx].coerceIn(0f, 1f)
-                    val litRows = amp * rows
-                    val peakRow = (peakLevels[srcIdx].coerceIn(0f, 1f) * (rows - 1)).roundToInt()
-                    val cx = c * slotW + slotW * 0.5f
-
-                    for (r in 0 until rows) {
-                        val cy = baseY - (r + 0.5f) * rowH
-                        val cellFrac = (litRows - r).coerceIn(0f, 1f)
-                        val dotColor = when {
-                            cellFrac > 0.08f -> primaryTone.copy(alpha = (0.24f + 0.68f * cellFrac))
-                            showPeaks && peakLevels[srcIdx] > 0.05f && r == peakRow -> peakTone
-                            else -> gridHairline.copy(alpha = 0.30f)
-                        }
-                        drawCircle(
-                            color = dotColor,
-                            radius = dotRadius,
-                            center = Offset(cx, cy)
                         )
                     }
                 }

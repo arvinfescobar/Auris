@@ -272,11 +272,17 @@ class DspProcessor(context: Context? = null) {
     private val filters = mutableListOf<BiquadFilter>()
     val firEngine = FirImpulseEngine(context)
     val nativeSpatialEngine = NativeSpatialEngine()
+    val aurisSoundProcessor = AurisSoundProcessor()
 
     private var spatialOutScratch = FloatArray(0)
     private var pcm16FloatScratch = FloatArray(0)
     private var firStageL = DoubleArray(0)
     private var firStageR = DoubleArray(0)
+    private var aurisStageL = DoubleArray(0)
+    private var aurisStageR = DoubleArray(0)
+
+    @Volatile
+    private var aurisSoundEnabled: Boolean = false
 
     @Volatile
     var currentSampleRate: Int = 48000
@@ -361,8 +367,22 @@ class DspProcessor(context: Context? = null) {
             }
         }
         syncNativeSpatialConfig(settings, currentSampleRate)
+        aurisSoundProcessor.configureSampleRate(currentSampleRate)
         return currentSampleRate
     }
+
+    @Synchronized
+    fun setAurisSoundEnabled(enabled: Boolean) {
+        aurisSoundEnabled = enabled
+        aurisSoundProcessor.setEnabled(enabled)
+    }
+
+    fun isAurisSoundEnabled(): Boolean = aurisSoundEnabled
+
+    fun isAurisSoundActiveOrRamping(): Boolean = aurisSoundProcessor.isActiveOrRamping()
+
+    fun getAurisSoundPredictedBoostDb(): Float =
+        if (aurisSoundEnabled) aurisSoundProcessor.getPredictedBoostDb() else 0f
 
     fun configureFirOnly(convolution: FirConvolutionConfig, sampleRate: Int = currentSampleRate) {
         if (convolution.isEnabled) {
@@ -482,7 +502,8 @@ class DspProcessor(context: Context? = null) {
         settings: DspSettings
     ) {
         if (length < 2) return
-        if (!settings.isMasterDspEnabled) {
+        val aurisSoundActive = aurisSoundProcessor.isActiveOrRamping()
+        if (!settings.isMasterDspEnabled && !aurisSoundActive) {
             captureAnalysisFromShortBuffer(buffer, length)
             return
         }
@@ -523,10 +544,10 @@ class DspProcessor(context: Context? = null) {
         var limitedAny = false
         var blockClips = 0
 
-        val safActive = settings.spatial.safEnabled && nativeSpatialEngine.isAvailable
+        val safActive = settings.isMasterDspEnabled && settings.spatial.safEnabled && nativeSpatialEngine.isAvailable
         val peqActive = settings.isPeqEnabled && filters.isNotEmpty()
         val pairs = length / 2
-        if (safActive || firEnabled) {
+        if (safActive || (settings.isMasterDspEnabled && firEnabled) || aurisSoundActive) {
             val neededFloats = pairs * 2
             if (pcm16FloatScratch.size < neededFloats) {
                 pcm16FloatScratch = FloatArray(neededFloats)
@@ -661,8 +682,47 @@ class DspProcessor(context: Context? = null) {
         settings: DspSettings
     ) {
         if (length < 2) return
-        if (!settings.isMasterDspEnabled) {
+        val aurisSoundActive = aurisSoundProcessor.isActiveOrRamping()
+        if (!settings.isMasterDspEnabled && !aurisSoundActive) {
             captureAnalysisFromFloatBuffer(buffer, length)
+            return
+        }
+
+        if (!settings.isMasterDspEnabled && aurisSoundActive) {
+            val pairsOnly = length / 2
+            if (aurisStageL.size < pairsOnly) {
+                aurisStageL = DoubleArray(pairsOnly)
+                aurisStageR = DoubleArray(pairsOnly)
+            }
+            val rgGainOnly = if (settings.replayGain.isEnabled) {
+                10.0.pow(settings.replayGain.preampGainDb.toDouble() / 20.0)
+            } else 1.0
+            for (i in 0 until pairsOnly) {
+                aurisStageL[i] = buffer[i * 2].toDouble() * rgGainOnly
+                aurisStageR[i] = buffer[i * 2 + 1].toDouble() * rgGainOnly
+            }
+            aurisSoundProcessor.processStereoInPlace(aurisStageL, aurisStageR, pairsOnly)
+            val antiClipRel = exp(-1.0 / (0.080 * currentSampleRate))
+            var blockPeak = 0.0
+            var blockClips = 0
+            for (i in 0 until pairsOnly) {
+                val safeL = if (aurisStageL[i].isFinite()) aurisStageL[i] else 0.0
+                val safeR = if (aurisStageR[i].isFinite()) aurisStageR[i] else 0.0
+                val sMax = maxOf(abs(safeL), abs(safeR))
+                if (sMax > blockPeak) blockPeak = sMax
+                if (sMax > 1.0) blockClips++
+                val outPair = if (settings.replayGain.preventClipping) {
+                    applySmoothAntiClipping(safeL, safeR, antiClipRel)
+                } else {
+                    safeL to safeR
+                }
+                val outL = outPair.first.coerceIn(-1.0, 1.0).toFloat()
+                val outR = outPair.second.coerceIn(-1.0, 1.0).toFloat()
+                buffer[i * 2] = outL
+                buffer[i * 2 + 1] = outR
+                pushAnalysisSample(outL, outR)
+            }
+            emitTelemetries(settings, blockPeak, blockPeak, 0.0, false, blockClips)
             return
         }
 
@@ -902,6 +962,32 @@ class DspProcessor(context: Context? = null) {
             }
         }
 
+        if (aurisSoundActive && pairs > 0) {
+            if (aurisStageL.size < pairs) {
+                aurisStageL = DoubleArray(pairs)
+                aurisStageR = DoubleArray(pairs)
+            }
+            for (i in 0 until pairs) {
+                aurisStageL[i] = buffer[i * 2].toDouble()
+                aurisStageR[i] = buffer[i * 2 + 1].toDouble()
+            }
+            aurisSoundProcessor.processStereoInPlace(aurisStageL, aurisStageR, pairs)
+            for (i in 0 until pairs) {
+                val safeL = if (aurisStageL[i].isFinite()) aurisStageL[i] else 0.0
+                val safeR = if (aurisStageR[i].isFinite()) aurisStageR[i] else 0.0
+                val sMax = maxOf(abs(safeL), abs(safeR))
+                if (sMax > blockPeak) blockPeak = sMax
+                if (sMax > 1.0) blockClips++
+                val limitedPair = if (settings.replayGain.preventClipping) {
+                    applySmoothAntiClipping(safeL, safeR, antiClipRelCoeff)
+                } else {
+                    safeL to safeR
+                }
+                buffer[i * 2] = limitedPair.first.coerceIn(-1.0, 1.0).toFloat()
+                buffer[i * 2 + 1] = limitedPair.second.coerceIn(-1.0, 1.0).toFloat()
+            }
+        }
+
         for (i in 0 until pairs) {
             pushAnalysisSample(buffer[i * 2], buffer[i * 2 + 1])
         }
@@ -992,7 +1078,12 @@ class DspProcessor(context: Context? = null) {
             val inPeakDb = if (blockInputPeak > 1e-6) (20.0 * log10(blockInputPeak)).toFloat() else peakDb
             val currentPreamp = if (settings.replayGain.isEnabled) settings.replayGain.preampGainDb else 0f
             val firSummary = if (settings.convolution.isEnabled) firEngine.getCachedSummaryFast() else null
-            val theoretical = computePresetClipHeadroom(settings, currentSampleRate, firSummary)
+            val theoretical = computePresetClipHeadroom(
+                settings = settings,
+                sampleRate = currentSampleRate,
+                firSummary = firSummary,
+                extraAurisSoundBoostDb = getAurisSoundPredictedBoostDb()
+            )
             val liveRec = if (blockPeak > 1.0) {
                 val excessDb = (20.0 * log10(blockPeak)).toFloat()
                 val rawRec = currentPreamp - excessDb - 0.5f
@@ -1198,6 +1289,7 @@ class DspProcessor(context: Context? = null) {
         filters.forEach { it.reset() }
         firEngine.reset()
         nativeSpatialEngine.resetState()
+        aurisSoundProcessor.resetState()
         cfHistL = 0.0; cfHistR = 0.0
         dynEnvLinear = 0.0
         antiClipPeakEnv = ANTI_CLIP_CEILING
@@ -1342,11 +1434,13 @@ class DspProcessor(context: Context? = null) {
         fun computePresetClipHeadroom(
             settings: DspSettings,
             sampleRate: Int = 48000,
-            firSummary: FirImpulseSummary? = null
+            firSummary: FirImpulseSummary? = null,
+            extraAurisSoundBoostDb: Float = 0f
         ): Pair<Float, Float> {
-            if (!settings.isMasterDspEnabled) return 0f to 0f
+            val aurisBoost = extraAurisSoundBoostDb.coerceAtLeast(0f)
+            if (!settings.isMasterDspEnabled && aurisBoost <= 0.01f) return 0f to 0f
             var maxCombinedDb = 0f
-            if (settings.isPeqEnabled || settings.convolution.isEnabled) {
+            if (settings.isMasterDspEnabled && (settings.isPeqEnabled || settings.convolution.isEnabled)) {
                 val samples = 64
                 val logSpan22500 = log10(22500.0 / 20.0)
                 for (i in 0..samples) {
@@ -1361,10 +1455,11 @@ class DspProcessor(context: Context? = null) {
                 }
             }
             val currentPreamp = if (settings.replayGain.isEnabled) settings.replayGain.preampGainDb else 0f
-            val cfExtraDb = if (settings.crossfeed.isEnabled) 0.5f else 0f
-            val dynMakeup = if (settings.dynamics.isEnabled && !settings.dynamics.limiterEnabled) settings.dynamics.makeupGainDb else 0f
-            val maxNetBoostDb = maxCombinedDb + currentPreamp + cfExtraDb + dynMakeup
-            val targetPreamp = -(maxCombinedDb + cfExtraDb + dynMakeup)
+            val cfExtraDb = if (settings.isMasterDspEnabled && settings.crossfeed.isEnabled) 0.5f else 0f
+            val dynMakeup = if (settings.isMasterDspEnabled && settings.dynamics.isEnabled && !settings.dynamics.limiterEnabled) settings.dynamics.makeupGainDb else 0f
+            val totalPeakBoost = maxCombinedDb + cfExtraDb + dynMakeup + aurisBoost
+            val maxNetBoostDb = totalPeakBoost + currentPreamp
+            val targetPreamp = -totalPeakBoost
             val roundedRec = if (targetPreamp < 0f) {
                 (floor(targetPreamp * 2f) / 2f).coerceIn(-60.0f, 0.0f)
             } else {
@@ -1375,7 +1470,7 @@ class DspProcessor(context: Context? = null) {
 
         /**
          * Resolves the deterministic per-track Auto Preamp Gain (dB) based on:
-         * 1) Active PEQ + FIR convolution headroom prediction across 20 Hz - 22.5 kHz, and
+         * 1) Active PEQ + FIR convolution + Auris Sound headroom prediction across 20 Hz - 22.5 kHz, and
          * 2) Embedded track ReplayGain metadata (`REPLAYGAIN_TRACK_GAIN` / `REPLAYGAIN_TRACK_PEAK`) when available.
          * Resets cleanly to 0.0 dB when no clipping boost is detected/predicted and no ReplayGain offset applies.
          */
@@ -1384,10 +1479,12 @@ class DspProcessor(context: Context? = null) {
             sampleRate: Int = 48000,
             firSummary: FirImpulseSummary? = null,
             trackReplayGainDb: Float? = null,
-            trackReplayGainPeak: Float? = null
+            trackReplayGainPeak: Float? = null,
+            extraAurisSoundBoostDb: Float = 0f
         ): Float {
-            val dspHeadroomRec = if (settings.isMasterDspEnabled) {
-                computePresetClipHeadroom(settings, sampleRate, firSummary).second
+            val aurisBoost = extraAurisSoundBoostDb.coerceAtLeast(0f)
+            val dspHeadroomRec = if (settings.isMasterDspEnabled || aurisBoost > 0.01f) {
+                computePresetClipHeadroom(settings, sampleRate, firSummary, aurisBoost).second
             } else {
                 0.0f
             }

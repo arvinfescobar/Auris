@@ -1056,14 +1056,12 @@ class AurisImprovementsTest {
         composeTestRule.onNodeWithTag("bookmarks_button").assertIsDisplayed()
         composeTestRule.onNodeWithTag("sleep_timer_button").assertIsDisplayed()
         composeTestRule.onNodeWithTag("now_playing_volume_button").assertIsDisplayed()
-        composeTestRule.onNodeWithTag("now_playing_queue_button").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("now_playing_queue_button").assertDoesNotExist()
 
-        // Verify Volume button sits strictly between Sleep Timer and Queue
+        // Verify Volume button sits strictly right of Sleep Timer
         val sleepLeft = composeTestRule.onNodeWithTag("sleep_timer_button").getBoundsInRoot().left
         val volumeLeft = composeTestRule.onNodeWithTag("now_playing_volume_button").getBoundsInRoot().left
-        val queueLeft = composeTestRule.onNodeWithTag("now_playing_queue_button").getBoundsInRoot().left
-        assertTrue("Expected Volume between Sleep Timer ($sleepLeft) and Queue ($queueLeft), got $volumeLeft",
-            volumeLeft > sleepLeft && volumeLeft < queueLeft)
+        assertTrue("Expected Volume right of Sleep Timer ($sleepLeft), got $volumeLeft", volumeLeft > sleepLeft)
 
         composeTestRule.onNodeWithTag("now_playing_volume_button").performClick()
         composeTestRule.waitForIdle()
@@ -1424,6 +1422,7 @@ class AurisImprovementsTest {
         composeTestRule.waitForIdle()
         composeTestRule.onNodeWithTag("open_fullscreen_lyrics_button").assertIsDisplayed()
 
+        composeTestRule.onNodeWithTag("now_playing_queue_button").assertDoesNotExist()
         val orderedTags = listOf(
             "open_fullscreen_lyrics_button",
             "now_playing_spectrum_button",
@@ -1431,8 +1430,7 @@ class AurisImprovementsTest {
             "speed_button",
             "bookmarks_button",
             "sleep_timer_button",
-            "now_playing_volume_button",
-            "now_playing_queue_button"
+            "now_playing_volume_button"
         )
         val xPositions = orderedTags.map { tag ->
             composeTestRule.onNodeWithTag(tag).assertIsDisplayed().getBoundsInRoot().left

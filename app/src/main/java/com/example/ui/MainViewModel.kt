@@ -187,6 +187,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun refreshDeviceCapabilities() = audioEngine.refreshDeviceCapabilities()
     val audioFocusState: StateFlow<String> = audioEngine.audioFocusState
     val audiophileSettings: StateFlow<AudiophileSettings> = audioEngine.settings
+    val isExternalAudioOutputConnected: StateFlow<Boolean> = audioEngine.isExternalAudioOutputConnected
+    val activeDspSummary: StateFlow<String> = audioEngine.activeDspSummary
     val isGaplessPreloaded: StateFlow<Boolean> = audioEngine.isGaplessPreloaded
     val playbackQueue: StateFlow<List<Track>> = audioEngine.playbackQueue
     val playedQueueTrackIds: StateFlow<Set<Long>> = audioEngine.playedQueueTrackIds
@@ -196,6 +198,27 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     // Playback modes, sleep timer & analog volume
     val repeatMode = audioEngine.repeatMode
     val isShuffle = audioEngine.isShuffle
+    val nextTrackInQueue: StateFlow<Track?> = combine(
+        playbackQueue,
+        playedQueueTrackIds,
+        repeatMode
+    ) { queue, playedIds, mode ->
+        if (queue.isEmpty()) return@combine null
+        when (mode) {
+            com.example.audio.engine.PlaybackRepeatMode.REPEAT_ALL ->
+                if (queue.size > 1) queue[1] else queue.firstOrNull()
+            com.example.audio.engine.PlaybackRepeatMode.REPEAT_ONE ->
+                queue.firstOrNull()
+            com.example.audio.engine.PlaybackRepeatMode.PLAY_THEN_STOP ->
+                null
+            com.example.audio.engine.PlaybackRepeatMode.REPEAT_OFF ->
+                queue.drop(1).firstOrNull { !playedIds.contains(it.id) }
+        }
+    }.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(5000),
+        initialValue = null
+    )
     val sleepTimerRemainingSec = audioEngine.sleepTimerRemainingSec
     val analogVolumeFraction = audioEngine.analogVolumeFraction
     val analogVolumeDb = audioEngine.analogVolumeDb
@@ -977,6 +1000,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun setSpectrumVisualizerDamping(damping: com.example.audio.engine.SpectrumVisualizerDamping) =
         audioEngine.setSpectrumVisualizerDamping(damping)
     fun toggleSpectrumVisualizerShowPeaks(show: Boolean) = audioEngine.toggleSpectrumVisualizerShowPeaks(show)
+    fun toggleSpectrumColor(enabled: Boolean) = audioEngine.toggleSpectrumColor(enabled)
+    fun toggleAurisSound(enabled: Boolean) = audioEngine.toggleAurisSound(enabled)
 
     fun resetBufferConfiguration() = audioEngine.resetBufferConfiguration()
     fun resetAudioRoutingPreferences() = audioEngine.resetAudioRoutingPreferences()

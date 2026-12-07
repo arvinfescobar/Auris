@@ -702,13 +702,16 @@ class EngineAndDspPersistenceTest {
         composeTestRule.waitForIdle()
 
         composeTestRule.onNodeWithTag("spatial_soundfield_canvas").performScrollTo().assertIsDisplayed()
-        composeTestRule.onNodeWithTag("saf_spatial_enable_switch").performScrollTo().assertIsDisplayed()
-        composeTestRule.onNodeWithTag("spatial_sofa_load_button").performScrollTo().assertIsDisplayed()
-        composeTestRule.onNodeWithTag("saf_head_tracking_switch").performScrollTo().assertIsDisplayed()
-
         composeTestRule.onNodeWithTag("saf_spatial_enable_switch").performScrollTo().performClick()
         composeTestRule.waitForIdle()
         assertTrue(dspState.spatial.safEnabled)
+
+        composeTestRule.onNodeWithTag("spatial_sofa_load_button").assertDoesNotExist()
+        composeTestRule.onNodeWithTag("saf_azimuth_slider").performScrollTo()
+        composeTestRule.onNodeWithTag("saf_mode_sofa").performScrollTo().performClick()
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("spatial_sofa_load_button").performScrollTo().assertIsDisplayed()
+        composeTestRule.onNodeWithTag("saf_head_tracking_switch").assertDoesNotExist()
     }
 
     @Test

@@ -40,8 +40,7 @@ enum class LatencyProfile(val title: String, val frames: Int, val latencyMsAppro
 enum class SpectrumVisualizerStyle(val title: String) {
     REFINED_BARS("Refined Bars"),
     HARMONIC_RIBBON("Harmonic Ribbon"),
-    MIRROR_PULSE("Mirror Pulse"),
-    MONOLITH_DOTS("Monolith Dots")
+    MIRROR_PULSE("Mirror Pulse")
 }
 
 enum class SpectrumVisualizerDamping(val title: String, val attackAlpha: Float, val releaseAlpha: Float) {
@@ -84,6 +83,8 @@ data class AudiophileSettings(
     val spectrumVisualizerStyle: SpectrumVisualizerStyle = SpectrumVisualizerStyle.REFINED_BARS,
     val spectrumVisualizerDamping: SpectrumVisualizerDamping = SpectrumVisualizerDamping.SILK,
     val spectrumVisualizerShowPeaks: Boolean = true,
+    val isSpectrumColorEnabled: Boolean = false,
+    val isAurisSoundEnabled: Boolean = false,
     val isShakeToShuffleEnabled: Boolean = true,
     val shakeSensitivity: ShakeSensitivity = ShakeSensitivity.BALANCED
 )

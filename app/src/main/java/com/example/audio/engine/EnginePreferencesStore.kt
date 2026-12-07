@@ -109,6 +109,8 @@ class EnginePreferencesStore(context: Context) {
                 put("spectrumVisualizerStyle", settings.spectrumVisualizerStyle.name)
                 put("spectrumVisualizerDamping", settings.spectrumVisualizerDamping.name)
                 put("spectrumVisualizerShowPeaks", settings.spectrumVisualizerShowPeaks)
+                put("isSpectrumColorEnabled", settings.isSpectrumColorEnabled)
+                put("isAurisSoundEnabled", settings.isAurisSoundEnabled)
                 put("isShakeToShuffleEnabled", settings.isShakeToShuffleEnabled)
                 put("shakeSensitivity", settings.shakeSensitivity.name)
             }.toString()
@@ -146,6 +148,8 @@ class EnginePreferencesStore(context: Context) {
                     spectrumVisualizerStyle = parseEnum(obj.optString("spectrumVisualizerStyle", defaults.spectrumVisualizerStyle.name), defaults.spectrumVisualizerStyle),
                     spectrumVisualizerDamping = parseEnum(obj.optString("spectrumVisualizerDamping", defaults.spectrumVisualizerDamping.name), defaults.spectrumVisualizerDamping),
                     spectrumVisualizerShowPeaks = obj.optBoolean("spectrumVisualizerShowPeaks", defaults.spectrumVisualizerShowPeaks),
+                    isSpectrumColorEnabled = obj.optBoolean("isSpectrumColorEnabled", defaults.isSpectrumColorEnabled),
+                    isAurisSoundEnabled = obj.optBoolean("isAurisSoundEnabled", defaults.isAurisSoundEnabled),
                     isShakeToShuffleEnabled = obj.optBoolean("isShakeToShuffleEnabled", defaults.isShakeToShuffleEnabled),
                     shakeSensitivity = parseEnum(obj.optString("shakeSensitivity", defaults.shakeSensitivity.name), defaults.shakeSensitivity)
                 )

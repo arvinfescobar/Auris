@@ -73,7 +73,6 @@ import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material.icons.filled.QueueMusic
 import androidx.compose.material.icons.filled.Repeat
 import androidx.compose.material.icons.filled.RepeatOne
 import androidx.compose.material.icons.filled.Shuffle
@@ -148,11 +147,13 @@ import com.example.audio.engine.SpectrumVisualizerStyle
 import com.example.data.art.AurisArtworkImage
 import com.example.data.model.Track
 import com.example.data.model.TrackBookmark
+import com.example.ui.ScreenTab
 import com.example.ui.components.AbLoopDialog
 import com.example.ui.components.AurisAmbientBlurBackdrop
 import com.example.ui.components.GlassmorphicPill
 import com.example.ui.components.GlassmorphicStyle
 import com.example.ui.components.GlassmorphicSurface
+import com.example.ui.components.NextTrackPreviewBar
 import com.example.ui.components.NowPlayingSpectrumVisualizer
 import com.example.ui.components.PlaybackSpeedDialog
 import com.example.ui.components.SleepTimerSheet
@@ -191,10 +192,20 @@ fun NowPlayingScreen(
     spectrumVisualizerStyle: SpectrumVisualizerStyle = SpectrumVisualizerStyle.REFINED_BARS,
     spectrumVisualizerDamping: SpectrumVisualizerDamping = SpectrumVisualizerDamping.SILK,
     spectrumVisualizerShowPeaks: Boolean = true,
+    isSpectrumColorEnabled: Boolean = false,
     onToggleSpectrumVisualizer: (Boolean) -> Unit = {},
     onSelectSpectrumStyle: (SpectrumVisualizerStyle) -> Unit = {},
     onSelectSpectrumDamping: (SpectrumVisualizerDamping) -> Unit = {},
     onToggleSpectrumShowPeaks: (Boolean) -> Unit = {},
+    onToggleSpectrumColor: (Boolean) -> Unit = {},
+    // Next Track Preview, DSP Status Shortcut, Destination Switcher & Auris Sound
+    nextTrack: Track? = null,
+    activeDspSummary: String = "",
+    isAurisSoundEnabled: Boolean = false,
+    isExternalAudioOutputConnected: Boolean = false,
+    onToggleAurisSound: (Boolean) -> Unit = {},
+    onNavigateToAcoustics: () -> Unit = {},
+    onSelectDestination: (ScreenTab) -> Unit = {},
     // Audiophile Playback Features: A/B Loop, Speed with Pitch Lock, Bookmarks, Lyrics
     isLoopActive: Boolean = false,
     loopStartMs: Long? = null,
@@ -377,9 +388,11 @@ fun NowPlayingScreen(
             style = spectrumVisualizerStyle,
             damping = spectrumVisualizerDamping,
             showPeaks = spectrumVisualizerShowPeaks,
+            showColor = isSpectrumColorEnabled,
             onSelectStyle = onSelectSpectrumStyle,
             onSelectDamping = onSelectSpectrumDamping,
             onToggleShowPeaks = onToggleSpectrumShowPeaks,
+            onToggleShowColor = onToggleSpectrumColor,
             onSetEnabled = onToggleSpectrumVisualizer,
             onDismiss = { showSpectrumConfigDialog = false }
         )
@@ -435,7 +448,9 @@ fun NowPlayingScreen(
                             isPlaying = isPlaying,
                             spectrumVisualizerStyle = spectrumVisualizerStyle,
                             spectrumVisualizerDamping = spectrumVisualizerDamping,
-                            spectrumVisualizerShowPeaks = spectrumVisualizerShowPeaks
+                            spectrumVisualizerShowPeaks = spectrumVisualizerShowPeaks,
+                            isSpectrumColorEnabled = isSpectrumColorEnabled,
+                            onArtworkClick = { onSelectDestination(ScreenTab.LIBRARY) }
                         )
                     }
 
@@ -447,30 +462,50 @@ fun NowPlayingScreen(
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.SpaceBetween
                     ) {
-                        NowPlayingTopBar(
-                            hasLyricsAvailable = hasLyricsAvailable,
-                            isSpectrumVisualizerEnabled = isSpectrumVisualizerEnabled,
-                            isLoopActive = isLoopActive,
-                            playbackSpeed = playbackSpeed,
-                            hasBookmarkActivity = hasBookmarkActivity,
-                            sleepTimerRemainingSec = sleepTimerRemainingSec,
-                            isVolumePopupOpen = showVolumePopup,
-                            isClippingDetected = isClippingDetected,
-                            isVolumeAntiClippingGuardEnabled = isVolumeAntiClippingGuardEnabled,
-                            analogVolumeFraction = analogVolumeFraction,
-                            isCompact = isCompactCover,
-                            onOpenLyrics = { showDedicatedLyricsScreen = true },
-                            onToggleSpectrumVisualizer = {
-                                showSpectrumConfigDialog = true
-                            },
-                            onShowAbLoop = { showAbLoopDialog = true },
-                            onShowSpeed = { showSpeedDialog = true },
-                            onShowBookmarks = { showBookmarksSheet = true },
-                            onOpenSleepTimer = { showSleepTimerSheet = true },
-                            onClearSleepTimer = { onSetSleepTimer(null) },
-                            onToggleVolumePopup = { showVolumePopup = !showVolumePopup },
-                            onOpenQueue = onOpenQueue
-                        )
+                        Column(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalAlignment = Alignment.CenterHorizontally
+                        ) {
+                            if (activeDspSummary.isNotBlank()) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(bottom = 4.dp),
+                                    horizontalArrangement = Arrangement.End
+                                ) {
+                                    NowPlayingDspStatusButton(
+                                        activeDspSummary = activeDspSummary,
+                                        onClick = onNavigateToAcoustics
+                                    )
+                                }
+                            }
+                            NowPlayingTopBar(
+                                hasLyricsAvailable = hasLyricsAvailable,
+                                isSpectrumVisualizerEnabled = isSpectrumVisualizerEnabled,
+                                isLoopActive = isLoopActive,
+                                playbackSpeed = playbackSpeed,
+                                hasBookmarkActivity = hasBookmarkActivity,
+                                sleepTimerRemainingSec = sleepTimerRemainingSec,
+                                isVolumePopupOpen = showVolumePopup,
+                                isClippingDetected = isClippingDetected,
+                                isVolumeAntiClippingGuardEnabled = isVolumeAntiClippingGuardEnabled,
+                                analogVolumeFraction = analogVolumeFraction,
+                                isExternalAudioOutputConnected = isExternalAudioOutputConnected,
+                                isAurisSoundEnabled = isAurisSoundEnabled,
+                                isCompact = isCompactCover,
+                                onOpenLyrics = { showDedicatedLyricsScreen = true },
+                                onToggleSpectrumVisualizer = {
+                                    showSpectrumConfigDialog = true
+                                },
+                                onShowAbLoop = { showAbLoopDialog = true },
+                                onShowSpeed = { showSpeedDialog = true },
+                                onShowBookmarks = { showBookmarksSheet = true },
+                                onOpenSleepTimer = { showSleepTimerSheet = true },
+                                onClearSleepTimer = { onSetSleepTimer(null) },
+                                onToggleVolumePopup = { showVolumePopup = !showVolumePopup },
+                                onToggleAurisSound = { onToggleAurisSound(!isAurisSoundEnabled) }
+                            )
+                        }
 
                         NowPlayingStatusBanner(
                             bookmarkPlaybackState = bookmarkPlaybackState,
@@ -506,6 +541,13 @@ fun NowPlayingScreen(
                             onSetLoopB = onSetLoopB,
                             onClearLoop = onClearLoop
                         )
+
+                        NextTrackPreviewBar(
+                            nextTrack = nextTrack,
+                            rawArtworkEnabled = rawArtworkEnabled,
+                            isCompact = isCompactCover,
+                            onClick = onOpenQueue
+                        )
                     }
                 }
             } else {
@@ -516,88 +558,123 @@ fun NowPlayingScreen(
                 }
 
                 Column(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .verticalScroll(rememberScrollState())
-                        .padding(horizontal = horizontalPad, vertical = verticalPad),
+                    modifier = Modifier.fillMaxSize(),
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
-                    NowPlayingTopBar(
-                        hasLyricsAvailable = hasLyricsAvailable,
-                        isSpectrumVisualizerEnabled = isSpectrumVisualizerEnabled,
-                        isLoopActive = isLoopActive,
-                        playbackSpeed = playbackSpeed,
-                        hasBookmarkActivity = hasBookmarkActivity,
-                        sleepTimerRemainingSec = sleepTimerRemainingSec,
-                        isVolumePopupOpen = showVolumePopup,
-                        isClippingDetected = isClippingDetected,
-                        isVolumeAntiClippingGuardEnabled = isVolumeAntiClippingGuardEnabled,
-                        analogVolumeFraction = analogVolumeFraction,
-                        isCompact = isCompactCover,
-                        onOpenLyrics = { showDedicatedLyricsScreen = true },
-                        onToggleSpectrumVisualizer = {
-                            showSpectrumConfigDialog = true
-                        },
-                        onShowAbLoop = { showAbLoopDialog = true },
-                        onShowSpeed = { showSpeedDialog = true },
-                        onShowBookmarks = { showBookmarksSheet = true },
-                        onOpenSleepTimer = { showSleepTimerSheet = true },
-                        onClearSleepTimer = { onSetSleepTimer(null) },
-                        onToggleVolumePopup = { showVolumePopup = !showVolumePopup },
-                        onOpenQueue = onOpenQueue
-                    )
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxWidth()
+                            .verticalScroll(rememberScrollState())
+                            .padding(horizontal = horizontalPad, vertical = verticalPad),
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        if (activeDspSummary.isNotBlank()) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .widthIn(max = 580.dp)
+                                    .padding(bottom = if (isCompactCover) 2.dp else 4.dp),
+                                horizontalArrangement = Arrangement.End
+                            ) {
+                                NowPlayingDspStatusButton(
+                                    activeDspSummary = activeDspSummary,
+                                    onClick = onNavigateToAcoustics
+                                )
+                            }
+                        }
 
-                    NowPlayingStatusBanner(
-                        bookmarkPlaybackState = bookmarkPlaybackState,
-                        onBookmarksClick = { showBookmarksSheet = true }
-                    )
+                        NowPlayingTopBar(
+                            hasLyricsAvailable = hasLyricsAvailable,
+                            isSpectrumVisualizerEnabled = isSpectrumVisualizerEnabled,
+                            isLoopActive = isLoopActive,
+                            playbackSpeed = playbackSpeed,
+                            hasBookmarkActivity = hasBookmarkActivity,
+                            sleepTimerRemainingSec = sleepTimerRemainingSec,
+                            isVolumePopupOpen = showVolumePopup,
+                            isClippingDetected = isClippingDetected,
+                            isVolumeAntiClippingGuardEnabled = isVolumeAntiClippingGuardEnabled,
+                            analogVolumeFraction = analogVolumeFraction,
+                            isExternalAudioOutputConnected = isExternalAudioOutputConnected,
+                            isAurisSoundEnabled = isAurisSoundEnabled,
+                            isCompact = isCompactCover,
+                            onOpenLyrics = { showDedicatedLyricsScreen = true },
+                            onToggleSpectrumVisualizer = {
+                                showSpectrumConfigDialog = true
+                            },
+                            onShowAbLoop = { showAbLoopDialog = true },
+                            onShowSpeed = { showSpeedDialog = true },
+                            onShowBookmarks = { showBookmarksSheet = true },
+                            onOpenSleepTimer = { showSleepTimerSheet = true },
+                            onClearSleepTimer = { onSetSleepTimer(null) },
+                            onToggleVolumePopup = { showVolumePopup = !showVolumePopup },
+                            onToggleAurisSound = { onToggleAurisSound(!isAurisSoundEnabled) }
+                        )
 
-                    NowPlayingArtworkCard(
-                        currentTrack = currentTrack,
+                        NowPlayingStatusBanner(
+                            bookmarkPlaybackState = bookmarkPlaybackState,
+                            onBookmarksClick = { showBookmarksSheet = true }
+                        )
+
+                        NowPlayingArtworkCard(
+                            currentTrack = currentTrack,
+                            rawArtworkEnabled = rawArtworkEnabled,
+                            artworkSizeDp = portraitArtSize,
+                            isCompact = isCompactCover,
+                            isSpectrumVisualizerEnabled = isSpectrumVisualizerEnabled,
+                            spectrumBands = spectrumBands,
+                            isPlaying = isPlaying,
+                            spectrumVisualizerStyle = spectrumVisualizerStyle,
+                            spectrumVisualizerDamping = spectrumVisualizerDamping,
+                            spectrumVisualizerShowPeaks = spectrumVisualizerShowPeaks,
+                            isSpectrumColorEnabled = isSpectrumColorEnabled,
+                            onArtworkClick = { onSelectDestination(ScreenTab.LIBRARY) }
+                        )
+
+                        Spacer(modifier = Modifier.height(if (isCompactCover) 8.dp else 12.dp))
+
+                        NowPlayingMetadataSection(
+                            currentTrack = currentTrack,
+                            isCompact = isCompactCover,
+                            onShowTrackInfo = { showTrackInfoSheet = true }
+                        )
+
+                        Spacer(modifier = Modifier.height(if (isCompactCover) 6.dp else 10.dp))
+
+                        NowPlayingOpenTransportDeck(
+                            trackKey = currentTrack?.id,
+                            isPlaying = isPlaying,
+                            positionMs = positionMs,
+                            durationMs = durationMs,
+                            repeatMode = repeatMode,
+                            isShuffle = isShuffle,
+                            isLoopActive = isLoopActive,
+                            loopStartMs = loopStartMs,
+                            loopEndMs = loopEndMs,
+                            isCompact = isCompactCover,
+                            onSeek = onSeek,
+                            onToggleShuffle = onToggleShuffle,
+                            onSkipPrevious = onSkipPrevious,
+                            onTogglePlayPause = onTogglePlayPause,
+                            onSkipNext = onSkipNext,
+                            onCycleRepeatMode = onCycleRepeatMode,
+                            onSetLoopA = onSetLoopA,
+                            onSetLoopB = onSetLoopB,
+                            onClearLoop = onClearLoop
+                        )
+
+                        Spacer(modifier = Modifier.height(if (isCompactCover) 4.dp else 6.dp))
+                    }
+
+                    NextTrackPreviewBar(
+                        nextTrack = nextTrack,
                         rawArtworkEnabled = rawArtworkEnabled,
-                        artworkSizeDp = portraitArtSize,
                         isCompact = isCompactCover,
-                        isSpectrumVisualizerEnabled = isSpectrumVisualizerEnabled,
-                        spectrumBands = spectrumBands,
-                        isPlaying = isPlaying,
-                        spectrumVisualizerStyle = spectrumVisualizerStyle,
-                        spectrumVisualizerDamping = spectrumVisualizerDamping,
-                        spectrumVisualizerShowPeaks = spectrumVisualizerShowPeaks
+                        onClick = onOpenQueue,
+                        modifier = Modifier
+                            .widthIn(max = 580.dp)
+                            .padding(horizontal = horizontalPad)
                     )
-
-                    Spacer(modifier = Modifier.height(if (isCompactCover) 8.dp else 12.dp))
-
-                    NowPlayingMetadataSection(
-                        currentTrack = currentTrack,
-                        isCompact = isCompactCover,
-                        onShowTrackInfo = { showTrackInfoSheet = true }
-                    )
-
-                    Spacer(modifier = Modifier.height(if (isCompactCover) 6.dp else 10.dp))
-
-                    NowPlayingOpenTransportDeck(
-                        trackKey = currentTrack?.id,
-                        isPlaying = isPlaying,
-                        positionMs = positionMs,
-                        durationMs = durationMs,
-                        repeatMode = repeatMode,
-                        isShuffle = isShuffle,
-                        isLoopActive = isLoopActive,
-                        loopStartMs = loopStartMs,
-                        loopEndMs = loopEndMs,
-                        isCompact = isCompactCover,
-                        onSeek = onSeek,
-                        onToggleShuffle = onToggleShuffle,
-                        onSkipPrevious = onSkipPrevious,
-                        onTogglePlayPause = onTogglePlayPause,
-                        onSkipNext = onSkipNext,
-                        onCycleRepeatMode = onCycleRepeatMode,
-                        onSetLoopA = onSetLoopA,
-                        onSetLoopB = onSetLoopB,
-                        onClearLoop = onClearLoop
-                    )
-
-                    Spacer(modifier = Modifier.height(if (isCompactCover) 6.dp else 10.dp))
                 }
             }
 
@@ -664,6 +741,7 @@ fun NowPlayingScreen(
                         }
                 )
 
+                var showLyricsSyncControls by remember(currentTrack?.id) { mutableStateOf(false) }
                 Column(
                     modifier = Modifier
                         .fillMaxSize()
@@ -673,7 +751,7 @@ fun NowPlayingScreen(
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
+                        verticalAlignment = Alignment.Top
                     ) {
                         Column(
                             modifier = Modifier
@@ -709,6 +787,32 @@ fun NowPlayingScreen(
                                     .basicMarquee()
                                     .testTag("lyrics_header_artist")
                             )
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                modifier = Modifier
+                                    .padding(top = 2.dp)
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .clickable { showLyricsSyncControls = !showLyricsSyncControls }
+                                    .padding(horizontal = 4.dp, vertical = 2.dp)
+                                    .testTag("lyrics_sync_toggle_button")
+                            ) {
+                                Icon(
+                                    painter = painterResource(R.drawable.ic_lyrics_sync_chevron),
+                                    contentDescription = if (showLyricsSyncControls) "Hide Sync Controls" else "Show Sync Controls",
+                                    tint = palette.textSecondary,
+                                    modifier = Modifier
+                                        .size(14.dp)
+                                        .rotate(if (showLyricsSyncControls) 180f else 0f)
+                                )
+                                Text(
+                                    text = "Sync",
+                                    color = palette.textSecondary,
+                                    fontSize = 10.5.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    fontFamily = PlusJakartaSans
+                                )
+                            }
                         }
 
                         // Direct Lyrics Font Size Controls (A- / size / A+) + Close button
@@ -792,155 +896,157 @@ fun NowPlayingScreen(
                         }
                     }
 
-                    Spacer(modifier = Modifier.height(6.dp))
-
-                    // Auto MMAP Exclusive Sync + Manual Delay Controls Bar
+                    // Collapsible Auto MMAP Exclusive Sync + Manual Delay Controls Bar (hidden by default)
                     val isAutoSynced = lyricsList.any { it.timeMs >= 0L }
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .aurisGlassPanel(shape = RoundedCornerShape(14.dp), borderWidth = 0.75.dp)
-                            .padding(horizontal = 10.dp, vertical = 6.dp),
-                        verticalArrangement = Arrangement.spacedBy(4.dp)
-                    ) {
-                        FlowRow(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                    AnimatedVisibility(visible = showLyricsSyncControls) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(top = 6.dp)
+                                .aurisGlassPanel(shape = RoundedCornerShape(14.dp), borderWidth = 0.75.dp)
+                                .padding(horizontal = 10.dp, vertical = 6.dp)
+                                .testTag("lyrics_sync_controls_panel"),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
-                            // Auto Sync status pill
-                            Box(
-                                modifier = Modifier
-                                    .aurisGlassPanel(
-                                        shape = RoundedCornerShape(100.dp),
-                                        tintColor = if (isAutoSynced) palette.bitPerfectEmerald else palette.secondarySurface,
-                                        tintAlpha = if (isAutoSynced) 0.14f else (if (palette.isDark) 0.62f else 0.72f),
-                                        accentColor = if (isAutoSynced) palette.bitPerfectEmerald else palette.electricCyan,
-                                        borderColor = if (isAutoSynced) palette.bitPerfectEmerald.copy(alpha = 0.45f) else palette.glassBorder,
-                                        borderWidth = 0.75.dp
-                                    )
-                                    .padding(horizontal = 8.dp, vertical = 4.dp)
+                            FlowRow(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                // Auto Sync status pill
+                                Box(
+                                    modifier = Modifier
+                                        .aurisGlassPanel(
+                                            shape = RoundedCornerShape(100.dp),
+                                            tintColor = if (isAutoSynced) palette.bitPerfectEmerald else palette.secondarySurface,
+                                            tintAlpha = if (isAutoSynced) 0.14f else (if (palette.isDark) 0.62f else 0.72f),
+                                            accentColor = if (isAutoSynced) palette.bitPerfectEmerald else palette.electricCyan,
+                                            borderColor = if (isAutoSynced) palette.bitPerfectEmerald.copy(alpha = 0.45f) else palette.glassBorder,
+                                            borderWidth = 0.75.dp
+                                        )
+                                        .padding(horizontal = 8.dp, vertical = 4.dp)
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(5.dp)
+                                                .clip(CircleShape)
+                                                .background(if (isAutoSynced) palette.bitPerfectEmerald else palette.electricCyan)
+                                        )
+                                        Text(
+                                            text = if (isAutoSynced) "LRC Synced" else "Plain Text",
+                                            color = if (isAutoSynced) palette.bitPerfectEmerald else palette.textSecondary,
+                                            fontSize = 10.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            fontFamily = PlusJakartaSans
+                                        )
+                                    }
+                                }
+
+                                // Auto MMAP Sync + Manual Delay Stepper Controls
+                                FlowRow(
+                                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                    verticalArrangement = Arrangement.spacedBy(4.dp)
                                 ) {
                                     Box(
                                         modifier = Modifier
-                                            .size(5.dp)
-                                            .clip(CircleShape)
-                                            .background(if (isAutoSynced) palette.bitPerfectEmerald else palette.electricCyan)
-                                    )
-                                    Text(
-                                        text = if (isAutoSynced) "LRC Synced" else "Plain Text",
-                                        color = if (isAutoSynced) palette.bitPerfectEmerald else palette.textSecondary,
-                                        fontSize = 10.sp,
-                                        fontWeight = FontWeight.SemiBold,
-                                        fontFamily = PlusJakartaSans
-                                    )
-                                }
-                            }
-
-                            // Auto MMAP Sync + Manual Delay Stepper Controls
-                            FlowRow(
-                                horizontalArrangement = Arrangement.spacedBy(5.dp),
-                                verticalArrangement = Arrangement.spacedBy(4.dp)
-                            ) {
-                                Box(
-                                    modifier = Modifier
-                                        .defaultMinSize(minHeight = 32.dp)
-                                        .aurisGlassPanel(
-                                            shape = RoundedCornerShape(100.dp),
-                                            tintColor = if (lyricsAutoMmapSyncEnabled) palette.electricCyan else palette.secondarySurface,
-                                            tintAlpha = if (lyricsAutoMmapSyncEnabled) 0.16f else (if (palette.isDark) 0.62f else 0.72f),
-                                            borderColor = if (lyricsAutoMmapSyncEnabled) palette.electricCyan else palette.glassBorder,
-                                            borderWidth = 0.75.dp
+                                            .defaultMinSize(minHeight = 32.dp)
+                                            .aurisGlassPanel(
+                                                shape = RoundedCornerShape(100.dp),
+                                                tintColor = if (lyricsAutoMmapSyncEnabled) palette.electricCyan else palette.secondarySurface,
+                                                tintAlpha = if (lyricsAutoMmapSyncEnabled) 0.16f else (if (palette.isDark) 0.62f else 0.72f),
+                                                borderColor = if (lyricsAutoMmapSyncEnabled) palette.electricCyan else palette.glassBorder,
+                                                borderWidth = 0.75.dp
+                                            )
+                                            .clickable { onToggleLyricsAutoMmapSync(!lyricsAutoMmapSyncEnabled) }
+                                            .padding(horizontal = 9.dp, vertical = 4.dp)
+                                            .testTag("lyrics_auto_mmap_sync_button"),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        val mmapLabel = if (lyricsAutoMmapSyncEnabled) {
+                                            if (signalPath.isMmapExclusiveVerified) "Auto MMAP (-${autoMmapLatencyCompMs}ms)"
+                                            else "Auto MMAP On"
+                                        } else {
+                                            "Manual Sync"
+                                        }
+                                        Text(
+                                            text = mmapLabel,
+                                            color = if (lyricsAutoMmapSyncEnabled) palette.electricCyan else palette.textSecondary,
+                                            fontSize = 10.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            fontFamily = PlusJakartaSans
                                         )
-                                        .clickable { onToggleLyricsAutoMmapSync(!lyricsAutoMmapSyncEnabled) }
-                                        .padding(horizontal = 9.dp, vertical = 4.dp)
-                                        .testTag("lyrics_auto_mmap_sync_button"),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    val mmapLabel = if (lyricsAutoMmapSyncEnabled) {
-                                        if (signalPath.isMmapExclusiveVerified) "Auto MMAP (-${autoMmapLatencyCompMs}ms)"
-                                        else "Auto MMAP On"
-                                    } else {
-                                        "Manual Sync"
                                     }
-                                    Text(
-                                        text = mmapLabel,
-                                        color = if (lyricsAutoMmapSyncEnabled) palette.electricCyan else palette.textSecondary,
-                                        fontSize = 10.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        fontFamily = PlusJakartaSans
-                                    )
-                                }
 
-                                Box(
-                                    modifier = Modifier
-                                        .defaultMinSize(minHeight = 32.dp)
-                                        .aurisGlassPanel(
-                                            shape = RoundedCornerShape(8.dp),
-                                            tintColor = palette.interactiveSurface,
-                                            tintAlpha = if (palette.isDark) 0.68f else 0.76f
-                                        )
-                                        .clickable { onAdjustLyricsOffsetMs(-50L) }
-                                        .padding(horizontal = 8.dp, vertical = 4.dp)
-                                        .testTag("lyrics_delay_minus_button"),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Text("-50ms", color = palette.textPrimary, fontSize = 10.sp, fontWeight = FontWeight.Bold, fontFamily = PlusJakartaSans)
-                                }
+                                    Box(
+                                        modifier = Modifier
+                                            .defaultMinSize(minHeight = 32.dp)
+                                            .aurisGlassPanel(
+                                                shape = RoundedCornerShape(8.dp),
+                                                tintColor = palette.interactiveSurface,
+                                                tintAlpha = if (palette.isDark) 0.68f else 0.76f
+                                            )
+                                            .clickable { onAdjustLyricsOffsetMs(-50L) }
+                                            .padding(horizontal = 8.dp, vertical = 4.dp)
+                                            .testTag("lyrics_delay_minus_button"),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Text("-50ms", color = palette.textPrimary, fontSize = 10.sp, fontWeight = FontWeight.Bold, fontFamily = PlusJakartaSans)
+                                    }
 
-                                Box(
-                                    modifier = Modifier
-                                        .defaultMinSize(minHeight = 32.dp)
-                                        .aurisGlassPanel(
-                                            shape = RoundedCornerShape(8.dp),
-                                            tintColor = palette.secondarySurface,
-                                            tintAlpha = if (palette.isDark) 0.62f else 0.72f,
-                                            borderWidth = 0.75.dp
+                                    Box(
+                                        modifier = Modifier
+                                            .defaultMinSize(minHeight = 32.dp)
+                                            .aurisGlassPanel(
+                                                shape = RoundedCornerShape(8.dp),
+                                                tintColor = palette.secondarySurface,
+                                                tintAlpha = if (palette.isDark) 0.62f else 0.72f,
+                                                borderWidth = 0.75.dp
+                                            )
+                                            .clickable { onResetLyricsOffset() }
+                                            .padding(horizontal = 8.dp, vertical = 4.dp)
+                                            .testTag("lyrics_delay_reset_button"),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        val sign = if (lyricsManualOffsetMs >= 0L) "+" else ""
+                                        Text(
+                                            text = "${sign}${lyricsManualOffsetMs}ms",
+                                            color = if (lyricsManualOffsetMs == 0L) palette.textSecondary else palette.tubeAmber,
+                                            fontSize = 10.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            fontFamily = PlusJakartaSans
                                         )
-                                        .clickable { onResetLyricsOffset() }
-                                        .padding(horizontal = 8.dp, vertical = 4.dp)
-                                        .testTag("lyrics_delay_reset_button"),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    val sign = if (lyricsManualOffsetMs >= 0L) "+" else ""
-                                    Text(
-                                        text = "${sign}${lyricsManualOffsetMs}ms",
-                                        color = if (lyricsManualOffsetMs == 0L) palette.textSecondary else palette.tubeAmber,
-                                        fontSize = 10.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        fontFamily = PlusJakartaSans
-                                    )
-                                }
+                                    }
 
-                                Box(
-                                    modifier = Modifier
-                                        .defaultMinSize(minHeight = 32.dp)
-                                        .aurisGlassPanel(
-                                            shape = RoundedCornerShape(8.dp),
-                                            tintColor = palette.interactiveSurface,
-                                            tintAlpha = if (palette.isDark) 0.68f else 0.76f
-                                        )
-                                        .clickable { onAdjustLyricsOffsetMs(50L) }
-                                        .padding(horizontal = 8.dp, vertical = 4.dp)
-                                        .testTag("lyrics_delay_plus_button"),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Text("+50ms", color = palette.textPrimary, fontSize = 10.sp, fontWeight = FontWeight.Bold, fontFamily = PlusJakartaSans)
+                                    Box(
+                                        modifier = Modifier
+                                            .defaultMinSize(minHeight = 32.dp)
+                                            .aurisGlassPanel(
+                                                shape = RoundedCornerShape(8.dp),
+                                                tintColor = palette.interactiveSurface,
+                                                tintAlpha = if (palette.isDark) 0.68f else 0.76f
+                                            )
+                                            .clickable { onAdjustLyricsOffsetMs(50L) }
+                                            .padding(horizontal = 8.dp, vertical = 4.dp)
+                                            .testTag("lyrics_delay_plus_button"),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Text("+50ms", color = palette.textPrimary, fontSize = 10.sp, fontWeight = FontWeight.Bold, fontFamily = PlusJakartaSans)
+                                    }
                                 }
                             }
-                        }
 
-                        Text(
-                            text = "Use Auto MMAP Sync or manual delay (-/+ ms, tap offset to reset) whenever lyrics fall ahead of or behind audio playback due to output latency or buffer size changes.",
-                            color = palette.textTertiary,
-                            fontSize = 10.sp,
-                            lineHeight = 13.5.sp,
-                            fontFamily = PlusJakartaSans
-                        )
+                            Text(
+                                text = "Use Auto MMAP Sync or manual delay (-/+ ms, tap offset to reset) whenever lyrics fall ahead of or behind audio playback due to output latency or buffer size changes.",
+                                color = palette.textTertiary,
+                                fontSize = 10.sp,
+                                lineHeight = 13.5.sp,
+                                fontFamily = PlusJakartaSans
+                            )
+                        }
                     }
 
                     Spacer(modifier = Modifier.height(8.dp))
@@ -1151,6 +1257,8 @@ private fun NowPlayingTopBar(
     isClippingDetected: Boolean,
     isVolumeAntiClippingGuardEnabled: Boolean,
     analogVolumeFraction: Float,
+    isExternalAudioOutputConnected: Boolean,
+    isAurisSoundEnabled: Boolean,
     isCompact: Boolean,
     onOpenLyrics: () -> Unit,
     onToggleSpectrumVisualizer: () -> Unit,
@@ -1160,7 +1268,7 @@ private fun NowPlayingTopBar(
     onOpenSleepTimer: () -> Unit,
     onClearSleepTimer: () -> Unit,
     onToggleVolumePopup: () -> Unit,
-    onOpenQueue: () -> Unit
+    onToggleAurisSound: () -> Unit
 ) {
     val palette = AurisColors
     FlowRow(
@@ -1417,20 +1525,23 @@ private fun NowPlayingTopBar(
             }
         }
 
-        // 8. Queue
-        IconButton(
-            onClick = onOpenQueue,
-            modifier = Modifier
-                .align(Alignment.CenterVertically)
-                .size(if (isCompact) 32.dp else 36.dp)
-                .testTag("now_playing_queue_button")
-        ) {
-            Icon(
-                imageVector = Icons.Default.QueueMusic,
-                contentDescription = "Queue",
-                tint = palette.textSecondary,
-                modifier = Modifier.size(18.dp)
-            )
+        // 8. Auris Sound (appears strictly beside Volume when external audio output is connected)
+        if (isExternalAudioOutputConnected) {
+            IconButton(
+                onClick = onToggleAurisSound,
+                modifier = Modifier
+                    .align(Alignment.CenterVertically)
+                    .minimumInteractiveComponentSize()
+                    .size(if (isCompact) 32.dp else 36.dp)
+                    .testTag("now_playing_auris_sound_button")
+            ) {
+                Icon(
+                    painter = painterResource(R.drawable.ic_auris_sound),
+                    contentDescription = "Auris Sound",
+                    tint = if (isAurisSoundEnabled) palette.electricCyan else palette.textSecondary,
+                    modifier = Modifier.size(18.dp)
+                )
+            }
         }
     }
 }
@@ -1480,6 +1591,51 @@ private fun NowPlayingStatusBanner(
 }
 
 @Composable
+private fun NowPlayingDspStatusButton(
+    activeDspSummary: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val palette = AurisColors
+    Box(
+        modifier = modifier
+            .defaultMinSize(minHeight = 32.dp)
+            .aurisGlassPanel(
+                shape = RoundedCornerShape(100.dp),
+                tintColor = palette.secondarySurface,
+                tintAlpha = if (palette.isDark) 0.62f else 0.76f,
+                borderColor = palette.electricCyan.copy(alpha = 0.36f),
+                borderWidth = 0.75.dp
+            )
+            .clickable(onClick = onClick)
+            .padding(horizontal = 10.dp, vertical = 4.dp)
+            .testTag("now_playing_dsp_status_button"),
+        contentAlignment = Alignment.Center
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(5.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(5.dp)
+                    .clip(CircleShape)
+                    .background(palette.electricCyan)
+            )
+            Text(
+                text = "DSP • $activeDspSummary",
+                color = palette.textPrimary,
+                fontSize = 10.sp,
+                fontWeight = FontWeight.SemiBold,
+                fontFamily = PlusJakartaSans,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+    }
+}
+
+@Composable
 private fun NowPlayingArtworkCard(
     currentTrack: Track?,
     rawArtworkEnabled: Boolean,
@@ -1490,7 +1646,9 @@ private fun NowPlayingArtworkCard(
     isPlaying: Boolean = false,
     spectrumVisualizerStyle: SpectrumVisualizerStyle = SpectrumVisualizerStyle.REFINED_BARS,
     spectrumVisualizerDamping: SpectrumVisualizerDamping = SpectrumVisualizerDamping.SILK,
-    spectrumVisualizerShowPeaks: Boolean = true
+    spectrumVisualizerShowPeaks: Boolean = true,
+    isSpectrumColorEnabled: Boolean = false,
+    onArtworkClick: () -> Unit = {}
 ) {
     val palette = AurisColors
     val artCorner = if (isCompact) 18.dp else 24.dp
@@ -1513,7 +1671,8 @@ private fun NowPlayingArtworkCard(
             )
             .clip(RoundedCornerShape(artCorner))
             .background(palette.elevatedSurface)
-            .border(1.dp, palette.glassBorder, RoundedCornerShape(artCorner)),
+            .border(1.dp, palette.glassBorder, RoundedCornerShape(artCorner))
+            .testTag("now_playing_album_art"),
         contentAlignment = Alignment.Center
     ) {
         AurisArtworkImage(
@@ -1526,8 +1685,7 @@ private fun NowPlayingArtworkCard(
             contentScale = ContentScale.Crop,
             modifier = Modifier
                 .fillMaxSize()
-                .alpha(artworkOpacity)
-                .testTag("now_playing_album_art"),
+                .alpha(artworkOpacity),
             placeholder = {
                 Box(
                     modifier = Modifier
@@ -1536,12 +1694,13 @@ private fun NowPlayingArtworkCard(
                             Brush.radialGradient(
                                 colors = listOf(palette.interactiveSurface, palette.darkBackground)
                             )
-                        ),
+                        )
+                        .testTag("now_playing_artwork_placeholder"),
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
                         imageVector = Icons.Default.MusicNote,
-                        contentDescription = null,
+                        contentDescription = "Open Navigation",
                         tint = palette.electricCyan,
                         modifier = Modifier.size(if (isCompact) 44.dp else 72.dp)
                     )
@@ -1571,10 +1730,21 @@ private fun NowPlayingArtworkCard(
                 style = spectrumVisualizerStyle,
                 damping = spectrumVisualizerDamping,
                 showPeaks = spectrumVisualizerShowPeaks,
+                showColor = isSpectrumColorEnabled,
                 isCompact = isCompact,
                 modifier = Modifier.fillMaxSize()
             )
         }
+
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .clickable(
+                    onClickLabel = "Open navigation",
+                    onClick = onArtworkClick
+                )
+                .testTag("now_playing_artwork_nav_trigger")
+        )
     }
 }
 
@@ -1594,7 +1764,8 @@ private fun NowPlayingMetadataSection(
         Text(
             text = currentTrack?.title ?: "No Active Track",
             color = palette.textPrimary,
-            fontSize = if (isCompact) 16.sp else 19.5.sp,
+            fontSize = if (isCompact) 19.sp else 24.sp,
+            lineHeight = if (isCompact) 23.sp else 29.sp,
             fontWeight = FontWeight.Bold,
             fontFamily = PlusJakartaSans,
             maxLines = 2,

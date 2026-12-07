@@ -42,6 +42,7 @@ import androidx.compose.material.icons.filled.Code
 import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.MenuBook
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -72,6 +73,7 @@ import com.example.ui.theme.PlusJakartaSans
 
 sealed class InfoSheetType {
     object About : InfoSheetType()
+    object Glossary : InfoSheetType()
     object Privacy : InfoSheetType()
     object Licenses : InfoSheetType()
     object Documentation : InfoSheetType()
@@ -144,7 +146,18 @@ fun InformationAndSupportSection(
                     icon = Icons.Default.Info,
                     title = "About Auris",
                     subtitle = "App identity, version, USB DAC & hybrid scanner architecture",
-                    onClick = { activeSheet = InfoSheetType.About }
+                    onClick = { activeSheet = InfoSheetType.About },
+                    testTag = "info_about_row"
+                )
+
+                HorizontalDivider(color = palette.glassBorder)
+
+                InfoItemRow(
+                    icon = Icons.Default.MenuBook,
+                    title = "Audio Engineering Glossary",
+                    subtitle = "Searchable A–E reference for Auris audio engine, PCM & DSP terms",
+                    onClick = { activeSheet = InfoSheetType.Glossary },
+                    testTag = "info_glossary_row"
                 )
 
                 HorizontalDivider(color = palette.glassBorder)
@@ -153,7 +166,8 @@ fun InformationAndSupportSection(
                     icon = Icons.Default.Lock,
                     title = "Privacy Policy",
                     subtitle = "Zero telemetry, MediaStore/SAF, UAC inspection & gyroscope",
-                    onClick = { activeSheet = InfoSheetType.Privacy }
+                    onClick = { activeSheet = InfoSheetType.Privacy },
+                    testTag = "info_privacy_row"
                 )
 
                 HorizontalDivider(color = palette.glassBorder)
@@ -162,7 +176,8 @@ fun InformationAndSupportSection(
                     icon = Icons.Default.Code,
                     title = "Open-Source Licenses",
                     subtitle = "AndroidX, Compose, Room, SAF v1.3.4, Eigen, libmysofa & KissFFT",
-                    onClick = { activeSheet = InfoSheetType.Licenses }
+                    onClick = { activeSheet = InfoSheetType.Licenses },
+                    testTag = "info_licenses_row"
                 )
 
                 HorizontalDivider(color = palette.glassBorder)
@@ -181,17 +196,24 @@ fun InformationAndSupportSection(
                     icon = Icons.AutoMirrored.Filled.Help,
                     title = "Contact Developer",
                     subtitle = "Direct Support and Bug Reporting",
-                    onClick = { activeSheet = InfoSheetType.ContactSupport }
+                    onClick = { activeSheet = InfoSheetType.ContactSupport },
+                    testTag = "info_contact_row"
                 )
             }
         }
     }
 
-    activeSheet?.let { sheet ->
-        InfoDetailBottomSheet(
-            sheetType = sheet,
-            onDismiss = { activeSheet = null }
-        )
+    when (val sheet = activeSheet) {
+        InfoSheetType.Glossary -> {
+            AudioEngineeringGlossarySheet(onDismiss = { activeSheet = null })
+        }
+        null -> Unit
+        else -> {
+            InfoDetailBottomSheet(
+                sheetType = sheet,
+                onDismiss = { activeSheet = null }
+            )
+        }
     }
 }
 
@@ -286,6 +308,7 @@ private fun InfoDetailBottomSheet(
                 Text(
                     text = when (sheetType) {
                         InfoSheetType.About -> "ABOUT AURIS"
+                        InfoSheetType.Glossary -> "AUDIO ENGINEERING GLOSSARY"
                         InfoSheetType.Privacy -> "PRIVACY POLICY"
                         InfoSheetType.Licenses -> "OPEN-SOURCE LICENSES"
                         InfoSheetType.Documentation -> "REFERENCES & DOCUMENTATION"
@@ -307,6 +330,7 @@ private fun InfoDetailBottomSheet(
             HorizontalDivider(color = palette.glassBorder, modifier = Modifier.padding(vertical = 10.dp))
 
             when (sheetType) {
+                InfoSheetType.Glossary -> Unit
                 InfoSheetType.About -> {
                     InfoParagraphTitle("Application Overview")
                     InfoDetailRow("Application", "Auris")

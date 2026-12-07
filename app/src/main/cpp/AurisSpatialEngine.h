@@ -15,7 +15,8 @@ enum SpatialModeId : int32_t {
     SPATIAL_MODE_SURROUND = 2,
     SPATIAL_MODE_AMBISONICS = 3,
     SPATIAL_MODE_ROOM_ACOUSTICS = 4,
-    SPATIAL_MODE_HEAD_TRACKING = 5
+    SPATIAL_MODE_HEAD_TRACKING = 5,
+    SPATIAL_MODE_SOFA = 6
 };
 
 enum VirtualSpeakerLayoutId : int32_t {

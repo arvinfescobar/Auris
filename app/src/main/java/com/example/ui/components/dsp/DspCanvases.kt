@@ -1162,20 +1162,28 @@ fun SpatialSoundfieldCanvas(
                         drawCircle(nodeColor, radius = 6.dp.toPx(), center = lPos)
                         drawCircle(secondaryNodeColor, radius = 6.dp.toPx(), center = rPos)
                     }
+                    SafSpatialMode.SOFA -> {
+                        val lPos = polarToCanvas(-30f, 0.72f)
+                        val rPos = polarToCanvas(30f, 0.72f)
+                        drawLine(nodeColor.copy(alpha = 0.55f), Offset(cx, cy), lPos, 1.8.dp.toPx())
+                        drawLine(secondaryNodeColor.copy(alpha = 0.55f), Offset(cx, cy), rPos, 1.8.dp.toPx())
+                        drawCircle(nodeColor, radius = 6.5.dp.toPx(), center = lPos)
+                        drawCircle(secondaryNodeColor, radius = 6.5.dp.toPx(), center = rPos)
+                    }
                 }
 
-                // Listener head orientation wedge (driven by real gyroscope when active)
-                val headYaw = if (saf.headTrackingEnabled && spatialRuntimeState.isTrackingActive) head.yawDeg else 0f
+                // Listener head orientation wedge (driven by real gyroscope when active, locked in SOFA standalone mode)
+                val headYaw = if (activeMode != SafSpatialMode.SOFA && saf.headTrackingEnabled && spatialRuntimeState.isTrackingActive) head.yawDeg else 0f
                 val headNose = polarToCanvas(headYaw, 0.24f)
                 drawCircle(palette.elevatedSurface, radius = 10.dp.toPx(), center = Offset(cx, cy))
                 drawCircle(
-                    color = if (saf.headTrackingEnabled && spatialRuntimeState.isTrackingActive) palette.tubeAmber else palette.textPrimary,
+                    color = if (activeMode != SafSpatialMode.SOFA && saf.headTrackingEnabled && spatialRuntimeState.isTrackingActive) palette.tubeAmber else palette.textPrimary,
                     radius = 10.dp.toPx(),
                     center = Offset(cx, cy),
                     style = Stroke(width = 1.8.dp.toPx())
                 )
                 drawLine(
-                    color = if (saf.headTrackingEnabled && spatialRuntimeState.isTrackingActive) palette.tubeAmber else palette.electricCyan,
+                    color = if (activeMode != SafSpatialMode.SOFA && saf.headTrackingEnabled && spatialRuntimeState.isTrackingActive) palette.tubeAmber else palette.electricCyan,
                     start = Offset(cx, cy),
                     end = headNose,
                     strokeWidth = 2.4.dp.toPx(),
@@ -1197,6 +1205,7 @@ fun SpatialSoundfieldCanvas(
                 "SAF ${if (spatialRuntimeState.nativeLoaded) "Ready" else "Unavailable"}"
             }
             val headText = when {
+                activeMode == SafSpatialMode.SOFA -> "SOFA Standalone"
                 saf.headTrackingEnabled && spatialRuntimeState.isTrackingActive ->
                     String.format(java.util.Locale.US, "Y:%+.0f° P:%+.0f° R:%+.0f°", head.yawDeg, head.pitchDeg, head.rollDeg)
                 saf.headTrackingEnabled && !spatialRuntimeState.isSensorAvailable ->
@@ -1206,7 +1215,7 @@ fun SpatialSoundfieldCanvas(
             Text("$itdText • $dirsText", color = palette.textSecondary, fontSize = 10.sp, fontFamily = PlusJakartaSans)
             Text(
                 text = headText,
-                color = if (saf.headTrackingEnabled && spatialRuntimeState.isTrackingActive) palette.tubeAmber else palette.textTertiary,
+                color = if (activeMode != SafSpatialMode.SOFA && saf.headTrackingEnabled && spatialRuntimeState.isTrackingActive) palette.tubeAmber else palette.textTertiary,
                 fontSize = 10.sp,
                 fontWeight = FontWeight.SemiBold,
                 fontFamily = PlusJakartaSans

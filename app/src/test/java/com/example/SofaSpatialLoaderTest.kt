@@ -21,6 +21,7 @@ import com.example.audio.dsp.SpatialConfig
 import com.example.audio.engine.AudioEngine
 import com.example.audio.engine.EnginePreferencesStore
 import com.example.audio.spatial.SafSpatialConfig
+import com.example.audio.spatial.SafSpatialMode
 import com.example.audio.spatial.SofaStatusSnapshot
 import com.example.audio.spatial.SpatialPresetStore
 import com.example.audio.spatial.SpatialRuntimeState
@@ -155,7 +156,10 @@ class SofaSpatialLoaderTest {
                     SpatialInspector(
                         dspSettings = DspSettings(
                             isMasterDspEnabled = true,
-                            spatial = SpatialConfig(safEnabled = true, safConfig = SafSpatialConfig())
+                            spatial = SpatialConfig(
+                                safEnabled = true,
+                                safConfig = SafSpatialConfig(modeCode = SafSpatialMode.SOFA.code)
+                            )
                         ),
                         onUpdateSettings = {},
                         onResetSpatial = {},

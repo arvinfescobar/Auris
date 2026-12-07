@@ -80,18 +80,20 @@ class DspExpansionAndWidgetArtworkTest {
             .edit().clear().commit()
         AurisMusicWidgetProvider.resetInMemoryStateForTest()
         ArtworkManager.clearMemoryCache()
+        com.example.audio.service.AudioEngineHolder.instance = null
     }
 
     @After
     fun tearDown() {
         AurisMusicWidgetProvider.resetInMemoryStateForTest()
         ArtworkManager.clearMemoryCache()
+        com.example.audio.service.AudioEngineHolder.instance = null
     }
 
     @Test
-    fun `version bumped to 1_10_0 with versionCode 11`() {
-        assertEquals(11, BuildConfig.VERSION_CODE)
-        assertEquals("1.10.0", BuildConfig.VERSION_NAME)
+    fun `version bumped to 1_11_0 with versionCode 12`() {
+        assertEquals(12, BuildConfig.VERSION_CODE)
+        assertEquals("1.11.0", BuildConfig.VERSION_NAME)
     }
 
     @Test
