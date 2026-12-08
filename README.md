@@ -36,3 +36,20 @@ Auris is an offline-first Android music player built with Kotlin, Jetpack Compos
    ```bash
    ./gradlew :app:testDebugUnitTest
    ```
+   ## About & Transparency
+
+**Auris** is a personal project conceptualized, designed, and directed by **Arvin Escobar**. The codebase was generated and built through iterative prompting using **Google AI Studio**. 
+
+Because this project was brought to life with AI assistance from my own product ideas and audio design vision, I am sharing both the app and its source code completely for free so others can enjoy, learn from, and build upon it.
+
+## License
+
+Copyright (c) 2026 **Arvin Escobar**
+
+This project is licensed under the **PolyForm Noncommercial License 1.0.0**.
+
+- **Allowed:** You are free to view, copy, modify, and redistribute Auris and its source code for personal, educational, or other non-commercial purposes.
+- **Strictly Prohibited:** You may **never** sell Auris, sell modified versions of it, or attach any monetization (such as paid app listings, subscriptions, in-app purchases, or ads) to this software or any derivative of it.
+
+See the [LICENSE](./LICENSE) file in the root of this repository for the full legal terms.
+
