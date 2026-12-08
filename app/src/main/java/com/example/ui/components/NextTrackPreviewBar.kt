@@ -58,8 +58,8 @@ fun NextTrackPreviewBar(
     } else {
         palette.pitchBlack.copy(alpha = 0.08f)
     }
-    val artSize = if (isCompact) 44.dp else 64.dp
-    val artCorner = if (isCompact) 8.dp else 12.dp
+    val artSize = if (isCompact) 48.dp else 68.dp
+    val artCorner = if (isCompact) 8.dp else 10.dp
 
     Column(
         modifier = modifier
@@ -75,10 +75,10 @@ fun NextTrackPreviewBar(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .heightIn(min = if (isCompact) 62.dp else 96.dp)
+                .heightIn(min = if (isCompact) 66.dp else 98.dp)
                 .padding(
                     horizontal = if (isCompact) 6.dp else 12.dp,
-                    vertical = if (isCompact) 10.dp else 16.dp
+                    vertical = if (isCompact) 10.dp else 15.dp
                 ),
             verticalAlignment = Alignment.CenterVertically
         ) {
@@ -86,7 +86,8 @@ fun NextTrackPreviewBar(
                 modifier = Modifier
                     .size(artSize)
                     .clip(RoundedCornerShape(artCorner))
-                    .alpha(0.88f)
+                    .background(palette.pitchBlack.copy(alpha = 0.72f))
+                    .alpha(0.90f)
                     .testTag("next_track_preview_art"),
                 contentAlignment = Alignment.Center
             ) {
@@ -98,7 +99,7 @@ fun NextTrackPreviewBar(
                         targetSizePx = 256,
                         rawArtworkEnabled = rawArtworkEnabled,
                         contentDescription = nextTrack.title,
-                        contentScale = ContentScale.Crop,
+                        contentScale = ContentScale.Fit,
                         modifier = Modifier.fillMaxSize(),
                         placeholder = {
                             Icon(
@@ -135,17 +136,16 @@ fun NextTrackPreviewBar(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
-                Text(
+                AurisMarqueeText(
                     text = nextTrack?.title ?: "End of Queue",
                     color = palette.textPrimary.copy(alpha = 0.86f),
                     fontSize = if (isCompact) 14.sp else 16.sp,
                     fontWeight = FontWeight.SemiBold,
-                    fontFamily = PlusJakartaSans,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.testTag("next_track_preview_title")
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("next_track_preview_title")
                 )
-                Text(
+                AurisMarqueeText(
                     text = if (nextTrack != null) {
                         "${nextTrack.artist} • ${nextTrack.album}"
                     } else {
@@ -153,10 +153,9 @@ fun NextTrackPreviewBar(
                     },
                     color = palette.textSecondary.copy(alpha = 0.68f),
                     fontSize = if (isCompact) 11.5.sp else 13.5.sp,
-                    fontFamily = PlusJakartaSans,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.testTag("next_track_preview_subtitle")
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("next_track_preview_subtitle")
                 )
             }
         }

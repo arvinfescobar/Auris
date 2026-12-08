@@ -4,6 +4,12 @@ import androidx.room.Entity
 import androidx.room.Index
 import androidx.room.PrimaryKey
 
+enum class DynamicRangeSource(val label: String) {
+    EMBEDDED("Embedded Tag"),
+    ANALYZED("Analyzed"),
+    UNAVAILABLE("Unavailable")
+}
+
 data class LyricLine(
     val timeMs: Long,
     val text: String
@@ -40,7 +46,9 @@ data class Track(
     val format: String,
     val fileSizeBytes: Long,
     val signatureHash: String,
-    val dynamicRangeScore: Int = 14,
+    val dynamicRangeScore: Int? = null,
+    val dynamicRangeSource: String = DynamicRangeSource.UNAVAILABLE.name,
+    val dynamicRangeStatus: Int = DR_PENDING,
     val artworkDrawable: String? = null,
     val artworkUri: String? = null,
     val isHiRes: Boolean = true,
@@ -66,7 +74,23 @@ data class Track(
         const val ARTWORK_PENDING = 0
         const val ARTWORK_PROCESSED = 1
         const val ARTWORK_NONE = 2
+
+        const val DR_PENDING = 0
+        const val DR_RESOLVED = 1
+        const val DR_UNAVAILABLE = 2
     }
+
+    val resolvedDynamicRangeSource: DynamicRangeSource
+        get() = if (dynamicRangeScore == null) {
+            DynamicRangeSource.UNAVAILABLE
+        } else {
+            runCatching { DynamicRangeSource.valueOf(dynamicRangeSource) }
+                .getOrDefault(DynamicRangeSource.UNAVAILABLE)
+        }
+
+    val dynamicRangeBadgeText: String?
+        get() = dynamicRangeScore?.takeIf { it in 1..40 }?.let { "DR$it" }
+
     val sampleRateFormatted: String
         get() = when {
             sampleRate >= 1000 -> "${sampleRate / 1000.0} kHz".replace(".0", "")

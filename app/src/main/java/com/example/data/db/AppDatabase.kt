@@ -15,7 +15,7 @@ import com.example.data.model.TrackBookmark
 
 @Database(
     entities = [Track::class, Playlist::class, PlaylistTrack::class, DspPresetEntity::class, TrackBookmark::class],
-    version = 12,
+    version = 13,
     exportSchema = false
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -110,13 +110,97 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_12_13 = object : Migration(12, 13) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `tracks_new` (
+                        `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        `uri` TEXT NOT NULL,
+                        `filePath` TEXT NOT NULL,
+                        `title` TEXT NOT NULL,
+                        `artist` TEXT NOT NULL,
+                        `album` TEXT NOT NULL,
+                        `albumArtist` TEXT,
+                        `durationMs` INTEGER NOT NULL,
+                        `sampleRate` INTEGER NOT NULL,
+                        `bitDepth` INTEGER NOT NULL,
+                        `channels` INTEGER NOT NULL,
+                        `bitrateKbps` INTEGER NOT NULL,
+                        `format` TEXT NOT NULL,
+                        `fileSizeBytes` INTEGER NOT NULL,
+                        `signatureHash` TEXT NOT NULL,
+                        `dynamicRangeScore` INTEGER,
+                        `dynamicRangeSource` TEXT NOT NULL DEFAULT 'UNAVAILABLE',
+                        `dynamicRangeStatus` INTEGER NOT NULL DEFAULT 0,
+                        `artworkDrawable` TEXT,
+                        `artworkUri` TEXT,
+                        `isHiRes` INTEGER NOT NULL,
+                        `trackNumber` INTEGER NOT NULL,
+                        `discNumber` INTEGER NOT NULL,
+                        `year` TEXT,
+                        `genre` TEXT,
+                        `lyricsRaw` TEXT,
+                        `dateAdded` INTEGER NOT NULL,
+                        `composer` TEXT,
+                        `mediaStoreId` INTEGER,
+                        `lastModifiedMs` INTEGER NOT NULL DEFAULT 0,
+                        `metadataStatus` INTEGER NOT NULL DEFAULT 1,
+                        `artworkStatus` INTEGER NOT NULL DEFAULT 1,
+                        `replayGainTrackDb` REAL DEFAULT NULL,
+                        `replayGainTrackPeak` REAL DEFAULT NULL
+                    )
+                    """.trimIndent()
+                )
+                // Clear legacy fabricated dynamicRangeScore defaults so tracks are honestly re-evaluated.
+                db.execSQL(
+                    """
+                    INSERT INTO `tracks_new` (
+                        `id`, `uri`, `filePath`, `title`, `artist`, `album`, `albumArtist`, `durationMs`,
+                        `sampleRate`, `bitDepth`, `channels`, `bitrateKbps`, `format`, `fileSizeBytes`,
+                        `signatureHash`, `dynamicRangeScore`, `dynamicRangeSource`, `dynamicRangeStatus`,
+                        `artworkDrawable`, `artworkUri`, `isHiRes`, `trackNumber`, `discNumber`, `year`,
+                        `genre`, `lyricsRaw`, `dateAdded`, `composer`, `mediaStoreId`, `lastModifiedMs`,
+                        `metadataStatus`, `artworkStatus`, `replayGainTrackDb`, `replayGainTrackPeak`
+                    )
+                    SELECT
+                        `id`, `uri`, `filePath`, `title`, `artist`, `album`, `albumArtist`, `durationMs`,
+                        `sampleRate`, `bitDepth`, `channels`, `bitrateKbps`, `format`, `fileSizeBytes`,
+                        `signatureHash`, NULL, 'UNAVAILABLE', 0,
+                        `artworkDrawable`, `artworkUri`, `isHiRes`, `trackNumber`, `discNumber`, `year`,
+                        `genre`, `lyricsRaw`, `dateAdded`, `composer`, `mediaStoreId`, `lastModifiedMs`,
+                        `metadataStatus`, `artworkStatus`, `replayGainTrackDb`, `replayGainTrackPeak`
+                    FROM `tracks`
+                    """.trimIndent()
+                )
+                db.execSQL("DROP TABLE `tracks`")
+                db.execSQL("ALTER TABLE `tracks_new` RENAME TO `tracks`")
+                db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS `index_tracks_signatureHash` ON `tracks` (`signatureHash`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_tracks_uri` ON `tracks` (`uri`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_tracks_filePath` ON `tracks` (`filePath`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_tracks_mediaStoreId` ON `tracks` (`mediaStoreId`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_tracks_metadataStatus` ON `tracks` (`metadataStatus`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_tracks_artworkStatus` ON `tracks` (`artworkStatus`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_tracks_isHiRes` ON `tracks` (`isHiRes`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_tracks_album` ON `tracks` (`album`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_tracks_artist` ON `tracks` (`artist`)")
+            }
+        }
+
         fun getDatabase(context: Context): AppDatabase {
             return INSTANCE ?: synchronized(this) {
                 val instance = Room.databaseBuilder(
                     context.applicationContext,
                     AppDatabase::class.java,
                     "resona_audiophile.db"
-                ).addMigrations(MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10, MIGRATION_10_11, MIGRATION_11_12)
+                ).addMigrations(
+                    MIGRATION_7_8,
+                    MIGRATION_8_9,
+                    MIGRATION_9_10,
+                    MIGRATION_10_11,
+                    MIGRATION_11_12,
+                    MIGRATION_12_13
+                )
                     .build()
                 INSTANCE = instance
                 instance

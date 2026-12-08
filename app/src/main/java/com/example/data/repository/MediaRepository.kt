@@ -164,6 +164,19 @@ class MediaRepository(
         trackDao.getPendingMetadataCount() > 0 || trackDao.getPendingArtworkCount() > 0
     }
 
+    suspend fun getTracksPendingDynamicRange(limit: Int = 24): List<Track> = withContext(Dispatchers.IO) {
+        trackDao.getTracksPendingDynamicRange(limit)
+    }
+
+    suspend fun updateTrackDynamicRange(
+        trackId: Long,
+        score: Int?,
+        source: com.example.data.model.DynamicRangeSource,
+        status: Int
+    ) = withContext(Dispatchers.IO) {
+        trackDao.updateTrackDynamicRange(trackId, score, source.name, status)
+    }
+
     /**
      * Complete 4-stage scan returning unified ScanResult (also includes stage timing benchmarks).
      */

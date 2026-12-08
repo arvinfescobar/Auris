@@ -150,6 +150,7 @@ import com.example.data.model.TrackBookmark
 import com.example.ui.ScreenTab
 import com.example.ui.components.AbLoopDialog
 import com.example.ui.components.AurisAmbientBlurBackdrop
+import com.example.ui.components.AurisMarqueeText
 import com.example.ui.components.GlassmorphicPill
 import com.example.ui.components.GlassmorphicStyle
 import com.example.ui.components.GlassmorphicSurface
@@ -759,32 +760,22 @@ fun NowPlayingScreen(
                                 .padding(end = 8.dp),
                             verticalArrangement = Arrangement.spacedBy(2.dp)
                         ) {
-                            Text(
+                            AurisMarqueeText(
                                 text = currentTrack?.title ?: "Lyrics",
                                 color = palette.textPrimary,
                                 fontSize = 16.5.sp,
                                 fontWeight = FontWeight.Bold,
-                                fontFamily = PlusJakartaSans,
-                                maxLines = 1,
-                                softWrap = false,
-                                overflow = TextOverflow.Clip,
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .basicMarquee()
                                     .testTag("lyrics_header_title")
                             )
-                            Text(
+                            AurisMarqueeText(
                                 text = currentTrack?.artist ?: "",
                                 color = palette.electricCyan,
                                 fontSize = 12.sp,
                                 fontWeight = FontWeight.Medium,
-                                fontFamily = PlusJakartaSans,
-                                maxLines = 1,
-                                softWrap = false,
-                                overflow = TextOverflow.Clip,
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .basicMarquee()
                                     .testTag("lyrics_header_artist")
                             )
                             Row(
@@ -1204,7 +1195,10 @@ private fun TrackInfoSheet(
                 MetadataRow("Bit Depth", track.bitDepthFormatted)
                 MetadataRow("Channels", if (track.channels == 2) "2.0 Stereo" else "${track.channels} Channels")
                 MetadataRow("Bitrate", "${track.bitrateKbps} kbps")
-                MetadataRow("Dynamic Range", "DR${track.dynamicRangeScore}")
+                val drInspector = track.dynamicRangeBadgeText?.let { badge ->
+                    "$badge (${track.resolvedDynamicRangeSource.label})"
+                } ?: "Unavailable"
+                MetadataRow("Dynamic Range", drInspector)
                 MetadataRow("Duration", track.durationFormatted)
                 MetadataRow("File Size", formatFileSize(track.fileSizeBytes))
                 MetadataRow("Path / URI", track.filePath)
@@ -1651,7 +1645,7 @@ private fun NowPlayingArtworkCard(
     onArtworkClick: () -> Unit = {}
 ) {
     val palette = AurisColors
-    val artCorner = if (isCompact) 18.dp else 24.dp
+    val artCorner = if (isCompact) 10.dp else 12.dp
     val artworkOpacity by animateFloatAsState(
         targetValue = if (isSpectrumVisualizerEnabled) {
             if (palette.isDark) 0.24f else 0.20f
@@ -1670,7 +1664,7 @@ private fun NowPlayingArtworkCard(
                 spotColor = palette.electricCyan.copy(alpha = 0.18f)
             )
             .clip(RoundedCornerShape(artCorner))
-            .background(palette.elevatedSurface)
+            .background(palette.pitchBlack)
             .border(1.dp, palette.glassBorder, RoundedCornerShape(artCorner))
             .testTag("now_playing_album_art"),
         contentAlignment = Alignment.Center
@@ -1682,7 +1676,7 @@ private fun NowPlayingArtworkCard(
             targetSizePx = 1080,
             rawArtworkEnabled = rawArtworkEnabled,
             contentDescription = currentTrack?.title ?: "Cover Art",
-            contentScale = ContentScale.Crop,
+            contentScale = ContentScale.Fit,
             modifier = Modifier
                 .fillMaxSize()
                 .alpha(artworkOpacity),
@@ -1761,15 +1755,11 @@ private fun NowPlayingMetadataSection(
             .widthIn(max = 580.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        Text(
+        AurisMarqueeText(
             text = currentTrack?.title ?: "No Active Track",
             color = palette.textPrimary,
             fontSize = if (isCompact) 19.sp else 24.sp,
-            lineHeight = if (isCompact) 23.sp else 29.sp,
             fontWeight = FontWeight.Bold,
-            fontFamily = PlusJakartaSans,
-            maxLines = 2,
-            overflow = TextOverflow.Ellipsis,
             textAlign = TextAlign.Center,
             modifier = Modifier
                 .fillMaxWidth()
@@ -1778,7 +1768,7 @@ private fun NowPlayingMetadataSection(
 
         Spacer(modifier = Modifier.height(if (isCompact) 2.dp else 4.dp))
 
-        Text(
+        AurisMarqueeText(
             text = if (currentTrack != null) {
                 "${currentTrack.artist} • ${currentTrack.album}"
             } else {
@@ -1786,10 +1776,7 @@ private fun NowPlayingMetadataSection(
             },
             color = palette.textSecondary,
             fontSize = if (isCompact) 11.5.sp else 13.sp,
-            fontFamily = PlusJakartaSans,
             fontWeight = FontWeight.Normal,
-            maxLines = 2,
-            overflow = TextOverflow.Ellipsis,
             textAlign = TextAlign.Center,
             modifier = Modifier
                 .fillMaxWidth()
@@ -1798,12 +1785,22 @@ private fun NowPlayingMetadataSection(
 
         Spacer(modifier = Modifier.height(if (isCompact) 4.dp else 7.dp))
 
+        val metadataPillText = if (currentTrack != null) {
+            listOfNotNull(
+                currentTrack.format,
+                "${currentTrack.sampleRateFormatted} / ${currentTrack.bitDepthFormatted}",
+                currentTrack.dynamicRangeBadgeText
+            ).joinToString(" • ")
+        } else {
+            "Auris Audio Engine • Ready"
+        }
+
         GlassmorphicPill(
             tintAlpha = 0.56f,
             modifier = Modifier.clickable { onShowTrackInfo() }
         ) {
             Text(
-                text = "${currentTrack?.format ?: "FLAC"} • ${currentTrack?.sampleRateFormatted ?: "192.0 kHz"} / ${currentTrack?.bitDepthFormatted ?: "24-bit"} • DR${currentTrack?.dynamicRangeScore ?: 14}",
+                text = metadataPillText,
                 color = palette.electricCyan,
                 fontSize = if (isCompact) 9.sp else 10.sp,
                 fontWeight = FontWeight.SemiBold,
@@ -1811,7 +1808,9 @@ private fun NowPlayingMetadataSection(
                 textAlign = TextAlign.Center,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
+                modifier = Modifier
+                    .padding(horizontal = 12.dp, vertical = 4.dp)
+                    .testTag("now_playing_quality_pill")
             )
         }
     }

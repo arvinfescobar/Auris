@@ -71,10 +71,10 @@ fun MiniPlayerBar(
     ) {
         GlassmorphicSurface(
             style = GlassmorphicStyle.NoirFloatingBar,
-            cornerRadius = if (isCompact) 18.dp else 24.dp,
+            cornerRadius = if (isCompact) 18.dp else 22.dp,
             modifier = Modifier
                 .fillMaxWidth()
-                .heightIn(min = if (isCompact) 48.dp else 56.dp)
+                .heightIn(min = if (isCompact) 54.dp else 66.dp)
                 .clickable { onBarClick() }
                 .testTag("mini_player_bar"),
             backdropContent = {
@@ -88,7 +88,7 @@ fun MiniPlayerBar(
                     contentScale = ContentScale.Crop,
                     modifier = Modifier
                         .fillMaxSize()
-                        .alpha(if (palette.isDark) 0.32f else 0.16f),
+                        .alpha(if (palette.isDark) 0.30f else 0.14f),
                     placeholder = {}
                 )
             }
@@ -114,38 +114,35 @@ fun MiniPlayerBar(
                 Row(
                     modifier = Modifier
                         .weight(1f)
-                        .padding(end = 6.dp),
+                        .padding(end = 8.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(if (isCompact) 8.dp else 10.dp)
+                    horizontalArrangement = Arrangement.spacedBy(if (isCompact) 10.dp else 12.dp)
                 ) {
+                    val miniArtCorner = if (isCompact) 8.dp else 10.dp
                     Box(
                         modifier = Modifier
-                            .size(if (isCompact) 32.dp else 38.dp)
-                            .aurisGlassPanel(
-                                shape = RoundedCornerShape(if (isCompact) 10.dp else 14.dp),
-                                tintColor = palette.secondarySurface,
-                                tintAlpha = if (palette.isDark) 0.72f else 0.78f,
-                                accentColor = palette.electricCyan,
-                                accentGlowAlpha = 0.05f,
-                                borderColor = palette.glassBorder
-                            ),
+                            .size(if (isCompact) 40.dp else 48.dp)
+                            .clip(RoundedCornerShape(miniArtCorner))
+                            .background(palette.pitchBlack)
+                            .border(0.6.dp, palette.glassBorder, RoundedCornerShape(miniArtCorner))
+                            .testTag("mini_player_artwork"),
                         contentAlignment = Alignment.Center
                     ) {
                         com.example.data.art.AurisArtworkImage(
                             artworkUri = track.artworkUri,
                             artworkDrawable = track.artworkDrawable,
                             track = track,
-                            targetSizePx = 128,
+                            targetSizePx = 160,
                             rawArtworkEnabled = rawArtworkEnabled,
                             contentDescription = track.title,
-                            contentScale = ContentScale.Crop,
+                            contentScale = ContentScale.Fit,
                             modifier = Modifier.fillMaxSize(),
                             placeholder = {
                                 Icon(
                                     imageVector = Icons.Default.MusicNote,
                                     contentDescription = null,
                                     tint = palette.electricCyan,
-                                    modifier = Modifier.size(18.dp)
+                                    modifier = Modifier.size(if (isCompact) 18.dp else 22.dp)
                                 )
                             }
                         )
@@ -153,25 +150,25 @@ fun MiniPlayerBar(
 
                     Column(
                         modifier = Modifier.weight(1f),
-                        verticalArrangement = Arrangement.Center
+                        verticalArrangement = Arrangement.spacedBy(2.dp, Alignment.CenterVertically)
                     ) {
-                        Text(
+                        AurisMarqueeText(
                             text = track.title,
                             color = palette.textPrimary,
-                            fontSize = if (isCompact) 12.sp else 13.sp,
+                            fontSize = if (isCompact) 12.5.sp else 13.5.sp,
                             fontWeight = FontWeight.SemiBold,
-                            fontFamily = PlusJakartaSans,
-                            maxLines = if (isCompact) 1 else 2,
-                            overflow = TextOverflow.Ellipsis
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("mini_player_title")
                         )
-                        Text(
+                        AurisMarqueeText(
                             text = "${track.artist} • ${track.sampleRateFormatted}",
                             color = palette.textSecondary,
-                            fontSize = if (isCompact) 10.sp else 11.sp,
+                            fontSize = if (isCompact) 10.5.sp else 11.5.sp,
                             fontWeight = FontWeight.Normal,
-                            fontFamily = PlusJakartaSans,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("mini_player_subtitle")
                         )
                     }
                 }

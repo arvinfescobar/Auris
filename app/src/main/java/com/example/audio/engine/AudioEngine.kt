@@ -54,6 +54,7 @@ import com.example.audio.usb.UsbBitPerfectStatus
 import com.example.audio.usb.UsbStreamRuntimeSnapshot
 import com.example.data.art.RawArtworkCapabilityEvaluator
 import com.example.data.art.RawArtworkCapabilityReport
+import com.example.data.model.DynamicRangeSource
 import com.example.data.model.Track
 import com.example.data.model.TrackBookmark
 import com.example.data.scanner.BackgroundEnrichmentEngine
@@ -130,7 +131,8 @@ data class SignalPathInfo(
     val outputTarget: String,
     val outputSpec: String,
     val bufferLatencyMs: Float,
-    val dynamicRange: Int,
+    val dynamicRange: Int? = null,
+    val dynamicRangeSource: DynamicRangeSource = DynamicRangeSource.UNAVAILABLE,
     val transportBadge: String = "STANDARD",
     val halStatus: String = "AudioTrack Shared Transport (Standard)",
     val dspSummary: String = "Bypassed",
@@ -806,7 +808,8 @@ class AudioEngine(private val context: Context) {
             outputTarget = "Device Audio Output",
             outputSpec = "Standard PCM 48.0 kHz / 16-bit",
             bufferLatencyMs = 10.6f,
-            dynamicRange = 14,
+            dynamicRange = null,
+            dynamicRangeSource = DynamicRangeSource.UNAVAILABLE,
             transportBadge = "STANDARD",
             halStatus = if (nativeReady) "AAudio NDK Ready • No Active Stream" else "AudioTrack Shared • No Active Stream",
             dspSummary = "Bypassed",
@@ -2214,7 +2217,8 @@ class AudioEngine(private val context: Context) {
             outputTarget = outTarget,
             outputSpec = outSpec,
             bufferLatencyMs = if (isBtActive) (btDevice?.latencyMs?.toFloat() ?: 150f) else latencyMs,
-            dynamicRange = track?.dynamicRangeScore ?: 14,
+            dynamicRange = track?.dynamicRangeScore,
+            dynamicRangeSource = track?.resolvedDynamicRangeSource ?: DynamicRangeSource.UNAVAILABLE,
             transportBadge = finalTransportBadge,
             halStatus = when {
                 isBtActive -> "Bluetooth A2DP Sink (${btDevice?.negotiatedCodec ?: "SBC"}) • ${dmaPlan.summary}"
@@ -2312,6 +2316,40 @@ class AudioEngine(private val context: Context) {
         currentIndex = 0
         remainingTracksInPass = recomputeRemainingUnplayedCount(_playbackQueue.value)
         loadAndPlayCurrent()
+    }
+
+    fun updateTrackDynamicRange(
+        trackId: Long,
+        uri: String,
+        score: Int?,
+        source: DynamicRangeSource,
+        status: Int
+    ) {
+        fun Track.matchesTarget(): Boolean =
+            (trackId > 0L && id == trackId) || (uri.isNotBlank() && this.uri == uri)
+
+        fun Track.applyDr(): Track = copy(
+            dynamicRangeScore = score,
+            dynamicRangeSource = source.name,
+            dynamicRangeStatus = status
+        )
+
+        var currentUpdated = false
+        val cur = _currentTrack.value
+        if (cur != null && cur.matchesTarget()) {
+            _currentTrack.value = cur.applyDr()
+            currentUpdated = true
+        }
+        val queue = _playbackQueue.value
+        if (queue.any { it.matchesTarget() }) {
+            _playbackQueue.value = queue.map { if (it.matchesTarget()) it.applyDr() else it }
+        }
+        if (originalQueue.any { it.matchesTarget() }) {
+            originalQueue = originalQueue.mapTo(ArrayList()) { if (it.matchesTarget()) it.applyDr() else it }
+        }
+        if (currentUpdated) {
+            updateSignalPath()
+        }
     }
 
     fun playEphemeralTrack(track: Track) {

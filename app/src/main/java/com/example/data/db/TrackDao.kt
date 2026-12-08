@@ -176,6 +176,14 @@ interface TrackDao {
     @Query("UPDATE tracks SET artworkUri = :artworkUri, artworkStatus = :artworkStatus WHERE id = :trackId")
     suspend fun updateTrackArtwork(trackId: Long, artworkUri: String?, artworkStatus: Int)
 
+    @Query("SELECT * FROM tracks WHERE dynamicRangeStatus = 0 ORDER BY id ASC LIMIT :limit")
+    suspend fun getTracksPendingDynamicRange(limit: Int = 24): List<Track>
+
+    @Query(
+        "UPDATE tracks SET dynamicRangeScore = :score, dynamicRangeSource = :source, dynamicRangeStatus = :status WHERE id = :trackId"
+    )
+    suspend fun updateTrackDynamicRange(trackId: Long, score: Int?, source: String, status: Int)
+
     @Query("SELECT COUNT(*) FROM tracks")
     suspend fun getCount(): Int
 

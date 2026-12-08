@@ -185,9 +185,9 @@ object AudioEngineeringGlossaryCatalog {
                 id = "dynamic_range",
                 category = GlossaryCategory.PCM_SIGNAL_INTEGRITY,
                 term = "Dynamic Range (DR)",
-                conciseDefinition = "Ratio between the loudest peak passages and the quietest musical floor of a recording.",
-                technicalExplanation = "Higher DR ratings (e.g., DR12–DR16) typically indicate less aggressive mastering compression and more preserved transient contrast compared to heavily limited DR4–DR6 masters.",
-                relationToAuris = "Shown on the Now Playing metadata badge and Audio Metadata inspector for every track."
+                conciseDefinition = "Difference between a recording's loudest peak passages and average loudness level.",
+                technicalExplanation = "Measured using the TT Dynamic Range crest-factor methodology: audio is split into overlapping/contiguous 3-second PCM blocks, comparing the 2nd-highest block peak against the RMS energy of the top 20% loudest blocks—never inferred from bit depth, sample rate, codec, or file size.",
+                relationToAuris = "Auris first reads recognized embedded DR metadata tags (FLAC/Vorbis, ID3v2 TXXX, MP4) when present, otherwise computes DR offline from decoded PCM audio without touching live playback, or reports Unavailable until verified."
             ),
             AudioGlossaryEntry(
                 id = "gapless_playback",
@@ -324,8 +324,8 @@ object AudioEngineeringGlossaryCatalog {
             AudioGlossaryEntry(
                 id = "auris_sound_profile",
                 category = GlossaryCategory.DSP_PROCESSING,
-                term = "Auris Sound (Chronosonic XVX Profile)",
-                conciseDefinition = "Single-tap external-output reference acoustic profile modeling a 3m Wilson Chronosonic XVX stereo soundstage.",
+                term = "Auris Sound",
+                conciseDefinition = "Single-tap external-output virtual loudspeaker acoustic profile projecting a 3m reference stereo soundstage.",
                 technicalExplanation = "Uses dual-channel FIR convolution and interaural time/level/cross-talk modeling to project out-of-head stereo loudspeaker imaging with early reflections and extended 20 Hz–30 kHz response while protecting peaks.",
                 relationToAuris = "Appears in Now Playing controls exclusively when wired headphones, USB DAC, or Bluetooth output is connected; renders without clipping or duplicate DSP collisions."
             ),

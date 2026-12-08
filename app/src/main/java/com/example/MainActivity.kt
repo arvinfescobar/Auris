@@ -229,7 +229,7 @@ class MainActivity : ComponentActivity() {
             val finalBitDepth = (extractedBitDepth ?: formatType.defaultBitDepth).coerceIn(8, 32)
             val isTrackHiRes = finalSampleRate >= 88200 || finalBitDepth >= 24
 
-            val track = com.example.data.model.Track(
+            val baseTrack = com.example.data.model.Track(
                 id = -System.currentTimeMillis(), // Negative ID indicates ephemeral track (never duplicated in DB library)
                 uri = uri.toString(),
                 filePath = uri.path ?: uri.toString(),
@@ -244,12 +244,24 @@ class MainActivity : ComponentActivity() {
                 format = formatType.displayName,
                 fileSizeBytes = 0L,
                 signatureHash = "ephemeral_${uri.hashCode()}",
-                dynamicRangeScore = 14,
+                dynamicRangeScore = null,
+                dynamicRangeSource = com.example.data.model.DynamicRangeSource.UNAVAILABLE.name,
+                dynamicRangeStatus = com.example.data.model.Track.DR_PENDING,
                 artworkDrawable = null,
                 artworkUri = artworkPath,
                 isHiRes = isTrackHiRes,
                 lyricsRaw = lyrics
             )
+            val embeddedDr = com.example.audio.analysis.DynamicRangeAnalyzer.extractEmbeddedDynamicRange(this@MainActivity, baseTrack)
+            val track = if (embeddedDr.score != null) {
+                baseTrack.copy(
+                    dynamicRangeScore = embeddedDr.score,
+                    dynamicRangeSource = embeddedDr.source.name,
+                    dynamicRangeStatus = com.example.data.model.Track.DR_RESOLVED
+                )
+            } else {
+                baseTrack
+            }
             viewModel.playEphemeralTrack(track)
         } catch (e: Exception) {
             android.util.Log.e("MainActivity", "Error playing external audio file", e)

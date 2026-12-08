@@ -146,7 +146,10 @@ fun TrackItem(
                 TrackMetaRow("Bit Depth", track.bitDepthFormatted)
                 TrackMetaRow("Bitrate", "${track.bitrateKbps} kbps")
                 TrackMetaRow("Channels", if (track.channels == 2) "Stereo (2.0)" else "${track.channels} Channels")
-                TrackMetaRow("Dynamic Range", "DR${track.dynamicRangeScore} (Master Grade)")
+                val drInspectorValue = track.dynamicRangeBadgeText?.let { badge ->
+                    "$badge (${track.resolvedDynamicRangeSource.label})"
+                } ?: "Unavailable"
+                TrackMetaRow("Dynamic Range", drInspectorValue)
                 TrackMetaRow("Duration", track.durationFormatted)
                 TrackMetaRow("Disc / Track", "Disc ${track.discNumber} • Track ${track.trackNumber}")
                 if (!track.year.isNullOrBlank()) {
@@ -188,34 +191,35 @@ fun TrackItem(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            // Artwork with established 20dp radius
+            // Square album artwork (56dp, 10dp subtle radius, uncropped aspect-preserved)
             Box(
                 modifier = Modifier
-                    .size(48.dp)
-                    .clip(RoundedCornerShape(20.dp))
+                    .size(56.dp)
+                    .clip(RoundedCornerShape(10.dp))
                     .background(palette.pitchBlack)
                     .border(
                         0.5.dp,
                         if (isCurrentTrack) palette.electricCyan.copy(alpha = 0.5f) else palette.glassBorder,
-                        RoundedCornerShape(20.dp)
-                    ),
+                        RoundedCornerShape(10.dp)
+                    )
+                    .testTag("track_item_artwork_${track.id}"),
                 contentAlignment = Alignment.Center
             ) {
                 com.example.data.art.AurisArtworkImage(
                     artworkUri = track.artworkUri,
                     artworkDrawable = track.artworkDrawable,
                     track = track,
-                    targetSizePx = 128,
+                    targetSizePx = 160,
                     rawArtworkEnabled = rawArtworkEnabled,
                     contentDescription = track.title,
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier.size(48.dp),
+                    contentScale = ContentScale.Fit,
+                    modifier = Modifier.size(56.dp),
                     placeholder = {
                         Icon(
                             imageVector = if (isCurrentTrack && isPlaying) Icons.Default.Equalizer else Icons.Default.MusicNote,
                             contentDescription = null,
                             tint = if (track.isHiRes) palette.electricCyan else palette.textTertiary,
-                            modifier = Modifier.size(22.dp)
+                            modifier = Modifier.size(24.dp)
                         )
                     }
                 )
@@ -257,19 +261,22 @@ fun TrackItem(
                         fontFamily = PlusJakartaSans
                     )
 
-                    Text(
-                        text = "•",
-                        color = palette.textTertiary,
-                        fontSize = 9.sp
-                    )
+                    val drBadge = track.dynamicRangeBadgeText
+                    if (drBadge != null) {
+                        Text(
+                            text = "•",
+                            color = palette.textTertiary,
+                            fontSize = 9.sp
+                        )
 
-                    Text(
-                        text = "DR${track.dynamicRangeScore}",
-                        color = palette.bitPerfectEmerald,
-                        fontSize = 9.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        fontFamily = PlusJakartaSans
-                    )
+                        Text(
+                            text = drBadge,
+                            color = palette.bitPerfectEmerald,
+                            fontSize = 9.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            fontFamily = PlusJakartaSans
+                        )
+                    }
 
                     Text(
                         text = "•",
@@ -303,23 +310,23 @@ fun TrackItem(
 
                 Spacer(modifier = Modifier.height(2.dp))
 
-                Text(
+                AurisMarqueeText(
                     text = track.title,
                     color = if (isCurrentTrack) palette.electricCyan else palette.textPrimary,
-                    fontSize = 14.sp,
+                    fontSize = 14.5.sp,
                     fontWeight = if (isCurrentTrack) FontWeight.Bold else FontWeight.SemiBold,
-                    fontFamily = PlusJakartaSans,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("track_item_title_${track.id}")
                 )
 
-                Text(
+                AurisMarqueeText(
                     text = "${track.artist} • ${track.album}",
                     color = palette.textSecondary,
                     fontSize = 11.5.sp,
-                    fontFamily = PlusJakartaSans,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("track_item_subtitle_${track.id}")
                 )
 
                 Spacer(modifier = Modifier.height(1.dp))
@@ -452,7 +459,7 @@ fun TrackItem(
         HorizontalDivider(
             color = palette.subtleDivider,
             thickness = 0.5.dp,
-            modifier = Modifier.padding(start = 74.dp)
+            modifier = Modifier.padding(start = 82.dp)
         )
     }
 }

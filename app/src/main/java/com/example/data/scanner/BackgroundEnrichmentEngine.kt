@@ -444,6 +444,17 @@ class BackgroundEnrichmentEngine(
 
         val resolvedBitDepth = if (bitDepth > 0) bitDepth else formatType.defaultBitDepth
         val isHiRes = sampleRate >= 88200 || resolvedBitDepth >= 24
+        val embeddedDr = com.example.audio.analysis.DynamicRangeAnalyzer.extractEmbeddedDynamicRange(context, track)
+        val preservedScore = embeddedDr.score ?: track.dynamicRangeScore
+        val preservedSource = when {
+            embeddedDr.score != null -> embeddedDr.source.name
+            track.dynamicRangeScore != null -> track.resolvedDynamicRangeSource.name
+            else -> com.example.data.model.DynamicRangeSource.UNAVAILABLE.name
+        }
+        val preservedDrStatus = when {
+            embeddedDr.score != null || track.dynamicRangeScore != null -> Track.DR_RESOLVED
+            else -> Track.DR_PENDING
+        }
 
         return MetadataOutcome.Updated(
             track.copy(
@@ -462,7 +473,9 @@ class BackgroundEnrichmentEngine(
                 channels = channels,
                 bitrateKbps = bitrate,
                 isHiRes = isHiRes,
-                dynamicRangeScore = if (isHiRes) 14 else 10,
+                dynamicRangeScore = preservedScore,
+                dynamicRangeSource = preservedSource,
+                dynamicRangeStatus = preservedDrStatus,
                 lyricsRaw = lyricsRaw,
                 replayGainTrackDb = replayGainTrackDb,
                 replayGainTrackPeak = replayGainTrackPeak,

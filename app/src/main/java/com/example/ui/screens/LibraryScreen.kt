@@ -5,7 +5,6 @@ import android.graphics.BitmapFactory
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -117,10 +116,12 @@ import com.example.data.model.PlaylistWithCount
 import com.example.data.model.Track
 import com.example.ui.LibraryFilter
 import com.example.ui.LibrarySortOption
-import com.example.ui.components.AlphabetScroller
+import com.example.ui.components.AlphabetScrollerOverlay
+import com.example.ui.components.AurisMarqueeText
 import com.example.ui.components.PlayAsPositionDialog
 import com.example.ui.components.TrackItem
 import com.example.ui.components.aurisGlassPanel
+import com.example.ui.components.resolveAlphabetJumpIndex
 import com.example.ui.theme.AurisColors
 import com.example.ui.theme.PlusJakartaSans
 import kotlinx.coroutines.flow.Flow
@@ -692,7 +693,7 @@ fun LibraryScreen(
         modifier = modifier.fillMaxSize()
     ) {
         val isCompactDisplay = maxWidth < 360.dp || maxHeight < 480.dp
-        val adaptiveGridMin = if (maxWidth < 340.dp) 132.dp else 156.dp
+        val adaptiveGridMin = if (maxWidth < 340.dp) 132.dp else 148.dp
         val outerHorizPad = if (isCompactDisplay) 10.dp else 14.dp
         val outerVertPad = if (isCompactDisplay) 4.dp else 6.dp
 
@@ -1016,8 +1017,8 @@ fun LibraryScreen(
                         LazyVerticalGrid(
                             state = categoryGridState,
                             columns = GridCells.Adaptive(minSize = adaptiveGridMin),
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
-                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
                             contentPadding = PaddingValues(bottom = 24.dp),
                             modifier = Modifier
                                 .fillMaxSize()
@@ -1034,14 +1035,32 @@ fun LibraryScreen(
                             }
                         }
                     } else {
-                        Row(modifier = Modifier.fillMaxSize()) {
+                        val isAlphaSortedTracks = sortOption == LibrarySortOption.TITLE ||
+                            sortOption == LibrarySortOption.ARTIST ||
+                            sortOption == LibrarySortOption.ALBUM
+                        val trackLeadingChars = remember(tracks, sortOption) {
+                            tracks.map { t ->
+                                val keyStr = when (sortOption) {
+                                    LibrarySortOption.ARTIST -> t.artist
+                                    LibrarySortOption.ALBUM -> t.album
+                                    else -> t.title
+                                }.trim()
+                                keyStr.firstOrNull() ?: '#'
+                            }
+                        }
+                        val availableTrackLetters = remember(trackLeadingChars) {
+                            trackLeadingChars.mapTo(HashSet()) { c ->
+                                if (c.isLetter()) c.uppercaseChar() else '#'
+                            }
+                        }
+                        Box(modifier = Modifier.fillMaxSize()) {
                             LazyColumn(
                                 state = categoryListState,
                                 modifier = Modifier
-                                    .weight(1f)
+                                    .fillMaxSize()
                                     .testTag("tracks_lazy_column"),
                                 verticalArrangement = Arrangement.spacedBy(0.dp),
-                                contentPadding = PaddingValues(bottom = 24.dp, end = 6.dp)
+                                contentPadding = PaddingValues(bottom = 24.dp)
                             ) {
                                 items(
                                     items = tracks,
@@ -1059,22 +1078,23 @@ fun LibraryScreen(
                                 }
                             }
 
-                            // Alphabet scroller
-                            AlphabetScroller(
-                                letters = alphabet,
-                                onLetterSelected = { char ->
-                                    val targetIndex = if (char == '#') {
-                                        tracks.indexOfFirst { !it.title.first().isLetter() }
-                                    } else {
-                                        tracks.indexOfFirst { it.title.startsWith(char, ignoreCase = true) }
-                                    }
-                                    if (targetIndex >= 0) {
-                                        coroutineScope.launch {
-                                            categoryListState.scrollToItem(targetIndex)
+                            if (isAlphaSortedTracks) {
+                                AlphabetScrollerOverlay(
+                                    listState = categoryListState,
+                                    itemCount = tracks.size,
+                                    availableLetters = availableTrackLetters,
+                                    letters = alphabet,
+                                    onLetterSelected = { char ->
+                                        val targetIndex = resolveAlphabetJumpIndex(char, trackLeadingChars, alphabet)
+                                        if (targetIndex >= 0) {
+                                            coroutineScope.launch {
+                                                categoryListState.scrollToItem(targetIndex)
+                                            }
                                         }
-                                    }
-                                }
-                            )
+                                    },
+                                    modifier = Modifier.align(Alignment.CenterEnd)
+                                )
+                            }
                         }
                     }
                 }
@@ -1087,8 +1107,8 @@ fun LibraryScreen(
                     LazyVerticalGrid(
                         state = categoryGridState,
                         columns = GridCells.Adaptive(minSize = adaptiveGridMin),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
                         contentPadding = PaddingValues(bottom = 24.dp),
                         modifier = Modifier
                             .fillMaxSize()
@@ -1110,21 +1130,55 @@ fun LibraryScreen(
                         }
                     }
                 } else {
-                    LazyColumn(
-                        state = categoryListState,
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .testTag("albums_lazy_column"),
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                        contentPadding = PaddingValues(bottom = 24.dp)
-                    ) {
-                        items(smartAlbums, key = { it.albumKey }) { album ->
-                            AlbumRowCard(
-                                album = album,
-                                rawArtworkEnabled = rawArtworkEnabled,
-                                onClick = {
-                                    onPushDetail(LibraryDetailScreen.AlbumDetail(album))
-                                }
+                    val isAlphaSortedAlbums = sortOption == LibrarySortOption.TITLE ||
+                        sortOption == LibrarySortOption.ALBUM ||
+                        sortOption == LibrarySortOption.ARTIST
+                    val albumLeadingChars = remember(smartAlbums, sortOption) {
+                        smartAlbums.map { alb ->
+                            val keyStr = if (sortOption == LibrarySortOption.ARTIST) alb.artist else alb.albumTitle
+                            keyStr.trim().firstOrNull() ?: '#'
+                        }
+                    }
+                    val availableAlbumLetters = remember(albumLeadingChars) {
+                        albumLeadingChars.mapTo(HashSet()) { c ->
+                            if (c.isLetter()) c.uppercaseChar() else '#'
+                        }
+                    }
+                    Box(modifier = Modifier.fillMaxSize()) {
+                        LazyColumn(
+                            state = categoryListState,
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .testTag("albums_lazy_column"),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                            contentPadding = PaddingValues(bottom = 24.dp)
+                        ) {
+                            items(smartAlbums, key = { it.albumKey }) { album ->
+                                AlbumRowCard(
+                                    album = album,
+                                    rawArtworkEnabled = rawArtworkEnabled,
+                                    onClick = {
+                                        onPushDetail(LibraryDetailScreen.AlbumDetail(album))
+                                    }
+                                )
+                            }
+                        }
+
+                        if (isAlphaSortedAlbums) {
+                            AlphabetScrollerOverlay(
+                                listState = categoryListState,
+                                itemCount = smartAlbums.size,
+                                availableLetters = availableAlbumLetters,
+                                letters = alphabet,
+                                onLetterSelected = { char ->
+                                    val targetIndex = resolveAlphabetJumpIndex(char, albumLeadingChars, alphabet)
+                                    if (targetIndex >= 0) {
+                                        coroutineScope.launch {
+                                            categoryListState.scrollToItem(targetIndex)
+                                        }
+                                    }
+                                },
+                                modifier = Modifier.align(Alignment.CenterEnd)
                             )
                         }
                     }
@@ -1157,10 +1211,12 @@ fun LibraryScreen(
                     LazyVerticalGrid(
                         state = categoryGridState,
                         columns = GridCells.Adaptive(minSize = adaptiveGridMin),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
                         contentPadding = PaddingValues(bottom = 24.dp),
-                        modifier = Modifier.fillMaxSize()
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .testTag("artists_lazy_grid")
                     ) {
                         items(sortedArtists, key = { it }) { artistName ->
                             val artistTracks = artistsMap[artistName] ?: emptyList()
@@ -1179,25 +1235,58 @@ fun LibraryScreen(
                         }
                     }
                 } else {
-                    LazyColumn(
-                        state = categoryListState,
-                        modifier = Modifier.fillMaxSize(),
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                        contentPadding = PaddingValues(bottom = 24.dp)
-                    ) {
-                        items(sortedArtists, key = { it }) { artistName ->
-                            val artistTracks = artistsMap[artistName] ?: emptyList()
-                            val representativeTrack = artistTracks.firstOrNull {
-                                !it.artworkUri.isNullOrBlank() || !it.artworkDrawable.isNullOrBlank()
-                            } ?: artistTracks.firstOrNull()
-                            ArtistRowCard(
-                                artistName = artistName,
-                                trackCount = artistTracks.size,
-                                representativeTrack = representativeTrack,
-                                rawArtworkEnabled = rawArtworkEnabled,
-                                onClick = {
-                                    onPushDetail(LibraryDetailScreen.ArtistDetail(artistName, artistTracks))
-                                }
+                    val isAlphaSortedArtists = sortOption == LibrarySortOption.TITLE ||
+                        sortOption == LibrarySortOption.ARTIST ||
+                        sortOption == LibrarySortOption.ALBUM
+                    val artistLeadingChars = remember(sortedArtists) {
+                        sortedArtists.map { it.trim().firstOrNull() ?: '#' }
+                    }
+                    val availableArtistLetters = remember(artistLeadingChars) {
+                        artistLeadingChars.mapTo(HashSet()) { c ->
+                            if (c.isLetter()) c.uppercaseChar() else '#'
+                        }
+                    }
+                    Box(modifier = Modifier.fillMaxSize()) {
+                        LazyColumn(
+                            state = categoryListState,
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .testTag("artists_lazy_column"),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                            contentPadding = PaddingValues(bottom = 24.dp)
+                        ) {
+                            items(sortedArtists, key = { it }) { artistName ->
+                                val artistTracks = artistsMap[artistName] ?: emptyList()
+                                val representativeTrack = artistTracks.firstOrNull {
+                                    !it.artworkUri.isNullOrBlank() || !it.artworkDrawable.isNullOrBlank()
+                                } ?: artistTracks.firstOrNull()
+                                ArtistRowCard(
+                                    artistName = artistName,
+                                    trackCount = artistTracks.size,
+                                    representativeTrack = representativeTrack,
+                                    rawArtworkEnabled = rawArtworkEnabled,
+                                    onClick = {
+                                        onPushDetail(LibraryDetailScreen.ArtistDetail(artistName, artistTracks))
+                                    }
+                                )
+                            }
+                        }
+
+                        if (isAlphaSortedArtists) {
+                            AlphabetScrollerOverlay(
+                                listState = categoryListState,
+                                itemCount = sortedArtists.size,
+                                availableLetters = availableArtistLetters,
+                                letters = alphabet,
+                                onLetterSelected = { char ->
+                                    val targetIndex = resolveAlphabetJumpIndex(char, artistLeadingChars, alphabet)
+                                    if (targetIndex >= 0) {
+                                        coroutineScope.launch {
+                                            categoryListState.scrollToItem(targetIndex)
+                                        }
+                                    }
+                                },
+                                modifier = Modifier.align(Alignment.CenterEnd)
                             )
                         }
                     }
@@ -1267,8 +1356,8 @@ fun LibraryScreen(
                         LazyVerticalGrid(
                             state = categoryGridState,
                             columns = GridCells.Adaptive(minSize = adaptiveGridMin),
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
-                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
                             contentPadding = PaddingValues(bottom = 24.dp),
                             modifier = Modifier.fillMaxSize()
                         ) {
@@ -1373,8 +1462,8 @@ fun LibraryScreen(
                         LazyVerticalGrid(
                             state = categoryGridState,
                             columns = GridCells.Adaptive(minSize = adaptiveGridMin),
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
-                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
                             contentPadding = PaddingValues(bottom = 24.dp),
                             modifier = Modifier.fillMaxSize()
                         ) {
@@ -1495,13 +1584,13 @@ fun AlbumDetailScreen(
             horizontalArrangement = Arrangement.spacedBy(14.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            // Album Art 20dp corners
+            // Album Art 10dp subtle square corners
             Box(
                 modifier = Modifier
-                    .size(90.dp)
-                    .clip(RoundedCornerShape(20.dp))
+                    .size(92.dp)
+                    .clip(RoundedCornerShape(10.dp))
                     .background(palette.pitchBlack)
-                    .border(0.5.dp, palette.glassBorder, RoundedCornerShape(20.dp)),
+                    .border(0.5.dp, palette.glassBorder, RoundedCornerShape(10.dp)),
                 contentAlignment = Alignment.Center
             ) {
                 com.example.data.art.AurisArtworkImage(
@@ -1511,8 +1600,8 @@ fun AlbumDetailScreen(
                     targetSizePx = 320,
                     rawArtworkEnabled = rawArtworkEnabled,
                     contentDescription = album.albumTitle,
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier.size(90.dp),
+                    contentScale = ContentScale.Fit,
+                    modifier = Modifier.fillMaxSize(),
                     placeholder = {
                         Icon(imageVector = Icons.Default.Album, contentDescription = null, tint = palette.electricCyan, modifier = Modifier.size(40.dp))
                     }
@@ -1520,21 +1609,18 @@ fun AlbumDetailScreen(
             }
 
             Column(modifier = Modifier.weight(1f)) {
-                Text(
+                AurisMarqueeText(
                     text = album.albumTitle,
                     color = palette.textPrimary,
                     fontSize = 17.sp,
                     fontWeight = FontWeight.Bold,
-                    fontFamily = PlusJakartaSans,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis
+                    modifier = Modifier.testTag("album_detail_title")
                 )
-                Text(
+                AurisMarqueeText(
                     text = album.artist,
                     color = palette.electricCyan,
                     fontSize = 13.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    fontFamily = PlusJakartaSans
+                    fontWeight = FontWeight.SemiBold
                 )
                 Spacer(modifier = Modifier.height(4.dp))
                 Text(
@@ -1705,10 +1791,11 @@ fun ArtistDetailScreen(
                 }
                 Box(
                     modifier = Modifier
-                        .size(54.dp)
-                        .clip(CircleShape)
-                        .background(palette.electricCyan.copy(alpha = 0.15f))
-                        .border(1.dp, palette.electricCyan, CircleShape),
+                        .size(76.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(palette.pitchBlack)
+                        .border(0.75.dp, palette.glassBorder, RoundedCornerShape(10.dp))
+                        .testTag("artist_detail_artwork"),
                     contentAlignment = Alignment.Center
                 ) {
                     if (artistAvatarTrack != null) {
@@ -1716,22 +1803,28 @@ fun ArtistDetailScreen(
                             artworkUri = artistAvatarTrack.artworkUri,
                             artworkDrawable = artistAvatarTrack.artworkDrawable,
                             track = artistAvatarTrack,
-                            targetSizePx = 160,
+                            targetSizePx = 220,
                             rawArtworkEnabled = rawArtworkEnabled,
                             contentDescription = artistName,
-                            contentScale = ContentScale.Crop,
+                            contentScale = ContentScale.Fit,
                             modifier = Modifier.fillMaxSize(),
                             placeholder = {
-                                Icon(imageVector = Icons.Default.Person, contentDescription = null, tint = palette.electricCyan, modifier = Modifier.size(28.dp))
+                                Icon(imageVector = Icons.Default.Person, contentDescription = null, tint = palette.electricCyan, modifier = Modifier.size(32.dp))
                             }
                         )
                     } else {
-                        Icon(imageVector = Icons.Default.Person, contentDescription = null, tint = palette.electricCyan, modifier = Modifier.size(28.dp))
+                        Icon(imageVector = Icons.Default.Person, contentDescription = null, tint = palette.electricCyan, modifier = Modifier.size(32.dp))
                     }
                 }
 
                 Column(modifier = Modifier.weight(1f)) {
-                    Text(text = artistName, color = palette.textPrimary, fontSize = 18.sp, fontWeight = FontWeight.Bold, fontFamily = PlusJakartaSans)
+                    AurisMarqueeText(
+                        text = artistName,
+                        color = palette.textPrimary,
+                        fontSize = 18.sp,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.testTag("artist_detail_name")
+                    )
                     Text(text = "$albumCount albums • ${tracks.size} tracks • $durationText", color = palette.textSecondary, fontSize = 12.sp, fontFamily = PlusJakartaSans)
                 }
             }
@@ -1774,7 +1867,7 @@ fun ArtistDetailScreen(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .aspectRatio(1f)
-                                    .clip(RoundedCornerShape(12.dp))
+                                    .clip(RoundedCornerShape(10.dp))
                                     .background(palette.pitchBlack),
                                 contentAlignment = Alignment.Center
                             ) {
@@ -1785,7 +1878,7 @@ fun ArtistDetailScreen(
                                     targetSizePx = 220,
                                     rawArtworkEnabled = rawArtworkEnabled,
                                     contentDescription = alb.albumTitle,
-                                    contentScale = ContentScale.Crop,
+                                    contentScale = ContentScale.Fit,
                                     modifier = Modifier.fillMaxSize(),
                                     placeholder = {
                                         Icon(imageVector = Icons.Default.Album, contentDescription = null, tint = palette.electricCyan, modifier = Modifier.size(28.dp))
@@ -1793,14 +1886,11 @@ fun ArtistDetailScreen(
                                 )
                             }
                             Spacer(modifier = Modifier.height(6.dp))
-                            Text(
+                            AurisMarqueeText(
                                 text = alb.albumTitle,
                                 color = palette.textPrimary,
                                 fontSize = 11.5.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                fontFamily = PlusJakartaSans,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
+                                fontWeight = FontWeight.SemiBold
                             )
                             Text(
                                 text = "${alb.tracks.size} tracks",
@@ -2430,7 +2520,7 @@ private fun EmptyCategoryView(text: String) {
     }
 }
 
-// Album card: 18dp card, 20dp artwork
+// Album card: 16dp card, 10dp square artwork
 @Composable
 private fun AlbumGridCard(
     albumTitle: String,
@@ -2446,28 +2536,29 @@ private fun AlbumGridCard(
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .aurisGlassPanel(shape = RoundedCornerShape(18.dp))
+            .aurisGlassPanel(shape = RoundedCornerShape(16.dp))
             .clickable { onClick() }
-            .padding(10.dp)
+            .padding(8.dp)
+            .testTag("album_grid_card_$albumTitle")
     ) {
         Column {
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
                     .aspectRatio(1f)
-                    .clip(RoundedCornerShape(20.dp))
+                    .clip(RoundedCornerShape(10.dp))
                     .background(palette.pitchBlack)
-                    .border(0.5.dp, palette.glassBorder, RoundedCornerShape(20.dp)),
+                    .border(0.5.dp, palette.glassBorder, RoundedCornerShape(10.dp)),
                 contentAlignment = Alignment.Center
             ) {
                 com.example.data.art.AurisArtworkImage(
                     artworkUri = artworkUri,
                     artworkDrawable = artworkDrawable,
                     track = fallbackTrack,
-                    targetSizePx = 280,
+                    targetSizePx = 300,
                     rawArtworkEnabled = rawArtworkEnabled,
                     contentDescription = albumTitle,
-                    contentScale = ContentScale.Crop,
+                    contentScale = ContentScale.Fit,
                     modifier = Modifier.fillMaxSize(),
                     placeholder = {
                         Icon(
@@ -2482,23 +2573,17 @@ private fun AlbumGridCard(
 
             Spacer(modifier = Modifier.height(8.dp))
 
-            Text(
+            AurisMarqueeText(
                 text = albumTitle,
                 color = palette.textPrimary,
                 fontSize = 13.5.sp,
-                fontWeight = FontWeight.SemiBold,
-                fontFamily = PlusJakartaSans,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis
+                fontWeight = FontWeight.SemiBold
             )
 
-            Text(
+            AurisMarqueeText(
                 text = artist,
                 color = palette.textSecondary,
-                fontSize = 11.5.sp,
-                fontFamily = PlusJakartaSans,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
+                fontSize = 11.5.sp
             )
 
             Text(
@@ -2511,7 +2596,7 @@ private fun AlbumGridCard(
     }
 }
 
-// Artist Card: 18dp rounded card
+// Artist Card: rounded square artwork matching Auris square album presentation
 @Composable
 private fun ArtistRowCard(
     artistName: String,
@@ -2524,18 +2609,20 @@ private fun ArtistRowCard(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .aurisGlassPanel(shape = RoundedCornerShape(18.dp))
+            .aurisGlassPanel(shape = RoundedCornerShape(16.dp))
             .clickable { onClick() }
-            .padding(horizontal = 14.dp, vertical = 12.dp),
+            .padding(horizontal = 12.dp, vertical = 10.dp)
+            .testTag("artist_row_card_$artistName"),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(14.dp)
+        horizontalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         Box(
             modifier = Modifier
-                .size(44.dp)
-                .clip(CircleShape)
-                .background(palette.interactiveSurface)
-                .border(1.dp, palette.glassBorder, CircleShape),
+                .size(54.dp)
+                .clip(RoundedCornerShape(10.dp))
+                .background(palette.pitchBlack)
+                .border(0.5.dp, palette.glassBorder, RoundedCornerShape(10.dp))
+                .testTag("artist_row_artwork_$artistName"),
             contentAlignment = Alignment.Center
         ) {
             if (representativeTrack != null) {
@@ -2543,17 +2630,17 @@ private fun ArtistRowCard(
                     artworkUri = representativeTrack.artworkUri,
                     artworkDrawable = representativeTrack.artworkDrawable,
                     track = representativeTrack,
-                    targetSizePx = 140,
+                    targetSizePx = 160,
                     rawArtworkEnabled = rawArtworkEnabled,
                     contentDescription = artistName,
-                    contentScale = ContentScale.Crop,
+                    contentScale = ContentScale.Fit,
                     modifier = Modifier.fillMaxSize(),
                     placeholder = {
                         Icon(
                             imageVector = Icons.Default.Person,
                             contentDescription = null,
                             tint = palette.electricCyan,
-                            modifier = Modifier.size(24.dp)
+                            modifier = Modifier.size(26.dp)
                         )
                     }
                 )
@@ -2562,20 +2649,17 @@ private fun ArtistRowCard(
                     imageVector = Icons.Default.Person,
                     contentDescription = null,
                     tint = palette.electricCyan,
-                    modifier = Modifier.size(24.dp)
+                    modifier = Modifier.size(26.dp)
                 )
             }
         }
 
         Column(modifier = Modifier.weight(1f)) {
-            Text(
+            AurisMarqueeText(
                 text = artistName,
                 color = palette.textPrimary,
                 fontSize = 14.sp,
-                fontWeight = FontWeight.SemiBold,
-                fontFamily = PlusJakartaSans,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
+                fontWeight = FontWeight.SemiBold
             )
             Text(
                 text = "$trackCount tracks",
@@ -2730,32 +2814,32 @@ private fun TrackGridCard(
         modifier = Modifier
             .fillMaxWidth()
             .aurisGlassPanel(
-                shape = RoundedCornerShape(18.dp),
+                shape = RoundedCornerShape(16.dp),
                 tintColor = if (isCurrentTrack) palette.electricCyan else palette.elevatedSurface,
                 tintAlpha = if (isCurrentTrack) 0.14f else (if (palette.isDark) 0.70f else 0.72f),
                 borderColor = if (isCurrentTrack) palette.electricCyan else palette.glassBorder
             )
             .clickable { onClick() }
-            .padding(10.dp)
+            .padding(8.dp)
     ) {
         Column {
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
                     .aspectRatio(1f)
-                    .clip(RoundedCornerShape(16.dp))
+                    .clip(RoundedCornerShape(10.dp))
                     .background(palette.pitchBlack)
-                    .border(0.5.dp, palette.glassBorder, RoundedCornerShape(16.dp)),
+                    .border(0.5.dp, palette.glassBorder, RoundedCornerShape(10.dp)),
                 contentAlignment = Alignment.Center
             ) {
                 com.example.data.art.AurisArtworkImage(
                     artworkUri = track.artworkUri,
                     artworkDrawable = track.artworkDrawable,
                     track = track,
-                    targetSizePx = 260,
+                    targetSizePx = 280,
                     rawArtworkEnabled = rawArtworkEnabled,
                     contentDescription = track.title,
-                    contentScale = ContentScale.Crop,
+                    contentScale = ContentScale.Fit,
                     modifier = Modifier.fillMaxSize(),
                     placeholder = {
                         Icon(
@@ -2768,22 +2852,16 @@ private fun TrackGridCard(
                 )
             }
             Spacer(modifier = Modifier.height(8.dp))
-            Text(
+            AurisMarqueeText(
                 text = track.title,
                 color = if (isCurrentTrack) palette.electricCyan else palette.textPrimary,
                 fontSize = 13.sp,
-                fontWeight = FontWeight.SemiBold,
-                fontFamily = PlusJakartaSans,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis
+                fontWeight = FontWeight.SemiBold
             )
-            Text(
+            AurisMarqueeText(
                 text = track.artist,
                 color = palette.textSecondary,
-                fontSize = 11.sp,
-                fontFamily = PlusJakartaSans,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
+                fontSize = 11.sp
             )
             Text(
                 text = "${track.bitDepth}bit/${track.sampleRate / 1000}kHz • ${track.durationFormatted}${if (isPlaying) " • PLAYING" else ""}",
@@ -2807,7 +2885,7 @@ private fun AlbumRowCard(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .aurisGlassPanel(shape = RoundedCornerShape(18.dp))
+            .aurisGlassPanel(shape = RoundedCornerShape(16.dp))
             .clickable { onClick() }
             .padding(horizontal = 12.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -2815,20 +2893,20 @@ private fun AlbumRowCard(
     ) {
         Box(
             modifier = Modifier
-                .size(54.dp)
-                .clip(RoundedCornerShape(14.dp))
+                .size(56.dp)
+                .clip(RoundedCornerShape(10.dp))
                 .background(palette.pitchBlack)
-                .border(0.5.dp, palette.glassBorder, RoundedCornerShape(14.dp)),
+                .border(0.5.dp, palette.glassBorder, RoundedCornerShape(10.dp)),
             contentAlignment = Alignment.Center
         ) {
             com.example.data.art.AurisArtworkImage(
                 artworkUri = album.artworkUri,
                 artworkDrawable = album.artworkDrawable,
                 track = album.tracks.firstOrNull(),
-                targetSizePx = 160,
+                targetSizePx = 180,
                 rawArtworkEnabled = rawArtworkEnabled,
                 contentDescription = album.albumTitle,
-                contentScale = ContentScale.Crop,
+                contentScale = ContentScale.Fit,
                 modifier = Modifier.fillMaxSize(),
                 placeholder = {
                     Icon(imageVector = Icons.Default.Album, contentDescription = null, tint = palette.electricCyan, modifier = Modifier.size(26.dp))
@@ -2836,22 +2914,16 @@ private fun AlbumRowCard(
             )
         }
         Column(modifier = Modifier.weight(1f)) {
-            Text(
+            AurisMarqueeText(
                 text = album.albumTitle,
                 color = palette.textPrimary,
                 fontSize = 14.sp,
-                fontWeight = FontWeight.SemiBold,
-                fontFamily = PlusJakartaSans,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
+                fontWeight = FontWeight.SemiBold
             )
-            Text(
+            AurisMarqueeText(
                 text = album.artist,
                 color = palette.textSecondary,
-                fontSize = 12.sp,
-                fontFamily = PlusJakartaSans,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
+                fontSize = 12.sp
             )
             Text(
                 text = "${album.tracks.size} tracks • ${album.totalDurationFormatted}",
@@ -2875,17 +2947,20 @@ private fun ArtistGridCard(
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .aurisGlassPanel(shape = RoundedCornerShape(18.dp))
+            .aurisGlassPanel(shape = RoundedCornerShape(16.dp))
             .clickable { onClick() }
-            .padding(14.dp),
-        horizontalAlignment = Alignment.CenterHorizontally
+            .padding(8.dp)
+            .testTag("artist_grid_card_$artistName"),
+        horizontalAlignment = Alignment.Start
     ) {
         Box(
             modifier = Modifier
-                .size(56.dp)
-                .clip(CircleShape)
-                .background(palette.interactiveSurface)
-                .border(1.dp, palette.glassBorder, CircleShape),
+                .fillMaxWidth()
+                .aspectRatio(1f)
+                .clip(RoundedCornerShape(10.dp))
+                .background(palette.pitchBlack)
+                .border(0.5.dp, palette.glassBorder, RoundedCornerShape(10.dp))
+                .testTag("artist_grid_artwork_$artistName"),
             contentAlignment = Alignment.Center
         ) {
             if (representativeTrack != null) {
@@ -2893,28 +2968,25 @@ private fun ArtistGridCard(
                     artworkUri = representativeTrack.artworkUri,
                     artworkDrawable = representativeTrack.artworkDrawable,
                     track = representativeTrack,
-                    targetSizePx = 180,
+                    targetSizePx = 300,
                     rawArtworkEnabled = rawArtworkEnabled,
                     contentDescription = artistName,
-                    contentScale = ContentScale.Crop,
+                    contentScale = ContentScale.Fit,
                     modifier = Modifier.fillMaxSize(),
                     placeholder = {
-                        Icon(imageVector = Icons.Default.Person, contentDescription = null, tint = palette.electricCyan, modifier = Modifier.size(28.dp))
+                        Icon(imageVector = Icons.Default.Person, contentDescription = null, tint = palette.electricCyan, modifier = Modifier.size(40.dp))
                     }
                 )
             } else {
-                Icon(imageVector = Icons.Default.Person, contentDescription = null, tint = palette.electricCyan, modifier = Modifier.size(28.dp))
+                Icon(imageVector = Icons.Default.Person, contentDescription = null, tint = palette.electricCyan, modifier = Modifier.size(40.dp))
             }
         }
-        Spacer(modifier = Modifier.height(10.dp))
-        Text(
+        Spacer(modifier = Modifier.height(8.dp))
+        AurisMarqueeText(
             text = artistName,
             color = palette.textPrimary,
             fontSize = 13.5.sp,
-            fontWeight = FontWeight.SemiBold,
-            fontFamily = PlusJakartaSans,
-            maxLines = 2,
-            overflow = TextOverflow.Ellipsis
+            fontWeight = FontWeight.SemiBold
         )
         Text(
             text = "$trackCount tracks",

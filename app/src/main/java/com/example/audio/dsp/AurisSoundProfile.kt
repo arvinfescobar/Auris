@@ -10,10 +10,10 @@ import kotlin.math.sin
 import kotlin.math.sqrt
 
 /**
- * Auris Sound — Chronosonic XVX Virtual Loudspeaker Acoustic Engine.
+ * Auris Sound — Reference Virtual Loudspeaker Acoustic Engine.
  *
- * Models a pair of reference floorstanding stereo loudspeakers inspired by Wilson Audio Chronosonic XVX
- * positioned in a controlled ~3.0m equilateral V-Speaker listening triangle (±30 deg azimuth).
+ * Models a pair of reference floorstanding stereo loudspeakers positioned in a controlled
+ * ~3.0m equilateral V-Speaker listening triangle (±30 deg azimuth).
  *
  * Pipeline characteristics:
  * - Independent dual-channel (2x2 stereo crosstalk matrix) FIR convolution engine running at 64-bit precision
@@ -112,7 +112,7 @@ class AurisSoundProcessor {
         val nFft = targetTaps * 2
         val bSize = targetTaps
 
-        val (hDirect, hCross, peakBoostDb) = synthesizeChronosonicXvxKernels(rate, targetTaps)
+        val (hDirect, hCross, peakBoostDb) = synthesizeVirtualSpeakerKernels(rate, targetTaps)
 
         val dRe = DoubleArray(nFft)
         val dIm = DoubleArray(nFft)
@@ -242,14 +242,14 @@ class AurisSoundProcessor {
 
     companion object {
         /**
-         * Synthesizes a 3.0m V-Speaker Chronosonic XVX stereo FIR impulse pair:
+         * Synthesizes a 3.0m V-Speaker virtual stereo FIR impulse pair:
          * - Direct kernel (L->L, R->R): near-linear phase floorstanding voicing (effortless 36 Hz sub extension,
          *   organic 110 Hz mid-bass warmth, crystalline 2.2 kHz open-baffle clarity, extended tweeter air up to
          *   30 kHz when fs >= 96 kHz, gracefully anti-aliased below 0.45*fs when fs < 96 kHz) + 3m early reflections.
          * - Cross kernel (R->L, L->R): 0.27 ms ITD + 680 Hz head-shadow lowpass + controlled out-of-phase crosstalk
          *   imaging widening so headphones sound like physical loudspeakers placed 3m ahead.
          */
-        fun synthesizeChronosonicXvxKernels(
+        fun synthesizeVirtualSpeakerKernels(
             sampleRate: Int,
             taps: Int
         ): Triple<DoubleArray, DoubleArray, Float> {
@@ -338,7 +338,7 @@ class AurisSoundProcessor {
                 prev = filtered
                 hCross[i] = filtered * 0.145
             }
-            // Subtle high-band acoustic crosstalk compensation notch for crisp Chronosonic XVX stage width
+            // Subtle high-band acoustic crosstalk compensation notch for crisp stage width
             if (crossStart + 1 < taps) {
                 hCross[crossStart] -= 0.055
             }

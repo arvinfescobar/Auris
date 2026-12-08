@@ -594,7 +594,8 @@ class HybridScannerTest {
                 AppDatabase.MIGRATION_8_9,
                 AppDatabase.MIGRATION_9_10,
                 AppDatabase.MIGRATION_10_11,
-                AppDatabase.MIGRATION_11_12
+                AppDatabase.MIGRATION_11_12,
+                AppDatabase.MIGRATION_12_13
             )
             .allowMainThreadQueries()
             .build()
@@ -604,6 +605,9 @@ class HybridScannerTest {
             assertEquals("Migrated Concerto", tracks.first().title)
             assertEquals(Track.METADATA_EXTRACTED, tracks.first().metadataStatus)
             assertEquals(Track.ARTWORK_PROCESSED, tracks.first().artworkStatus)
+            assertNull(tracks.first().dynamicRangeScore)
+            assertEquals(com.example.data.model.DynamicRangeSource.UNAVAILABLE.name, tracks.first().dynamicRangeSource)
+            assertEquals(Track.DR_PENDING, tracks.first().dynamicRangeStatus)
             assertNull(tracks.first().composer)
             assertNull(tracks.first().replayGainTrackDb)
             assertNull(tracks.first().replayGainTrackPeak)

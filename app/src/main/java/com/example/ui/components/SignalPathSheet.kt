@@ -397,7 +397,15 @@ fun SignalPathSheet(
                 horizontalArrangement = Arrangement.SpaceEvenly,
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                SpecItem(label = "DYNAMIC RANGE", value = "DR${signalPath.dynamicRange}")
+                val drDisplay = signalPath.dynamicRange?.takeIf { it in 1..40 }?.let { score ->
+                    val srcTag = when (signalPath.dynamicRangeSource) {
+                        com.example.data.model.DynamicRangeSource.EMBEDDED -> "Tag"
+                        com.example.data.model.DynamicRangeSource.ANALYZED -> "Measured"
+                        com.example.data.model.DynamicRangeSource.UNAVAILABLE -> ""
+                    }
+                    if (srcTag.isNotEmpty()) "DR$score ($srcTag)" else "DR$score"
+                } ?: "Unavailable"
+                SpecItem(label = "DYNAMIC RANGE", value = drDisplay)
                 SpecItem(label = "BUFFER LATENCY", value = "${signalPath.bufferLatencyMs} ms")
                 SpecItem(label = "TRANSPORT", value = signalPath.transportBadge)
                 SpecItem(label = "SHARING MODE", value = diagnostics.actualSharingMode)

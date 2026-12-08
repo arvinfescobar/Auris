@@ -32,6 +32,7 @@ import com.example.audio.engine.SpectrumVisualizerDamping
 import com.example.audio.engine.SpectrumVisualizerStyle
 import com.example.audio.spatial.SafSpatialConfig
 import com.example.audio.spatial.SafSpatialMode
+import com.example.data.model.DynamicRangeSource
 import com.example.data.model.Track
 import com.example.ui.ScreenTab
 import com.example.ui.components.AudioEngineeringGlossaryCatalog
@@ -89,7 +90,7 @@ class AurisPhaseTwoImprovementsTest {
 
     private fun sampleTrack(
         id: Long = 10L,
-        title: String = "Chronosonic Reference",
+        title: String = "Auris Reference",
         artist: String = "Auris Ensemble",
         album: String = "Master Tape",
         durationMs: Long = 245_000L,
@@ -125,7 +126,8 @@ class AurisPhaseTwoImprovementsTest {
         outputTarget = "Wired Headphones",
         outputSpec = "96 kHz • 24-bit",
         bufferLatencyMs = 8.0f,
-        dynamicRange = 144
+        dynamicRange = 14,
+        dynamicRangeSource = DynamicRangeSource.EMBEDDED
     )
 
     @Test
@@ -148,7 +150,8 @@ class AurisPhaseTwoImprovementsTest {
         forbiddenDecoders.forEach { forbidden ->
             assertFalse("Glossary must not claim unbundled $forbidden", combinedText.contains(forbidden, ignoreCase = true))
         }
-        assertTrue(entries.any { it.term.contains("Chronosonic", ignoreCase = true) })
+        assertFalse("Glossary must not contain Chronosonic references", combinedText.contains("Chronosonic", ignoreCase = true))
+        assertTrue(entries.any { it.term == "Auris Sound" })
         assertTrue(entries.any { it.term.contains("SOFA", ignoreCase = true) })
     }
 
@@ -217,7 +220,7 @@ class AurisPhaseTwoImprovementsTest {
     }
 
     @Test
-    fun `auris sound chronosonic xvx engine shapes 64bit stereo MIMO audio, prevents clipping, and scales bandwidth`() {
+    fun `auris sound engine shapes 64bit stereo MIMO audio, prevents clipping, and scales bandwidth`() {
         val processor = AurisSoundProcessor()
         processor.configureSampleRate(96000)
 
@@ -422,7 +425,7 @@ class AurisPhaseTwoImprovementsTest {
 
         // DSP upper-right pill hidden when activeDspSummary is blank
         composeTestRule.onNodeWithTag("now_playing_dsp_status_button").assertDoesNotExist()
-        dspSummary = "PEQ + Chronosonic XVX"
+        dspSummary = "PEQ + Auris Sound"
         composeTestRule.waitForIdle()
         composeTestRule.onNodeWithTag("now_playing_dsp_status_button").assertIsDisplayed().performClick()
         assertEquals(1, acousticsNavCount)

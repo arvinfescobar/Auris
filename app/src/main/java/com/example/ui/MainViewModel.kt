@@ -41,7 +41,9 @@ import com.example.data.scanner.StageStatus
 import com.example.ui.screens.LibraryCategory
 import com.example.ui.screens.LibraryDetailScreen
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -153,6 +155,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val safTreeUris: StateFlow<List<String>> = _safTreeUris.asStateFlow()
 
     private var activeScanJob: Job? = null
+    private var drBackgroundJob: Job? = null
+    private val inFlightDrKeys = java.util.Collections.synchronizedSet(HashSet<String>())
+    private val drAnalysisMutex = kotlinx.coroutines.sync.Mutex()
 
     private val _lastScanResult = MutableStateFlow<ScanResult?>(null)
     val lastScanResult: StateFlow<ScanResult?> = _lastScanResult.asStateFlow()
@@ -673,7 +678,102 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             dspPresetRepository.syncBuiltInPresets()
             if (repository.hasPendingEnrichment()) {
                 resumePendingEnrichmentInBackground()
+            } else {
+                startBackgroundDynamicRangeWorker()
             }
+        }
+
+        // Analyze currently playing / selected track Dynamic Range asynchronously off playback thread
+        viewModelScope.launch {
+            currentTrack.collect { track ->
+                if (track != null &&
+                    track.dynamicRangeScore == null &&
+                    track.dynamicRangeStatus == Track.DR_PENDING
+                ) {
+                    analyzeSingleTrackDynamicRangeAsync(track)
+                }
+            }
+        }
+    }
+
+    private fun analyzeSingleTrackDynamicRangeAsync(track: Track) {
+        val key = "${track.id}_${track.uri}"
+        if (!inFlightDrKeys.add(key)) return
+        viewModelScope.launch(Dispatchers.IO) {
+            try {
+                val result = drAnalysisMutex.let { mutex ->
+                    mutex.lock()
+                    try {
+                        com.example.audio.analysis.DynamicRangeAnalyzer.analyzeTrack(getApplication(), track)
+                    } finally {
+                        mutex.unlock()
+                    }
+                }
+                if (track.id > 0L) {
+                    repository.updateTrackDynamicRange(
+                        trackId = track.id,
+                        score = result.score,
+                        source = result.source,
+                        status = result.statusCode
+                    )
+                }
+                audioEngine.updateTrackDynamicRange(
+                    trackId = track.id,
+                    uri = track.uri,
+                    score = result.score,
+                    source = result.source,
+                    status = result.statusCode
+                )
+            } catch (_: Throwable) {
+            } finally {
+                inFlightDrKeys.remove(key)
+            }
+        }
+    }
+
+    private fun startBackgroundDynamicRangeWorker() {
+        if (drBackgroundJob?.isActive == true) return
+        drBackgroundJob = viewModelScope.launch(Dispatchers.IO) {
+            try {
+                delay(1500L)
+                while (true) {
+                    val pending = repository.getTracksPendingDynamicRange(limit = 12)
+                    if (pending.isEmpty()) break
+                    for (t in pending) {
+                        val key = "${t.id}_${t.uri}"
+                        if (!inFlightDrKeys.add(key)) continue
+                        try {
+                            val result = drAnalysisMutex.let { mutex ->
+                                mutex.lock()
+                                try {
+                                    com.example.audio.analysis.DynamicRangeAnalyzer.analyzeTrack(getApplication(), t)
+                                } finally {
+                                    mutex.unlock()
+                                }
+                            }
+                            if (t.id > 0L) {
+                                repository.updateTrackDynamicRange(
+                                    trackId = t.id,
+                                    score = result.score,
+                                    source = result.source,
+                                    status = result.statusCode
+                                )
+                            }
+                            audioEngine.updateTrackDynamicRange(
+                                trackId = t.id,
+                                uri = t.uri,
+                                score = result.score,
+                                source = result.source,
+                                status = result.statusCode
+                            )
+                        } finally {
+                            inFlightDrKeys.remove(key)
+                        }
+                        delay(if (audioEngine.isPlaying.value) 250L else 40L)
+                    }
+                }
+            } catch (_: CancellationException) {
+            } catch (_: Throwable) {}
         }
     }
 
@@ -790,6 +890,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         currentFile = p.currentDetail
                     )
                 }
+                startBackgroundDynamicRangeWorker()
             } catch (_: CancellationException) {
             } catch (_: Exception) {}
         }
@@ -898,6 +999,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 val finalDupSuffix = if (totalDups > 0) " • $totalDups duplicates skipped" else ""
                 val updatedSuffix = if (discIdx.updatedCount > 0) " • ${discIdx.updatedCount} updated" else ""
                 _scanBannerText.value = "Scan complete: ${finalResult.totalDiscovered} tracks • $finalNew new$updatedSuffix • ${finalResult.alreadyIndexedSkipped} unchanged • ${finalResult.ghostFilesPruned} removed$finalDupSuffix (${discIdx.discoveryMs + discIdx.indexingMs}ms discovery, ${totalWallMs}ms total)"
+                startBackgroundDynamicRangeWorker()
             } catch (_: CancellationException) {
                 _isScanning.value = false
                 _hybridScanProgress.value = _hybridScanProgress.value.copy(
