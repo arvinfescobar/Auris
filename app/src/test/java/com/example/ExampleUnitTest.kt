@@ -22,8 +22,10 @@ class ExampleUnitTest {
     fun testAudioFormatResolution() {
         assertEquals(AudioFormatType.FLAC, AudioFormatType.fromFileName("track.flac"))
         assertEquals(AudioFormatType.WAV, AudioFormatType.fromFileName("studio.wav"))
-        assertEquals(AudioFormatType.UNKNOWN, AudioFormatType.fromFileName("archive.aiff"))
-        assertEquals(AudioFormatType.UNKNOWN, AudioFormatType.fromFileName("master.alac"))
+        assertEquals(AudioFormatType.AIFF, AudioFormatType.fromFileName("archive.aiff"))
+        assertEquals(AudioFormatType.AIFF, AudioFormatType.fromFileName("archive.aif"))
+        assertEquals(AudioFormatType.AIFF, AudioFormatType.fromFileName("archive.aifc"))
+        assertEquals(AudioFormatType.ALAC, AudioFormatType.fromFileName("master.alac"))
         assertEquals(AudioFormatType.OGG, AudioFormatType.fromFileName("track.ogg"))
         assertEquals(AudioFormatType.OPUS, AudioFormatType.fromFileName("track.opus"))
         assertEquals(AudioFormatType.MP3, AudioFormatType.fromFileName("song.mp3"))
@@ -231,5 +233,70 @@ class ExampleUnitTest {
         assertTrue("Expected clipping telemetry on +6dB boosted hot PCM", latestTelemetry.isClipping)
         assertTrue("Expected clipCount > 0", latestTelemetry.clipCount > 0)
         assertTrue("Expected negative recommendedPreampDb", latestTelemetry.recommendedPreampDb < 0f)
+    }
+
+    @Test
+    fun testDirectAiffIeee80SampleRatesAndHeaderParsing() {
+        // 44100 Hz in 80-bit IEEE 754 extended precision: 0x400E 0xAC44 0x0000...
+        val sr44k = byteArrayOf(0x40, 0x0E, 0xAC.toByte(), 0x44, 0, 0, 0, 0, 0, 0)
+        assertEquals(44100, com.example.audio.decoder.DirectAiffPcmReader.decodeIeee80SampleRate(sr44k))
+
+        // 96000 Hz: 0x400F 0xBB80 0x0000...
+        val sr96k = byteArrayOf(0x40, 0x0F, 0xBB.toByte(), 0x80.toByte(), 0, 0, 0, 0, 0, 0)
+        assertEquals(96000, com.example.audio.decoder.DirectAiffPcmReader.decodeIeee80SampleRate(sr96k))
+
+        // 192000 Hz: 0x4010 0xBB80 0x0000...
+        val sr192k = byteArrayOf(0x40, 0x10, 0xBB.toByte(), 0x80.toByte(), 0, 0, 0, 0, 0, 0)
+        assertEquals(192000, com.example.audio.decoder.DirectAiffPcmReader.decodeIeee80SampleRate(sr192k))
+
+        // Construct valid minimal FORM/AIFF 24-bit 2ch 96kHz buffer with 2 frames (12 bytes PCM)
+        val totalSize = 54 + 12
+        val aiff = ByteArray(totalSize)
+        fun putAscii(off: Int, s: String) {
+            for (i in s.indices) aiff[off + i] = s[i].code.toByte()
+        }
+        fun putBe32(off: Int, v: Int) {
+            aiff[off] = ((v ushr 24) and 0xFF).toByte()
+            aiff[off + 1] = ((v ushr 16) and 0xFF).toByte()
+            aiff[off + 2] = ((v ushr 8) and 0xFF).toByte()
+            aiff[off + 3] = (v and 0xFF).toByte()
+        }
+        fun putBe16(off: Int, v: Int) {
+            aiff[off] = ((v ushr 8) and 0xFF).toByte()
+            aiff[off + 1] = (v and 0xFF).toByte()
+        }
+        putAscii(0, "FORM")
+        putBe32(4, totalSize - 8)
+        putAscii(8, "AIFF")
+        putAscii(12, "COMM")
+        putBe32(16, 18)
+        putBe16(20, 2) // 2 channels
+        putBe32(22, 2) // 2 frames
+        putBe16(26, 24) // 24-bit
+        System.arraycopy(sr96k, 0, aiff, 28, 10)
+        putAscii(38, "SSND")
+        putBe32(42, 8 + 12)
+        putBe32(46, 0)
+        putBe32(50, 0)
+
+        val hdr = com.example.audio.decoder.DirectAiffPcmReader.parseHeaderFromBytes(aiff)
+        requireNotNull(hdr)
+        assertEquals(96000, hdr.sampleRate)
+        assertEquals(2, hdr.channelCount)
+        assertEquals(24, hdr.sourceBitsPerSample)
+        assertEquals(2L, hdr.totalFrames)
+        assertFalse(hdr.isLittleEndian)
+        assertFalse(hdr.isFloat)
+    }
+
+    @Test
+    fun testScanPathNormalizerAcceptsAiffAndAlac() {
+        assertTrue(com.example.data.scanner.ScanPathNormalizer.isSupportedAudioCandidate("/music/album/01.aiff", "audio/aiff"))
+        assertTrue(com.example.data.scanner.ScanPathNormalizer.isSupportedAudioCandidate("/music/album/01.aif", null))
+        assertTrue(com.example.data.scanner.ScanPathNormalizer.isSupportedAudioCandidate("/music/album/01.aifc", "audio/x-aiff"))
+        assertTrue(com.example.data.scanner.ScanPathNormalizer.isSupportedAudioCandidate("/music/album/02.alac", "audio/alac"))
+        assertFalse(com.example.data.scanner.ScanPathNormalizer.isExplicitExcludedExtension("/music/album/01.aiff"))
+        assertFalse(com.example.data.scanner.ScanPathNormalizer.isExplicitExcludedExtension("/music/album/02.alac"))
+        assertFalse(com.example.data.scanner.ScanPathNormalizer.isSupportedAudioCandidate("/music/album/03.dsf", null))
     }
 }

@@ -124,28 +124,23 @@ class BackgroundEnrichmentEngine(
                 val toDeleteIds = ArrayList<Long>()
 
                 for (outcome in outcomes) {
-                    when (outcome) {
-                        is MetadataOutcome.ExcludedAlac -> {
-                            toDeleteIds.add(outcome.trackId)
-                        }
-                        is MetadataOutcome.Updated -> {
-                            val t = outcome.track
-                            val meaningful = ScanPathNormalizer.isMeaningfulMetadataForDedup(
+                    if (outcome is MetadataOutcome.Updated) {
+                        val t = outcome.track
+                        val meaningful = ScanPathNormalizer.isMeaningfulMetadataForDedup(
+                            t.title, t.artist, t.album, t.durationMs
+                        )
+                        val sig = if (meaningful) {
+                            ScanPathNormalizer.buildMetadataSignature(
                                 t.title, t.artist, t.album, t.durationMs
                             )
-                            val sig = if (meaningful) {
-                                ScanPathNormalizer.buildMetadataSignature(
-                                    t.title, t.artist, t.album, t.durationMs
-                                )
-                            } else null
+                        } else null
 
-                            if (sig != null && !knownSigs.add(sig)) {
-                                // Duplicate audio metadata across distinct files -> drop duplicate DB row only
-                                toDeleteIds.add(t.id)
-                                dupRemovedTotal++
-                            } else {
-                                toUpdate.add(t)
-                            }
+                        if (sig != null && !knownSigs.add(sig)) {
+                            // Duplicate audio metadata across distinct files -> drop duplicate DB row only
+                            toDeleteIds.add(t.id)
+                            dupRemovedTotal++
+                        } else {
+                            toUpdate.add(t)
                         }
                     }
                     val countNow = processedCounter.incrementAndGet()
@@ -167,7 +162,6 @@ class BackgroundEnrichmentEngine(
                     currentDetail = outcomes.lastOrNull()?.let {
                         when (it) {
                             is MetadataOutcome.Updated -> "${it.track.artist} — ${it.track.title}"
-                            is MetadataOutcome.ExcludedAlac -> "Filtered unsupported ALAC"
                         }
                     } ?: "Extracting tags..."
                 )
@@ -269,20 +263,21 @@ class BackgroundEnrichmentEngine(
 
     private sealed class MetadataOutcome {
         data class Updated(val track: Track) : MetadataOutcome()
-        data class ExcludedAlac(val trackId: Long) : MetadataOutcome()
     }
 
     private fun extractMetadataOutcome(track: Track): MetadataOutcome {
         val filePath = track.filePath
         val uri = track.uri
 
-        if (filePath.lowercase().endsWith(".m4a") &&
-            ScanPathNormalizer.isAlacContainerFile(filePath, uri, context.contentResolver)
-        ) {
-            return MetadataOutcome.ExcludedAlac(track.id)
+        val formatType = AudioFormatType.fromFileName(filePath.ifEmpty { uri }.ifEmpty { track.title })
+        var resolvedFormat = if (track.format.isNotBlank() && track.format != "Audio") track.format else formatType.displayName
+        val isExplicitAlac = formatType == AudioFormatType.ALAC ||
+            ((formatType == AudioFormatType.M4A || filePath.lowercase().endsWith(".m4a")) &&
+                ScanPathNormalizer.isAlacContainerFile(filePath, uri, context.contentResolver))
+        if (isExplicitAlac) {
+            resolvedFormat = AudioFormatType.ALAC.displayName
         }
 
-        val formatType = AudioFormatType.fromFileName(filePath.ifEmpty { uri }.ifEmpty { track.title })
         var title = track.title
         var artist = track.artist
         var album = track.album
@@ -433,6 +428,40 @@ class BackgroundEnrichmentEngine(
             }
         }
 
+        // Native AIFF / AIFC header + ID3/IFF metadata fallback (handles files Android MMR/MediaExtractor miss)
+        if (formatType == AudioFormatType.AIFF && (hasLocalFile || hasContentUri)) {
+            val aiffMeta = extractNativeAiffMetadata(filePath, uri)
+            if (aiffMeta != null) {
+                extractionSucceeded = true
+                sampleRate = aiffMeta.sampleRate
+                bitDepth = aiffMeta.bitDepth
+                channels = aiffMeta.channels
+                if (aiffMeta.durationMs > 0L) finalDuration = aiffMeta.durationMs
+                if (aiffMeta.bitrateKbps > 0) bitrate = aiffMeta.bitrateKbps
+                resolvedFormat = AudioFormatType.AIFF.displayName
+                aiffMeta.title?.let { if (title.isBlank() || title.equals("Unknown Track", true) || title == track.title) title = it }
+                aiffMeta.artist?.let { if (artist.isBlank() || artist.equals("Unknown Artist", true)) artist = it }
+                aiffMeta.album?.let { if (album.isBlank() || album.equals("Unknown Album", true)) album = it }
+            }
+        }
+
+        // Native ALAC container atom inspection (sampleRate, exact 16/20/24/32 bitDepth, channels, duration, ilst tags)
+        if ((isExplicitAlac || resolvedFormat == AudioFormatType.ALAC.displayName) && (hasLocalFile || hasContentUri)) {
+            val alacMeta = extractNativeAlacMetadata(filePath, uri)
+            if (alacMeta != null) {
+                extractionSucceeded = true
+                sampleRate = alacMeta.sampleRate
+                bitDepth = alacMeta.bitDepth
+                channels = alacMeta.channels
+                if (alacMeta.durationMs > 0L) finalDuration = alacMeta.durationMs
+                if (alacMeta.bitrateKbps > 0) bitrate = alacMeta.bitrateKbps
+                resolvedFormat = AudioFormatType.ALAC.displayName
+            }
+        }
+
+        if (lyricsRaw.isNullOrBlank() && (hasLocalFile || hasContentUri)) {
+            lyricsRaw = extractLyricsForTrack(context, track)
+        }
         if (lyricsRaw.isNullOrBlank() && hasLocalFile) {
             lyricsRaw = findSidecarLyrics(filePath)
         }
@@ -472,6 +501,7 @@ class BackgroundEnrichmentEngine(
                 bitDepth = resolvedBitDepth,
                 channels = channels,
                 bitrateKbps = bitrate,
+                format = resolvedFormat,
                 isHiRes = isHiRes,
                 dynamicRangeScore = preservedScore,
                 dynamicRangeSource = preservedSource,
@@ -482,6 +512,221 @@ class BackgroundEnrichmentEngine(
                 metadataStatus = if (extractionSucceeded) Track.METADATA_EXTRACTED else Track.METADATA_FAILED
             )
         )
+    }
+
+    private data class NativeContainerMetadata(
+        val sampleRate: Int,
+        val bitDepth: Int,
+        val channels: Int,
+        val durationMs: Long,
+        val bitrateKbps: Int,
+        val title: String? = null,
+        val artist: String? = null,
+        val album: String? = null
+    )
+
+    private fun extractNativeAiffMetadata(filePath: String, uri: String): NativeContainerMetadata? {
+        return try {
+            val bytes = readHeaderBytesUpTo(filePath, uri, 512 * 1024) ?: return null
+            val hdr = com.example.audio.decoder.DirectAiffPcmReader.parseHeaderFromBytes(bytes) ?: return null
+            var tagTitle: String? = null
+            var tagArtist: String? = null
+            val totalDurationMs = (hdr.durationUs / 1000L).coerceAtLeast(1000L)
+            val kbps = ((hdr.sampleRate.toLong() * hdr.channelCount * hdr.bitsPerSample) / 1000L).toInt().coerceAtLeast(1)
+
+            // Parse optional IFF text chunks (NAME / AUTH)
+            var pos = 12
+            while (pos + 8 <= bytes.size) {
+                val id = String(bytes, pos, 4, Charsets.ISO_8859_1)
+                val len = java.nio.ByteBuffer.wrap(bytes, pos + 4, 4).order(java.nio.ByteOrder.BIG_ENDIAN).int.toLong() and 0xFFFFFFFFL
+                val start = pos + 8
+                if ((id == "NAME" || id == "AUTH") && len in 1..4096 && start + len <= bytes.size) {
+                    val txt = decodeTextWithBomDetection(bytes.copyOfRange(start, (start + len).toInt())).trim()
+                    if (txt.isNotBlank()) {
+                        if (id == "NAME") tagTitle = txt else tagArtist = txt
+                    }
+                }
+                val next = start + (len + (len and 1L))
+                if (next <= pos || next > bytes.size.toLong()) break
+                pos = next.toInt()
+            }
+
+            NativeContainerMetadata(
+                sampleRate = hdr.sampleRate,
+                bitDepth = hdr.bitsPerSample,
+                channels = hdr.channelCount,
+                durationMs = totalDurationMs,
+                bitrateKbps = kbps,
+                title = tagTitle,
+                artist = tagArtist
+            )
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    private fun extractNativeAlacMetadata(filePath: String, uri: String): NativeContainerMetadata? {
+        return try {
+            val channel = openSeekableChannel(filePath, uri)
+            if (channel != null) {
+                channel.use { ch ->
+                    val len = try { ch.size() } catch (_: Exception) { -1L }
+                    if (len >= 32L) {
+                        parseAlacMp4MetadataFromChannel(ch, 0L, len)?.let { return it }
+                    }
+                }
+            }
+            val bytes = readHeaderBytesUpTo(filePath, uri, 256 * 1024) ?: return null
+            parseAlacConfigFromBytes(bytes, 0L)
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    private fun openSeekableChannel(filePath: String, uri: String): java.nio.channels.FileChannel? {
+        if (filePath.isNotEmpty() && !filePath.startsWith("content://")) {
+            val f = File(filePath)
+            if (f.exists() && f.canRead()) {
+                return java.io.RandomAccessFile(f, "r").channel
+            }
+        }
+        if (uri.startsWith("content://")) {
+            val pfd = context.contentResolver.openFileDescriptor(Uri.parse(uri), "r") ?: return null
+            return FileInputStream(pfd.fileDescriptor).channel
+        }
+        return null
+    }
+
+    private fun readHeaderBytesUpTo(filePath: String, uri: String, maxBytes: Int): ByteArray? {
+        if (filePath.isNotEmpty() && !filePath.startsWith("content://")) {
+            val f = File(filePath)
+            if (f.exists() && f.canRead()) {
+                return FileInputStream(f).use { readStreamUpTo(it, maxBytes) }
+            }
+        }
+        if (uri.startsWith("content://")) {
+            return context.contentResolver.openInputStream(Uri.parse(uri))?.use { readStreamUpTo(it, maxBytes) }
+        }
+        return null
+    }
+
+    private fun parseAlacMp4MetadataFromChannel(
+        channel: java.nio.channels.FileChannel,
+        start: Long,
+        end: Long,
+        depth: Int = 0
+    ): NativeContainerMetadata? {
+        if (depth > 6 || start >= end) return null
+        var offset = start
+        val hdr = java.nio.ByteBuffer.allocate(8)
+        var mdhdTimescale = 0L
+        var mdhdDuration = 0L
+        while (offset + 8L <= end) {
+            hdr.clear()
+            channel.position(offset)
+            var r = 0
+            while (r < 8) {
+                val n = channel.read(hdr)
+                if (n <= 0) return null
+                r += n
+            }
+            hdr.flip()
+            val rawSize = hdr.int.toLong() and 0xFFFFFFFFL
+            val typeBytes = ByteArray(4)
+            hdr.get(typeBytes)
+            var headerSize = 8L
+            var boxSize = rawSize
+            if (rawSize == 1L) {
+                if (offset + 16L > end) break
+                val ext = java.nio.ByteBuffer.allocate(8)
+                channel.read(ext)
+                ext.flip()
+                boxSize = ext.long
+                headerSize = 16L
+            } else if (rawSize == 0L) {
+                boxSize = end - offset
+            }
+            if (boxSize < headerSize || offset + boxSize > end) break
+            val payloadStart = offset + headerSize
+            val payloadEnd = offset + boxSize
+            val boxType = String(typeBytes, Charsets.ISO_8859_1)
+
+            when (boxType) {
+                "moov", "trak", "mdia", "minf", "stbl" -> {
+                    parseAlacMp4MetadataFromChannel(channel, payloadStart, payloadEnd, depth + 1)?.let { meta ->
+                        if (meta.durationMs <= 1000L && mdhdTimescale > 0L && mdhdDuration > 0L) {
+                            return meta.copy(durationMs = ((mdhdDuration * 1000L) / mdhdTimescale).coerceAtLeast(1000L))
+                        }
+                        return meta
+                    }
+                }
+                "mdhd" -> {
+                    val len = (payloadEnd - payloadStart).toInt().coerceIn(0, 48)
+                    if (len >= 20) {
+                        channel.position(payloadStart)
+                        val b = readChannelBytes(channel, len)
+                        val bb = java.nio.ByteBuffer.wrap(b).order(java.nio.ByteOrder.BIG_ENDIAN)
+                        val ver = b[0].toInt() and 0xFF
+                        if (ver == 0 && b.size >= 20) {
+                            mdhdTimescale = bb.getInt(12).toLong() and 0xFFFFFFFFL
+                            mdhdDuration = bb.getInt(16).toLong() and 0xFFFFFFFFL
+                        } else if (ver == 1 && b.size >= 32) {
+                            mdhdTimescale = bb.getInt(20).toLong() and 0xFFFFFFFFL
+                            mdhdDuration = bb.getLong(24)
+                        }
+                    }
+                }
+                "stsd" -> {
+                    val len = (payloadEnd - payloadStart).toInt().coerceIn(0, 65536)
+                    if (len >= 48) {
+                        channel.position(payloadStart)
+                        val stsdBytes = readChannelBytes(channel, len)
+                        val durMs = if (mdhdTimescale > 0L && mdhdDuration > 0L) {
+                            (mdhdDuration * 1000L) / mdhdTimescale
+                        } else 0L
+                        parseAlacConfigFromBytes(stsdBytes, durMs)?.let { return it }
+                    }
+                }
+            }
+            offset = payloadEnd
+        }
+        return null
+    }
+
+    private fun parseAlacConfigFromBytes(bytes: ByteArray, durationMsHint: Long): NativeContainerMetadata? {
+        val tag = "alac".toByteArray(Charsets.ISO_8859_1)
+        var searchFrom = 0
+        while (searchFrom + 28 < bytes.size) {
+            val idx = indexOfBytesIgnoreCaseAscii(bytes, tag, searchFrom)
+            if (idx < 0) break
+            // Case 1: FullBox child 'alac' with 4-byte version/flags + 24-byte ALACSpecificConfig
+            val candidates = listOf(idx + 8, idx + 4)
+            for (cfgStart in candidates) {
+                if (cfgStart + 24 <= bytes.size) {
+                    val bb = java.nio.ByteBuffer.wrap(bytes, cfgStart, 24).order(java.nio.ByteOrder.BIG_ENDIAN)
+                    val frameLen = bb.getInt(cfgStart).toLong() and 0xFFFFFFFFL
+                    val bitDepth = bytes[cfgStart + 5].toInt() and 0xFF
+                    val ch = bytes[cfgStart + 9].toInt() and 0xFF
+                    val avgBr = (bb.getInt(cfgStart + 16).toLong() and 0xFFFFFFFFL) / 1000L
+                    val sr = bb.getInt(cfgStart + 20)
+                    if (frameLen in 256L..65536L &&
+                        (bitDepth == 16 || bitDepth == 20 || bitDepth == 24 || bitDepth == 32) &&
+                        ch in 1..8 &&
+                        sr in 8000..768000
+                    ) {
+                        return NativeContainerMetadata(
+                            sampleRate = sr,
+                            bitDepth = if (bitDepth == 20) 24 else bitDepth,
+                            channels = ch,
+                            durationMs = durationMsHint,
+                            bitrateKbps = avgBr.toInt().coerceAtLeast(0)
+                        )
+                    }
+                }
+            }
+            searchFrom = idx + 4
+        }
+        return null
     }
 
     private suspend fun processArtworkForTrack(
@@ -765,7 +1010,8 @@ class BackgroundEnrichmentEngine(
             val magic = magicBuf.array()
             val magic4 = String(magic, 0, 4, Charsets.ISO_8859_1)
             val isMp4 = (magicRead >= 8 && String(magic, 4, 4, Charsets.ISO_8859_1) == "ftyp") ||
-                lowerName.endsWith(".m4a") || lowerName.endsWith(".mp4") || lowerName.endsWith(".aac")
+                lowerName.endsWith(".m4a") || lowerName.endsWith(".mp4") || lowerName.endsWith(".aac") ||
+                lowerName.endsWith(".alac")
 
             channel.position(0L)
             return when {
@@ -790,6 +1036,9 @@ class BackgroundEnrichmentEngine(
                 }
                 magic4 == "fLaC" -> extractFlacLyricsFromChannel(channel, fileLength)
                 isMp4 -> extractMp4LyricsFromChannel(channel, 0L, fileLength)
+                magic4 == "FORM" || magic4 == "RIFF" || magic4 == "RF64" -> {
+                    extractIffOrRiffId3Lyrics(channel, fileLength, isBigEndian = (magic4 == "FORM"))
+                }
                 magic4 == "OggS" || lowerName.endsWith(".ogg") || lowerName.endsWith(".opus") -> {
                     val cap = minOf(fileLength, (4 * 1024 * 1024).toLong()).toInt()
                     val buf = readChannelBytes(channel, cap)
@@ -801,6 +1050,58 @@ class BackgroundEnrichmentEngine(
                     extractEmbeddedLyricsFromBytes(buf, lowerName)
                 }
             }
+        }
+
+        private fun extractIffOrRiffId3Lyrics(
+            channel: java.nio.channels.FileChannel,
+            fileLength: Long,
+            isBigEndian: Boolean
+        ): String? {
+            if (fileLength < 12L) return null
+            var pos = 12L
+            val order = if (isBigEndian) java.nio.ByteOrder.BIG_ENDIAN else java.nio.ByteOrder.LITTLE_ENDIAN
+            val chunkHdr = java.nio.ByteBuffer.allocate(8).order(order)
+            while (pos + 8L <= fileLength) {
+                channel.position(pos)
+                chunkHdr.clear()
+                var r = 0
+                while (r < 8) {
+                    val n = channel.read(chunkHdr)
+                    if (n <= 0) return null
+                    r += n
+                }
+                chunkHdr.flip()
+                val idBytes = ByteArray(4)
+                chunkHdr.get(idBytes)
+                val id = String(idBytes, Charsets.ISO_8859_1)
+                val chunkLen = chunkHdr.int.toLong() and 0xFFFFFFFFL
+                val chunkStart = pos + 8L
+                if (id.equals("id3 ", ignoreCase = true) && chunkLen in 10L..MAX_TAG_SCAN_BYTES.toLong() && chunkStart + chunkLen <= fileLength) {
+                    channel.position(chunkStart)
+                    val header = readChannelBytes(channel, 10)
+                    if (header.size >= 10 && String(header, 0, 3, Charsets.ISO_8859_1) == "ID3") {
+                        val majorVer = header[3].toInt() and 0xFF
+                        val flags = header[5].toInt() and 0xFF
+                        val tagSize = ((header[6].toInt() and 0x7F) shl 21) or
+                            ((header[7].toInt() and 0x7F) shl 14) or
+                            ((header[8].toInt() and 0x7F) shl 7) or
+                            (header[9].toInt() and 0x7F)
+                        val toRead = minOf(tagSize.toLong(), chunkLen - 10L).toInt()
+                        if (toRead > 0) {
+                            return extractId3v2LyricsFromTagBody(
+                                rawBody = readChannelBytes(channel, toRead),
+                                majorVer = majorVer,
+                                unsync = (flags and 0x80) != 0,
+                                hasExtendedHeader = (flags and 0x40) != 0
+                            )
+                        }
+                    }
+                    return null
+                }
+                val padded = chunkLen + (chunkLen and 1L)
+                pos = chunkStart + padded
+            }
+            return null
         }
 
         internal fun extractEmbeddedLyricsFromBytes(bytes: ByteArray, lowerName: String = ""): String? {
@@ -1350,7 +1651,8 @@ class BackgroundEnrichmentEngine(
             val magic = magicBuf.array()
             val magic4 = String(magic, 0, 4, Charsets.ISO_8859_1)
             val isMp4 = (magicRead >= 8 && String(magic, 4, 4, Charsets.ISO_8859_1) == "ftyp") ||
-                lowerName.endsWith(".m4a") || lowerName.endsWith(".mp4") || lowerName.endsWith(".aac")
+                lowerName.endsWith(".m4a") || lowerName.endsWith(".mp4") || lowerName.endsWith(".aac") ||
+                lowerName.endsWith(".alac")
 
             channel.position(0L)
             return when {
@@ -1375,6 +1677,9 @@ class BackgroundEnrichmentEngine(
                 }
                 magic4 == "fLaC" -> extractFlacReplayGainFromChannel(channel, fileLength)
                 isMp4 -> extractMp4ReplayGainFromChannel(channel, 0L, fileLength)
+                magic4 == "FORM" || magic4 == "RIFF" || magic4 == "RF64" -> {
+                    extractIffOrRiffId3ReplayGain(channel, fileLength, isBigEndian = (magic4 == "FORM"))
+                }
                 magic4 == "OggS" || lowerName.endsWith(".ogg") || lowerName.endsWith(".opus") -> {
                     val cap = minOf(fileLength, (2 * 1024 * 1024).toLong()).toInt()
                     val buf = readChannelBytes(channel, cap)
@@ -1386,6 +1691,58 @@ class BackgroundEnrichmentEngine(
                     extractReplayGainFromBytes(buf, lowerName)
                 }
             }
+        }
+
+        private fun extractIffOrRiffId3ReplayGain(
+            channel: java.nio.channels.FileChannel,
+            fileLength: Long,
+            isBigEndian: Boolean
+        ): Pair<Float?, Float?> {
+            if (fileLength < 12L) return null to null
+            var pos = 12L
+            val order = if (isBigEndian) java.nio.ByteOrder.BIG_ENDIAN else java.nio.ByteOrder.LITTLE_ENDIAN
+            val chunkHdr = java.nio.ByteBuffer.allocate(8).order(order)
+            while (pos + 8L <= fileLength) {
+                channel.position(pos)
+                chunkHdr.clear()
+                var r = 0
+                while (r < 8) {
+                    val n = channel.read(chunkHdr)
+                    if (n <= 0) return null to null
+                    r += n
+                }
+                chunkHdr.flip()
+                val idBytes = ByteArray(4)
+                chunkHdr.get(idBytes)
+                val id = String(idBytes, Charsets.ISO_8859_1)
+                val chunkLen = chunkHdr.int.toLong() and 0xFFFFFFFFL
+                val chunkStart = pos + 8L
+                if (id.equals("id3 ", ignoreCase = true) && chunkLen in 10L..MAX_TAG_SCAN_BYTES.toLong() && chunkStart + chunkLen <= fileLength) {
+                    channel.position(chunkStart)
+                    val header = readChannelBytes(channel, 10)
+                    if (header.size >= 10 && String(header, 0, 3, Charsets.ISO_8859_1) == "ID3") {
+                        val majorVer = header[3].toInt() and 0xFF
+                        val flags = header[5].toInt() and 0xFF
+                        val tagSize = ((header[6].toInt() and 0x7F) shl 21) or
+                            ((header[7].toInt() and 0x7F) shl 14) or
+                            ((header[8].toInt() and 0x7F) shl 7) or
+                            (header[9].toInt() and 0x7F)
+                        val toRead = minOf(tagSize.toLong(), chunkLen - 10L).toInt()
+                        if (toRead > 0) {
+                            return extractId3v2ReplayGainFromTagBody(
+                                rawBody = readChannelBytes(channel, toRead),
+                                majorVer = majorVer,
+                                unsync = (flags and 0x80) != 0,
+                                hasExtendedHeader = (flags and 0x40) != 0
+                            )
+                        }
+                    }
+                    return null to null
+                }
+                val padded = chunkLen + (chunkLen and 1L)
+                pos = chunkStart + padded
+            }
+            return null to null
         }
 
         internal fun extractReplayGainFromBytes(bytes: ByteArray, lowerName: String = ""): Pair<Float?, Float?> {

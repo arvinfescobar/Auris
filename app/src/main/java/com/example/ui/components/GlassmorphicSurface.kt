@@ -19,6 +19,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.example.data.art.AurisArtworkImage
@@ -27,6 +28,7 @@ import com.example.ui.theme.AurisColors
 import com.example.ui.theme.GlassBorder
 import com.example.ui.theme.NoirElevatedSurface
 import com.example.ui.theme.NoirPitchBlack
+import com.example.ui.theme.materialyou.AurisMaterialYou
 
 enum class GlassmorphicStyle(
     val defaultCornerRadius: Dp,
@@ -87,6 +89,30 @@ fun Modifier.aurisGlassPanel(
     shadowElevation: Dp = if (AurisColors.isDark) 0.dp else 4.dp
 ): Modifier {
     val palette = AurisColors
+    val my = AurisMaterialYou
+    if (my.isActive) {
+        val scheme = MaterialTheme.colorScheme
+        val isAccentFill = accentColor != palette.electricCyan && tintAlpha < 0.4f
+        val containerFill = if (isAccentFill) {
+            tintColor.copy(alpha = tintAlpha.coerceAtLeast(0.16f))
+        } else if (tintColor == palette.elevatedSurface || tintColor == palette.secondarySurface || tintColor == palette.interactiveSurface) {
+            scheme.surfaceContainerHigh
+        } else {
+            tintColor.copy(alpha = tintAlpha.coerceIn(0f, 1f))
+        }
+        return this
+            .clip(shape)
+            .background(containerFill)
+            .border(
+                width = 0.75.dp,
+                color = if (borderColor == palette.glassBorder || borderColor == palette.glassBorderSubtle) {
+                    scheme.outlineVariant
+                } else {
+                    borderColor.copy(alpha = 0.65f)
+                },
+                shape = shape
+            )
+    }
     val topRim = if (palette.isDark) {
         palette.glassSheen.copy(alpha = 0.24f)
     } else {
@@ -138,6 +164,42 @@ fun AurisAmbientBlurBackdrop(
     modifier: Modifier = Modifier
 ) {
     val palette = AurisColors
+    val my = AurisMaterialYou
+    if (my.isActive) {
+        val scheme = MaterialTheme.colorScheme
+        Box(modifier = modifier.fillMaxSize().background(scheme.background)) {
+            if (!isLibraryLayer && track != null) {
+                AurisArtworkImage(
+                    artworkUri = track.artworkUri,
+                    artworkDrawable = track.artworkDrawable,
+                    track = track,
+                    targetSizePx = 96,
+                    rawArtworkEnabled = false,
+                    contentDescription = null,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .aurisBackdropBlur(68.dp)
+                        .alpha(if (my.isDark) 0.14f else 0.09f),
+                    placeholder = {}
+                )
+            }
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(
+                        Brush.verticalGradient(
+                            colors = listOf(
+                                scheme.primaryContainer.copy(alpha = if (isLibraryLayer) 0.14f else 0.24f),
+                                scheme.background.copy(alpha = 0.88f),
+                                scheme.background
+                            )
+                        )
+                    )
+            )
+        }
+        return
+    }
     Box(modifier = modifier.fillMaxSize()) {
         if (track != null) {
             val artAlpha = when {
@@ -223,8 +285,33 @@ fun GlassmorphicSurface(
     content: @Composable BoxScope.() -> Unit
 ) {
     val palette = AurisColors
+    val my = AurisMaterialYou
     val resolvedRadius = cornerRadius ?: style.defaultCornerRadius
     val resolvedBlur = blurRadius ?: style.defaultBlurRadius
+    if (my.isActive) {
+        val scheme = MaterialTheme.colorScheme
+        val m3Shape = shape ?: RoundedCornerShape(resolvedRadius)
+        val m3Container = when (style) {
+            GlassmorphicStyle.NoirFloatingBar -> scheme.surfaceContainerHigh
+            GlassmorphicStyle.NoirPill -> scheme.secondaryContainer
+            GlassmorphicStyle.NoirCard -> scheme.surfaceContainer
+        }
+        val m3Elev = shadowElevation ?: when (style) {
+            GlassmorphicStyle.NoirFloatingBar -> 4.dp
+            GlassmorphicStyle.NoirCard -> 2.dp
+            GlassmorphicStyle.NoirPill -> 0.dp
+        }
+        Box(
+            modifier = modifier
+                .let { b -> if (m3Elev > 0.dp) b.shadow(m3Elev, m3Shape, clip = false) else b }
+                .clip(m3Shape)
+                .background(m3Container)
+                .border(0.75.dp, scheme.outlineVariant.copy(alpha = 0.7f), m3Shape)
+        ) {
+            content()
+        }
+        return
+    }
     val adaptiveDefaultTint = when (style) {
         GlassmorphicStyle.NoirCard -> palette.elevatedSurface
         GlassmorphicStyle.NoirFloatingBar -> if (palette.isDark) palette.pitchBlack else palette.elevatedSurface

@@ -17,16 +17,14 @@ import java.util.concurrent.ConcurrentHashMap
 object ScanPathNormalizer {
 
     private val SUPPORTED_EXTENSIONS = setOf(
-        "flac", "wav", "mp3", "aac", "ogg", "opus", "m4a"
-    )
-
-    private val EXCLUDED_APPLE_EXTENSIONS = setOf(
-        "aiff", "aif", "alac"
+        "flac", "wav", "aiff", "aif", "aifc", "alac", "mp3", "aac", "ogg", "opus", "m4a"
     )
 
     private val SUPPORTED_MIME_PREFIXES = setOf(
         "audio/flac", "audio/x-flac",
         "audio/wav", "audio/x-wav", "audio/wave",
+        "audio/aiff", "audio/x-aiff",
+        "audio/alac", "audio/x-alac",
         "audio/mpeg", "audio/mp3",
         "audio/aac", "audio/aac-adts",
         "audio/mp4", "audio/m4a",
@@ -79,30 +77,26 @@ object ScanPathNormalizer {
     }
 
     fun isExplicitExcludedExtension(pathOrName: String): Boolean {
-        val clean = pathOrName.substringBefore('?').trim().lowercase()
-        val ext = clean.substringAfterLast('.', "")
-        return ext in EXCLUDED_APPLE_EXTENSIONS
+        return false
     }
 
     fun isSupportedAudioCandidate(
         filePathOrName: String,
         mimeType: String?
     ): Boolean {
-        if (isExplicitExcludedExtension(filePathOrName)) return false
         val clean = filePathOrName.substringBefore('?').trim().lowercase()
         val ext = clean.substringAfterLast('.', "")
         if (ext in SUPPORTED_EXTENSIONS) return true
         if (AudioFormatType.fromFileName(clean) != AudioFormatType.UNKNOWN) return true
 
         val mime = mimeType?.trim()?.lowercase() ?: return false
-        if (mime.contains("alac") || mime.contains("aiff")) return false
         if (mime in SUPPORTED_MIME_PREFIXES) return true
         return mime.startsWith("audio/") && ext.isEmpty()
     }
 
     /**
-     * Checks whether an `.m4a` file actually wraps an Apple Lossless (ALAC) stream.
-     * Uses a fast 8 KB container box scan first to avoid heavy MediaExtractor initialization.
+     * Checks whether a file (`.alac` or `.m4a`) wraps an Apple Lossless (ALAC) stream.
+     * Uses a fast 16 KB container box scan first to avoid heavy MediaExtractor initialization.
      */
     fun isAlacContainerFile(
         filePath: String,
@@ -110,6 +104,7 @@ object ScanPathNormalizer {
         contentResolver: ContentResolver
     ): Boolean {
         val target = (filePath.ifBlank { contentUri }).lowercase()
+        if (target.endsWith(".alac")) return true
         if (!target.endsWith(".m4a")) return false
 
         // Fast 16 KB container header check before falling back to MediaExtractor

@@ -46,6 +46,7 @@ import androidx.compose.material.icons.outlined.Layers
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.Memory
 import androidx.compose.material.icons.outlined.NotificationsOff
+import androidx.compose.material.icons.outlined.Palette
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Route
 import androidx.compose.material.icons.outlined.Security
@@ -60,6 +61,7 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
@@ -103,6 +105,9 @@ import com.example.data.art.RawArtworkCapabilityReport
 import com.example.ui.components.aurisGlassPanel
 import com.example.ui.theme.AurisColors
 import com.example.ui.theme.PlusJakartaSans
+import com.example.ui.theme.materialyou.AurisMaterialYou
+import com.example.ui.theme.materialyou.MaterialYouSwitch
+import com.example.ui.theme.materialyou.TypographyRole
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -152,9 +157,12 @@ fun SettingsScreen(
     onResetAndroidBypassRequests: () -> Unit = {},
     onResetAllEngineSettings: () -> Unit = {},
     onRerunFirBenchmark: (() -> Unit)? = null,
+    onOpenMaterialYouStudio: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val palette = AurisColors
+    val my = AurisMaterialYou
+    val scheme = MaterialTheme.colorScheme
     val context = LocalContext.current
     val coroutineScope = rememberCoroutineScope()
     var showLatencyProfileDialog by remember { mutableStateOf(false) }
@@ -331,56 +339,136 @@ fun SettingsScreen(
             .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
-        // Section: Appearance & Engine Theme Selector (Dark Noir / Daylight Light / Follow System)
+        // Section: Appearance & Engine Theme Selector (Obsidian Dark / Misty White / Material You / Follow System)
+        val isMySelected = settings.themeMode == AppThemeMode.MATERIAL_YOU
         SettingsSection(title = "APPEARANCE & ENGINE THEME") {
             Row(
+                modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                Icon(
-                    imageVector = Icons.Outlined.Brightness6,
-                    contentDescription = null,
-                    tint = palette.electricCyan,
-                    modifier = Modifier.size(20.dp)
-                )
-                Text(
-                    text = "Select glassmorphic canvas style across Auris & Splash",
-                    color = palette.textSecondary,
-                    fontSize = 11.5.sp,
-                    fontFamily = PlusJakartaSans
-                )
+                Row(
+                    modifier = Modifier.weight(1f),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.Brightness6,
+                        contentDescription = null,
+                        tint = palette.electricCyan,
+                        modifier = Modifier.size(20.dp)
+                    )
+                    Text(
+                        text = "Select canvas theme across Auris & Splash",
+                        color = palette.textSecondary,
+                        fontSize = 11.5.sp,
+                        fontFamily = PlusJakartaSans
+                    )
+                }
+                if (!isMySelected) {
+                    Text(
+                        text = "Studio ›",
+                        color = palette.electricCyan,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold,
+                        fontFamily = PlusJakartaSans,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(8.dp))
+                            .clickable {
+                                onThemeModeChange(AppThemeMode.MATERIAL_YOU)
+                                onOpenMaterialYouStudio()
+                            }
+                            .padding(horizontal = 6.dp, vertical = 2.dp)
+                            .testTag("open_material_you_studio_quick")
+                    )
+                }
             }
             val fontScale = LocalDensity.current.fontScale
             BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
-                val stackModes = maxWidth < 360.dp || fontScale >= 1.3f
-                if (stackModes) {
-                    FlowRow(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                val singleCol = maxWidth < 260.dp || fontScale >= 1.55f
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    maxItemsInEachRow = if (singleCol) 1 else 2,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    AppThemeMode.entries.forEach { mode ->
+                        ThemeModeChip(
+                            mode = mode,
+                            selected = settings.themeMode == mode,
+                            onClick = { onThemeModeChange(mode) },
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                }
+            }
+
+            // Material You Customization Studio Launcher Card (expanded when Material You is active)
+            if (isMySelected) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 54.dp)
+                        .let { m ->
+                            if (my.isActive) {
+                                m.clip(RoundedCornerShape(16.dp))
+                                    .background(scheme.primaryContainer.copy(alpha = 0.85f))
+                                    .border(1.dp, scheme.primary.copy(alpha = 0.40f), RoundedCornerShape(16.dp))
+                            } else {
+                                m.aurisGlassPanel(
+                                    shape = RoundedCornerShape(16.dp),
+                                    tintColor = palette.electricCyan,
+                                    tintAlpha = 0.16f,
+                                    borderColor = palette.electricCyan.copy(alpha = 0.5f)
+                                )
+                            }
+                        }
+                        .testTag("open_material_you_studio_button")
+                        .clickable { onOpenMaterialYouStudio() }
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Row(
+                        modifier = Modifier.weight(1f).padding(end = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        AppThemeMode.entries.forEach { mode ->
-                            ThemeModeChip(
-                                mode = mode,
-                                selected = settings.themeMode == mode,
-                                onClick = { onThemeModeChange(mode) },
-                                modifier = Modifier.weight(1f).widthIn(min = 96.dp)
+                        Icon(
+                            imageVector = Icons.Outlined.Palette,
+                            contentDescription = "Open Material You Studio",
+                            tint = if (my.isActive) scheme.onPrimaryContainer else palette.electricCyan,
+                            modifier = Modifier.size(22.dp)
+                        )
+                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(
+                                text = "Material You Studio",
+                                color = if (my.isActive) scheme.onPrimaryContainer else palette.textPrimary,
+                                fontSize = 13.5.sp,
+                                fontWeight = FontWeight.Bold,
+                                fontFamily = my.fontFamilyFor(TypographyRole.HEADINGS)
+                            )
+                            Text(
+                                text = "Customize dynamic colors, Google Sans Flex, artwork, controls, app icon, splash & 1080p widgets",
+                                color = if (my.isActive) scheme.onPrimaryContainer.copy(alpha = 0.82f) else palette.textSecondary,
+                                fontSize = 11.sp,
+                                fontFamily = my.fontFamilyFor(TypographyRole.METADATA)
                             )
                         }
                     }
-                } else {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(100.dp))
+                            .background(if (my.isActive) scheme.primary else palette.electricCyan.copy(alpha = 0.16f))
+                            .padding(horizontal = 10.dp, vertical = 5.dp)
                     ) {
-                        AppThemeMode.entries.forEach { mode ->
-                            ThemeModeChip(
-                                mode = mode,
-                                selected = settings.themeMode == mode,
-                                onClick = { onThemeModeChange(mode) },
-                                modifier = Modifier.weight(1f)
-                            )
-                        }
+                        Text(
+                            text = "STUDIO",
+                            color = if (my.isActive) scheme.onPrimary else palette.electricCyan,
+                            fontSize = 9.5.sp,
+                            fontWeight = FontWeight.Bold,
+                            fontFamily = my.fontFamilyFor(TypographyRole.CONTROLS)
+                        )
                     }
                 }
             }
@@ -1236,16 +1324,30 @@ private fun ThemeModeChip(
     modifier: Modifier = Modifier
 ) {
     val palette = AurisColors
+    val my = AurisMaterialYou
+    val scheme = MaterialTheme.colorScheme
     Box(
         modifier = modifier
-            .heightIn(min = 46.dp)
-            .aurisGlassPanel(
-                shape = RoundedCornerShape(12.dp),
-                tintColor = if (selected) palette.electricCyan else palette.secondarySurface,
-                tintAlpha = if (selected) (if (palette.isDark) 0.22f else 0.18f) else (if (palette.isDark) 0.58f else 0.66f),
-                accentGlowAlpha = if (selected) 0.12f else 0.04f,
-                borderColor = if (selected) palette.electricCyan else palette.glassBorder
-            )
+            .heightIn(min = 48.dp)
+            .let { m ->
+                if (my.isActive) {
+                    m.clip(RoundedCornerShape(14.dp))
+                        .background(if (selected) scheme.primaryContainer else scheme.surfaceContainer)
+                        .border(
+                            width = if (selected) 1.5.dp else 1.dp,
+                            color = if (selected) scheme.primary else scheme.outlineVariant,
+                            shape = RoundedCornerShape(14.dp)
+                        )
+                } else {
+                    m.aurisGlassPanel(
+                        shape = RoundedCornerShape(12.dp),
+                        tintColor = if (selected) palette.electricCyan else palette.secondarySurface,
+                        tintAlpha = if (selected) (if (palette.isDark) 0.22f else 0.18f) else (if (palette.isDark) 0.58f else 0.66f),
+                        accentGlowAlpha = if (selected) 0.12f else 0.04f,
+                        borderColor = if (selected) palette.electricCyan else palette.glassBorder
+                    )
+                }
+            }
             .clickable { onClick() }
             .padding(vertical = 8.dp, horizontal = 8.dp)
             .testTag("theme_mode_${mode.name.lowercase()}"),
@@ -1253,10 +1355,14 @@ private fun ThemeModeChip(
     ) {
         Text(
             text = mode.title,
-            color = if (selected) palette.electricCyan else palette.textSecondary,
-            fontSize = 11.sp,
+            color = if (my.isActive) {
+                if (selected) scheme.onPrimaryContainer else scheme.onSurfaceVariant
+            } else {
+                if (selected) palette.electricCyan else palette.textSecondary
+            },
+            fontSize = 11.5.sp,
             fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-            fontFamily = PlusJakartaSans,
+            fontFamily = my.fontFamilyFor(TypographyRole.CONTROLS),
             textAlign = TextAlign.Center
         )
     }
@@ -1295,6 +1401,8 @@ private fun SettingsSection(
     content: @Composable () -> Unit
 ) {
     val palette = AurisColors
+    val my = AurisMaterialYou
+    val scheme = MaterialTheme.colorScheme
     Column {
         Row(
             modifier = Modifier
@@ -1305,10 +1413,10 @@ private fun SettingsSection(
         ) {
             Text(
                 text = title,
-                color = palette.electricCyan,
+                color = if (my.isActive) scheme.primary else palette.electricCyan,
                 fontSize = 12.sp,
                 fontWeight = FontWeight.Bold,
-                fontFamily = PlusJakartaSans,
+                fontFamily = my.fontFamilyFor(TypographyRole.HEADINGS),
                 letterSpacing = 1.sp,
                 modifier = Modifier.weight(1f).padding(end = 8.dp)
             )
@@ -1318,7 +1426,7 @@ private fun SettingsSection(
                     color = palette.tubeAmber,
                     fontSize = 11.sp,
                     fontWeight = FontWeight.SemiBold,
-                    fontFamily = PlusJakartaSans,
+                    fontFamily = my.fontFamilyFor(TypographyRole.CONTROLS),
                     modifier = Modifier
                         .clip(RoundedCornerShape(8.dp))
                         .clickable { onResetClick() }
@@ -1428,6 +1536,8 @@ private fun SettingToggleRow(
     testTag: String
 ) {
     val palette = AurisColors
+    val my = AurisMaterialYou
+    val scheme = MaterialTheme.colorScheme
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -1446,31 +1556,23 @@ private fun SettingToggleRow(
             Icon(
                 imageVector = icon,
                 contentDescription = null,
-                tint = if (checked) palette.electricCyan else palette.textTertiary,
+                tint = if (checked) (if (my.isActive) scheme.primary else palette.electricCyan) else palette.textTertiary,
                 modifier = Modifier.size(20.dp)
             )
             Text(
                 text = title,
-                color = palette.textPrimary,
+                color = if (my.isActive) scheme.onSurface else palette.textPrimary,
                 fontSize = 13.5.sp,
                 fontWeight = FontWeight.SemiBold,
-                fontFamily = PlusJakartaSans,
+                fontFamily = my.fontFamilyFor(TypographyRole.CONTROLS),
                 lineHeight = 18.sp
             )
         }
 
-        Switch(
+        MaterialYouSwitch(
             checked = checked,
             onCheckedChange = onCheckedChange,
-            colors = SwitchDefaults.colors(
-                checkedThumbColor = palette.accentOnPrimary,
-                checkedTrackColor = palette.electricCyan,
-                uncheckedThumbColor = palette.textTertiary,
-                uncheckedTrackColor = palette.interactiveSurface
-            ),
-            modifier = Modifier
-                .minimumInteractiveComponentSize()
-                .testTag(testTag)
+            modifier = Modifier.testTag(testTag)
         )
     }
 }

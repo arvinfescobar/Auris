@@ -32,6 +32,7 @@ data class AndeOpenedSource(
 class AndeTrackSource private constructor(
     private val nativeDecoder: NativeDecodeEngine?,
     private val kotlinWavReader: DirectWavPcmReader?,
+    private val kotlinAiffReader: DirectAiffPcmReader?,
     private val pfdToClose: ParcelFileDescriptor?,
     private val afdToClose: AssetFileDescriptor?,
     val pathLabel: String,
@@ -72,6 +73,11 @@ class AndeTrackSource private constructor(
             currentPtsUs = actual
             return actual
         }
+        if (kotlinAiffReader != null) {
+            val actual = kotlinAiffReader.seekUs(safeUs)
+            currentPtsUs = actual
+            return actual
+        }
         return safeUs
     }
 
@@ -104,12 +110,24 @@ class AndeTrackSource private constructor(
             }
         }
 
+        kotlinAiffReader?.let { reader ->
+            val (n, pts) = reader.readFrames(outBytes, outBytes.size)
+            return if (n < 0) {
+                currentPtsUs = durationUs
+                -1
+            } else {
+                currentPtsUs = pts
+                n
+            }
+        }
+
         return -2
     }
 
     fun close() {
         try { nativeDecoder?.release() } catch (_: Throwable) {}
         try { kotlinWavReader?.close() } catch (_: Throwable) {}
+        try { kotlinAiffReader?.close() } catch (_: Throwable) {}
         try { afdToClose?.close() } catch (_: Throwable) {}
         try { pfdToClose?.close() } catch (_: Throwable) {}
     }
@@ -190,6 +208,7 @@ class AndeTrackSource private constructor(
                         val src = AndeTrackSource(
                             nativeDecoder = nativeDec,
                             kotlinWavReader = null,
+                            kotlinAiffReader = null,
                             pfdToClose = pfd,
                             afdToClose = afd,
                             pathLabel = openInfo.pathLabel,
@@ -227,9 +246,50 @@ class AndeTrackSource private constructor(
                     val src = AndeTrackSource(
                         nativeDecoder = null,
                         kotlinWavReader = wavReader,
+                        kotlinAiffReader = null,
                         pfdToClose = null,
                         afdToClose = null,
                         pathLabel = "ANDE Direct WAV/PCM",
+                        neonActive = caps.hasNeon,
+                        initialSampleRate = hdr.sampleRate,
+                        initialChannelCount = hdr.channelCount,
+                        initialEncoding = hdr.androidEncoding,
+                        durationUs = if (hdr.durationUs > 0L) hdr.durationUs else (track.durationMs * 1000L)
+                    )
+                    return AndeOpenedSource(
+                        source = src,
+                        sampleRate = hdr.sampleRate,
+                        channelCount = hdr.channelCount,
+                        androidEncoding = hdr.androidEncoding,
+                        durationUs = src.durationUs,
+                        pathLabel = src.pathLabel,
+                        neonActive = caps.hasNeon
+                    )
+                }
+            }
+
+            // 3. Kotlin zero-codec FORM/AIFF fallback when native .so isn't present
+            val isAiffHint = track.format.equals("AIFF", ignoreCase = true) ||
+                track.filePath.endsWith(".aif", ignoreCase = true) ||
+                track.filePath.endsWith(".aiff", ignoreCase = true) ||
+                track.filePath.endsWith(".aifc", ignoreCase = true) ||
+                track.uri.endsWith(".aif", ignoreCase = true) ||
+                track.uri.endsWith(".aiff", ignoreCase = true) ||
+                track.uri.endsWith(".aifc", ignoreCase = true)
+            if (isAiffHint && track.filePath.isNotEmpty() && !track.filePath.startsWith("content://")) {
+                val aiffReader = DirectAiffPcmReader.openFile(File(track.filePath))
+                if (aiffReader != null) {
+                    try { afd?.close() } catch (_: Throwable) {}
+                    try { pfd?.close() } catch (_: Throwable) {}
+                    val hdr = aiffReader.header
+                    val caps: AndeCapabilities = NativeDecodeEngine.queryCapabilities()
+                    val src = AndeTrackSource(
+                        nativeDecoder = null,
+                        kotlinWavReader = null,
+                        kotlinAiffReader = aiffReader,
+                        pfdToClose = null,
+                        afdToClose = null,
+                        pathLabel = "ANDE Direct AIFF/PCM",
                         neonActive = caps.hasNeon,
                         initialSampleRate = hdr.sampleRate,
                         initialChannelCount = hdr.channelCount,

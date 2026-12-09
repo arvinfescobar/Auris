@@ -1,6 +1,8 @@
 #ifndef AURIS_NATIVE_DECODER_H
 #define AURIS_NATIVE_DECODER_H
 
+#include "AurisAiffPcmReader.h"
+#include "AurisAlacDecoder.h"
 #include "AurisPcmSimd.h"
 #include "AurisWavPcmReader.h"
 
@@ -20,7 +22,9 @@ namespace auris {
 enum AndeDecodePath : int32_t {
     ANDE_PATH_NONE = 0,
     ANDE_PATH_DIRECT_WAV_PCM = 1,
-    ANDE_PATH_NDK_MEDIACODEC = 2
+    ANDE_PATH_NDK_MEDIACODEC = 2,
+    ANDE_PATH_DIRECT_AIFF_PCM = 3,
+    ANDE_PATH_NATIVE_ALAC = 4
 };
 
 // Matches android.media.AudioFormat constants
@@ -145,6 +149,8 @@ private:
     );
     void drainQueueForSeek();
     static int32_t mapWavToAndroidEncoding(const WavStreamInfo& info);
+    static int32_t mapAiffToAndroidEncoding(const AiffStreamInfo& info);
+    static int32_t mapAlacToAndroidEncoding(const AlacStreamInfo& info);
     static int32_t mapMediaCodecPcmEncoding(int32_t ndkPcmEncoding);
 
     mutable std::mutex lifecycleMutex_;
@@ -152,6 +158,8 @@ private:
 
     AndeDecodePath pathCode_ = ANDE_PATH_NONE;
     AurisWavPcmReader wavReader_;
+    AurisAiffPcmReader aiffReader_;
+    AurisAlacDecoder alacDecoder_;
     int ownedCodecFd_ = -1;
     AMediaExtractor* extractor_ = nullptr;
     AMediaCodec* codec_ = nullptr;

@@ -454,7 +454,7 @@ class HybridLibraryScanner(
             existingHashes.add(cand.signatureHash)
             val formatType = AudioFormatType.fromFileName(cand.filePath.ifBlank { cand.displayName })
             val estSampleRate = when (formatType) {
-                AudioFormatType.FLAC, AudioFormatType.WAV -> 48000
+                AudioFormatType.FLAC, AudioFormatType.WAV, AudioFormatType.AIFF, AudioFormatType.ALAC -> 48000
                 else -> 44100
             }
             val estBitDepth = formatType.defaultBitDepth

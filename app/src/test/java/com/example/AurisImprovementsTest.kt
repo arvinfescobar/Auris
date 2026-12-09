@@ -1096,14 +1096,16 @@ class AurisImprovementsTest {
             "WAV (.wav) — RIFF WAVE Linear PCM",
             "MP3 (.mp3) — MPEG-1/2 Audio Layer III",
             "AAC (.aac) — Advanced Audio Coding (ADTS)",
-            "M4A (.m4a) — MPEG-4 Audio (AAC Only)",
+            "M4A (.m4a) — MPEG-4 Audio (AAC & ALAC)",
+            "ALAC (.alac / .m4a / .caf) — Apple Lossless",
+            "AIFF / AIFC (.aif / .aiff / .aifc) — IFF PCM",
             "Ogg Vorbis (.ogg) — Vorbis I Audio",
             "Opus (.opus) — IETF Opus Interactive Codec"
         )
         for (title in expectedFormatTitles) {
             composeTestRule.onNodeWithText(title).performScrollTo().assertIsDisplayed()
         }
-        composeTestRule.onNodeWithText("Excluded Proprietary Formats:", substring = true)
+        composeTestRule.onNodeWithText("Note on Proprietary Formats:", substring = true)
             .performScrollTo()
             .assertIsDisplayed()
     }

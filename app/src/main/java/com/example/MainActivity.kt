@@ -8,10 +8,14 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
+import android.content.res.Configuration
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.isSystemInDarkTheme
@@ -32,8 +36,10 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -64,7 +70,9 @@ import com.example.ui.screens.AcousticsScreen
 import com.example.ui.screens.LibraryScreen
 import com.example.ui.screens.NowPlayingScreen
 import com.example.ui.screens.SettingsScreen
+import com.example.ui.screens.studio.MaterialYouStudioSheet
 import com.example.ui.theme.AurisTheme
+import com.example.ui.theme.materialyou.resolveMaterialYouIsDark
 import com.example.ui.theme.rememberAnimatedNoirBrush
 import com.example.ui.widget.AurisMusicWidgetProvider
 import com.example.audio.service.AurisPlaybackService
@@ -77,6 +85,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 class MainActivity : ComponentActivity() {
 
     private val viewModel: MainViewModel by viewModels()
+    private var wallpaperRefreshTick by mutableIntStateOf(0)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -85,11 +94,14 @@ class MainActivity : ComponentActivity() {
 
         setContent {
             val settings by viewModel.audiophileSettings.collectAsStateWithLifecycle()
+            val materialYouConfig by viewModel.materialYouConfig.collectAsStateWithLifecycle()
             val systemDark = isSystemInDarkTheme()
+            val isMaterialYou = settings.themeMode == AppThemeMode.MATERIAL_YOU
             val darkTheme = when (settings.themeMode) {
                 AppThemeMode.DARK -> true
                 AppThemeMode.LIGHT -> false
                 AppThemeMode.FOLLOW_SYSTEM -> systemDark
+                AppThemeMode.MATERIAL_YOU -> resolveMaterialYouIsDark(materialYouConfig.color, systemDark)
             }
             val activityContext = LocalContext.current
             SideEffect {
@@ -113,7 +125,13 @@ class MainActivity : ComponentActivity() {
                 )
             }
 
-            AurisTheme(darkTheme = darkTheme) {
+            AurisTheme(
+                darkTheme = darkTheme,
+                isMaterialYou = isMaterialYou,
+                materialYouConfig = materialYouConfig,
+                systemDark = systemDark,
+                wallpaperRefreshTick = wallpaperRefreshTick
+            ) {
                 var isSplashVisible by remember { mutableStateOf(true) }
 
                 AnimatedContent(
@@ -127,11 +145,19 @@ class MainActivity : ComponentActivity() {
                     if (splash) {
                         SplashScreen(onSplashFinished = { isSplashVisible = false })
                     } else {
-                        MainAppScreen(viewModel = viewModel)
+                        MainAppScreen(
+                            viewModel = viewModel,
+                            onWallpaperRefreshRequested = { wallpaperRefreshTick++ }
+                        )
                     }
                 }
             }
         }
+    }
+
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        wallpaperRefreshTick++
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -270,7 +296,10 @@ class MainActivity : ComponentActivity() {
 }
 
 @Composable
-fun MainAppScreen(viewModel: MainViewModel) {
+fun MainAppScreen(
+    viewModel: MainViewModel,
+    onWallpaperRefreshRequested: () -> Unit = {}
+) {
     val currentTab by viewModel.currentTab.collectAsStateWithLifecycle()
     val currentTrack by viewModel.currentTrack.collectAsStateWithLifecycle()
     val isPlaying by viewModel.isPlaying.collectAsStateWithLifecycle()
@@ -350,6 +379,10 @@ fun MainAppScreen(viewModel: MainViewModel) {
     val rawCoverArtReport by viewModel.rawCoverArtReport.collectAsStateWithLifecycle()
     val bookmarkPlaybackState by viewModel.bookmarkPlaybackState.collectAsStateWithLifecycle()
     val adaptiveDmaPlan by viewModel.adaptiveDmaPlan.collectAsStateWithLifecycle()
+    val materialYouConfig by viewModel.materialYouConfig.collectAsStateWithLifecycle()
+    val materialYouProfiles by viewModel.materialYouProfiles.collectAsStateWithLifecycle()
+    val activeMaterialYouProfileId by viewModel.activeMaterialYouProfileId.collectAsStateWithLifecycle()
+    val materialYouNotice by viewModel.materialYouNotice.collectAsStateWithLifecycle()
 
     var showHeaderSignalPathSheet by remember { mutableStateOf(false) }
     var showDeviceCapabilitiesSheet by remember { mutableStateOf(false) }
@@ -357,6 +390,7 @@ fun MainAppScreen(viewModel: MainViewModel) {
     var showBluetoothSheet by remember { mutableStateOf(false) }
     var showUsbAudioSheet by remember { mutableStateOf(false) }
     var showScanDialog by remember { mutableStateOf(false) }
+    var showMaterialYouStudio by rememberSaveable { mutableStateOf(false) }
 
     val snackbarHostState = remember { SnackbarHostState() }
     val animatedNoirBrush = rememberAnimatedNoirBrush()
@@ -372,6 +406,7 @@ fun MainAppScreen(viewModel: MainViewModel) {
                     viewModel.refreshStreamLockdownPermission()
                     viewModel.refreshRawArtworkCapability()
                     viewModel.setShakeMotionActive(true)
+                    onWallpaperRefreshRequested()
                 }
                 Lifecycle.Event.ON_STOP -> viewModel.setShakeMotionActive(false)
                 else -> Unit
@@ -381,6 +416,14 @@ fun MainAppScreen(viewModel: MainViewModel) {
         onDispose {
             viewModel.setShakeMotionActive(false)
             lifecycleOwner.lifecycle.removeObserver(observer)
+        }
+    }
+
+    LaunchedEffect(materialYouNotice) {
+        val notice = materialYouNotice
+        if (!notice.isNullOrBlank()) {
+            snackbarHostState.showSnackbar(notice, duration = SnackbarDuration.Short)
+            viewModel.clearMaterialYouNotice()
         }
     }
 
@@ -485,8 +528,8 @@ fun MainAppScreen(viewModel: MainViewModel) {
         )
     }
 
-    // Android Hardware Back button handling (yields to fullscreen lyrics overlay when open)
-    BackHandler(enabled = currentTab != ScreenTab.LIBRARY && !(currentTab == ScreenTab.NOW_PLAYING && isLyricsVisible)) {
+    // Android Hardware Back button handling (yields to Studio / fullscreen lyrics overlay when open)
+    BackHandler(enabled = !showMaterialYouStudio && currentTab != ScreenTab.LIBRARY && !(currentTab == ScreenTab.NOW_PLAYING && isLyricsVisible)) {
         viewModel.selectTab(ScreenTab.LIBRARY)
     }
 
@@ -916,12 +959,46 @@ fun MainAppScreen(viewModel: MainViewModel) {
                         onResetTransferEngineConfiguration = { viewModel.resetTransferEngineConfiguration() },
                         onResetAndroidBypassRequests = { viewModel.resetAndroidBypassRequests() },
                         onResetAllEngineSettings = { viewModel.resetAllEngineSettings() },
-                        onRerunFirBenchmark = { viewModel.rerunAdaptiveFirBenchmark() }
+                        onRerunFirBenchmark = { viewModel.rerunAdaptiveFirBenchmark() },
+                        onOpenMaterialYouStudio = { showMaterialYouStudio = true }
                     )
                 }
             }
         }
             }
+        }
+
+        AnimatedVisibility(
+            visible = showMaterialYouStudio,
+            enter = slideInVertically(initialOffsetY = { it / 6 }) + fadeIn(),
+            exit = slideOutVertically(targetOffsetY = { it / 6 }) + fadeOut()
+        ) {
+            MaterialYouStudioSheet(
+                activeConfig = materialYouConfig,
+                profiles = materialYouProfiles,
+                activeProfileId = activeMaterialYouProfileId,
+                currentTrack = currentTrack,
+                isPlaying = isPlaying,
+                onConfigChange = { viewModel.updateMaterialYouConfig(it) },
+                onRestoreDefault = { viewModel.restoreDefaultMaterialYou() },
+                onApplyProfile = { viewModel.applyMaterialYouProfile(it) },
+                onSaveProfile = { name, cfg ->
+                    viewModel.updateMaterialYouConfig(cfg, refreshWidgets = false)
+                    viewModel.saveMaterialYouProfile(name)
+                },
+                onUpdateProfile = { id, cfg ->
+                    viewModel.updateMaterialYouConfig(cfg, refreshWidgets = false)
+                    viewModel.updateMaterialYouProfile(id)
+                },
+                onDuplicateProfile = { id, name -> viewModel.duplicateMaterialYouProfile(id, name) },
+                onRenameProfile = { id, name -> viewModel.renameMaterialYouProfile(id, name) },
+                onDeleteProfile = { viewModel.deleteMaterialYouProfile(it) },
+                onExportJson = { viewModel.exportMaterialYouJson(it) },
+                onImportJson = { viewModel.importMaterialYouJson(it) },
+                onSelectAppIcon = { viewModel.selectAppIconVariant(it) },
+                onRefreshWidgets = { viewModel.refreshHomeWidgets() },
+                onDismiss = { showMaterialYouStudio = false }
+            )
         }
     }
 }

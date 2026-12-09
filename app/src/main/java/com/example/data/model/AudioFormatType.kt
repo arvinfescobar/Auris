@@ -8,6 +8,8 @@ enum class AudioFormatType(
 ) {
     FLAC("FLAC", ".flac", true, 24),
     WAV("WAV Studio", ".wav", true, 24),
+    AIFF("AIFF", ".aiff", true, 24),
+    ALAC("ALAC", ".alac", true, 24),
     AAC("AAC Audio", ".aac", false, 16),
     M4A("M4A Audio", ".m4a", false, 16),
     OGG("Ogg Vorbis", ".ogg", false, 16),
@@ -21,6 +23,8 @@ enum class AudioFormatType(
             return when {
                 lower.endsWith(".flac") -> FLAC
                 lower.endsWith(".wav") -> WAV
+                lower.endsWith(".aiff") || lower.endsWith(".aif") || lower.endsWith(".aifc") -> AIFF
+                lower.endsWith(".alac") -> ALAC
                 lower.endsWith(".aac") -> AAC
                 lower.endsWith(".m4a") -> M4A
                 lower.endsWith(".ogg") -> OGG

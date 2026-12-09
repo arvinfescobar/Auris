@@ -435,6 +435,13 @@ private fun InfoDetailBottomSheet(
                         urlLabel = "https://github.com/mborgerding/kissfft",
                         onClick = { openExternalUrl(context, "https://github.com/mborgerding/kissfft") }
                     )
+                    ClickableReferenceCard(
+                        title = "Google Sans Flex Variable Font",
+                        badge = "SIL OFL 1.1",
+                        subtitle = "Copyright (c) Google LLC.\nLicensed under the SIL Open Font License, Version 1.1. Provides multi-axis variable typography (wght, wdth, slnt, opsz, GRAD, ROND) for the Auris Material You experience.",
+                        urlLabel = "https://fonts.google.com/specimen/Google+Sans+Flex",
+                        onClick = { openExternalUrl(context, "https://fonts.google.com/specimen/Google+Sans+Flex") }
+                    )
                 }
 
                 InfoSheetType.Documentation -> {
@@ -582,11 +589,25 @@ private fun InfoDetailBottomSheet(
                         onClick = { openExternalUrl(context, "https://developer.android.com/media/platform/supported-formats") }
                     )
                     ClickableReferenceCard(
-                        title = "M4A (.m4a) — MPEG-4 Audio (AAC Only)",
-                        badge = "ISO BMFF • AAC-Only",
-                        subtitle = "ISO/IEC 14496-12 MP4 container carrying mp4a (AAC) elementary streams with iTunes-style moov/udta/meta tags and cover art. Apple Lossless (ALAC) inside M4A is excluded.",
+                        title = "M4A (.m4a) — MPEG-4 Audio (AAC & ALAC)",
+                        badge = "ISO BMFF • AAC / ANDE ALAC",
+                        subtitle = "ISO/IEC 14496-12 MP4 container supporting both AAC (MediaCodec) and Apple Lossless ALAC (decoded natively in Auris ANDE) with iTunes-style moov/udta/meta tags and cover art.",
                         urlLabel = "https://developer.android.com/media/platform/supported-formats",
                         onClick = { openExternalUrl(context, "https://developer.android.com/media/platform/supported-formats") }
+                    )
+                    ClickableReferenceCard(
+                        title = "ALAC (.alac / .m4a / .caf) — Apple Lossless",
+                        badge = "Lossless • Native C++ ANDE",
+                        subtitle = "Built-in C++17 ANDE Apple Lossless decoder supporting 16-bit and 24-bit bit-accurate decoding, multi-channel frames, MP4/M4A & CAF containers, and sample-accurate seeking.",
+                        urlLabel = "https://github.com/macosforge/alac",
+                        onClick = { openExternalUrl(context, "https://github.com/macosforge/alac") }
+                    )
+                    ClickableReferenceCard(
+                        title = "AIFF / AIFC (.aif / .aiff / .aifc) — IFF PCM",
+                        badge = "Uncompressed • Studio Master",
+                        subtitle = "Apple Audio Interchange File Format decoded natively by ANDE (big-endian 16/24/32-bit PCM, IEEE 754 float, and big/little-endian AIFC 'sowt' PCM) with 80-bit IEEE sample rate precision and ID3v2 artwork/tags.",
+                        urlLabel = "https://www.loc.gov/preservation/digital/formats/fdd/fdd000005.shtml",
+                        onClick = { openExternalUrl(context, "https://www.loc.gov/preservation/digital/formats/fdd/fdd000005.shtml") }
                     )
                     ClickableReferenceCard(
                         title = "Ogg Vorbis (.ogg) — Vorbis I Audio",
@@ -614,7 +635,7 @@ private fun InfoDetailBottomSheet(
                             .padding(12.dp)
                     ) {
                         Text(
-                            text = "Excluded Proprietary Formats: Apple Lossless (ALAC / .alac, plus M4A files wrapping an 'alac' codec atom) and AIFF (.aif / .aiff) are intentionally excluded during library scanning and playback.",
+                            text = "Note on Proprietary Formats: Direct Stream Digital (.dsf / .dff) and proprietary licensed MQA hardware unfolding are excluded to preserve bit-accurate open PCM playback.",
                             color = palette.textTertiary,
                             fontSize = 11.sp,
                             lineHeight = 16.sp,

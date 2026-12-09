@@ -1,5 +1,6 @@
 package com.example.ui.theme
 
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Shapes
@@ -11,6 +12,11 @@ import androidx.compose.runtime.ReadOnlyComposable
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
+import com.example.ui.theme.materialyou.LocalMaterialYouRuntime
+import com.example.ui.theme.materialyou.MaterialYouConfig
+import com.example.ui.theme.materialyou.MaterialYouRuntime
+import com.example.ui.theme.materialyou.rememberMaterialYouRuntime
+import com.example.ui.theme.materialyou.toHarmonizedAurisPalette
 
 val AurisShapes = Shapes(
     extraSmall = RoundedCornerShape(8.dp),
@@ -78,17 +84,56 @@ private val LightAuroraColorScheme = lightColorScheme(
 @Composable
 fun AurisTheme(
     darkTheme: Boolean = true,
+    isMaterialYou: Boolean = false,
+    materialYouConfig: MaterialYouConfig? = null,
+    systemDark: Boolean = isSystemInDarkTheme(),
+    wallpaperRefreshTick: Int = 0,
     content: @Composable () -> Unit
 ) {
-    val palette = if (darkTheme) DarkAurisPalette else LightAurisPalette
-    val colorScheme = if (darkTheme) NoirAuroraColorScheme else LightAuroraColorScheme
-    CompositionLocalProvider(LocalAurisPalette provides palette) {
-        MaterialTheme(
-            colorScheme = colorScheme,
-            typography = Typography,
-            shapes = AurisShapes,
-            content = content
+    val activeConfig = materialYouConfig ?: MaterialYouConfig()
+    val myRuntime = rememberMaterialYouRuntime(
+        isMaterialYouActive = isMaterialYou,
+        config = activeConfig,
+        systemDark = systemDark,
+        wallpaperRefreshTick = wallpaperRefreshTick
+    )
+
+    if (myRuntime.isActive) {
+        val palette = myRuntime.colorScheme.toHarmonizedAurisPalette(
+            isDark = myRuntime.isDark,
+            customAccentArgb = myRuntime.config.color.customAccentArgb
         )
+        val cardRadius = myRuntime.config.library.cardCornerRadiusDp.coerceIn(4f, 28f)
+        val shapes = AurisShapes.copy(
+            small = RoundedCornerShape((cardRadius * 0.7f).coerceAtLeast(4f).dp),
+            medium = RoundedCornerShape(cardRadius.dp),
+            large = RoundedCornerShape((cardRadius + 4f).dp)
+        )
+        CompositionLocalProvider(
+            LocalAurisPalette provides palette,
+            LocalMaterialYouRuntime provides myRuntime
+        ) {
+            MaterialTheme(
+                colorScheme = myRuntime.colorScheme,
+                typography = myRuntime.typography,
+                shapes = shapes,
+                content = content
+            )
+        }
+    } else {
+        val palette = if (darkTheme) DarkAurisPalette else LightAurisPalette
+        val colorScheme = if (darkTheme) NoirAuroraColorScheme else LightAuroraColorScheme
+        CompositionLocalProvider(
+            LocalAurisPalette provides palette,
+            LocalMaterialYouRuntime provides MaterialYouRuntime(isActive = false)
+        ) {
+            MaterialTheme(
+                colorScheme = colorScheme,
+                typography = Typography,
+                shapes = AurisShapes,
+                content = content
+            )
+        }
     }
 }
 

@@ -78,6 +78,31 @@ int32_t AurisNativeDecoder::mapWavToAndroidEncoding(const WavStreamInfo& info) {
     }
 }
 
+int32_t AurisNativeDecoder::mapAiffToAndroidEncoding(const AiffStreamInfo& info) {
+    if (info.isFloat) return kAndroidPcmFloat;
+    switch (info.outputBitsPerSample) {
+        case 24:
+            return kAndroidPcm24BitPacked;
+        case 32:
+            return kAndroidPcm32Bit;
+        case 16:
+        default:
+            return kAndroidPcm16Bit;
+    }
+}
+
+int32_t AurisNativeDecoder::mapAlacToAndroidEncoding(const AlacStreamInfo& info) {
+    switch (info.bitsPerSample) {
+        case 24:
+            return kAndroidPcm24BitPacked;
+        case 32:
+            return kAndroidPcm32Bit;
+        case 16:
+        default:
+            return kAndroidPcm16Bit;
+    }
+}
+
 int32_t AurisNativeDecoder::mapMediaCodecPcmEncoding(int32_t ndkPcmEncoding) {
     // NDK AMediaFormat PCM encoding integers match AudioFormat.ENCODING_PCM_* constants (2=16bit, 4=float, 21=24bit, 22=32bit).
     switch (ndkPcmEncoding) {
@@ -108,6 +133,8 @@ void AurisNativeDecoder::close() {
     stopWorkerLocked();
 
     wavReader_.close();
+    aiffReader_.close();
+    alacDecoder_.close();
     if (codec_) {
         AMediaCodec_stop(codec_);
         AMediaCodec_delete(codec_);
@@ -189,7 +216,57 @@ AndeOpenResult AurisNativeDecoder::openFd(
         return res;
     }
 
-    // Not RIFF/WAVE uncompressed PCM — if hint strictly said raw wav without container, fall back to NDK MediaExtractor.
+    // 2. Direct IFF FORM/AIFF & FORM/AIFC zero-codec reader path
+    if (aiffReader_.openFd(fd, offsetBytes, lengthBytes)) {
+        const AiffStreamInfo& info = aiffReader_.info();
+        const int32_t enc = mapAiffToAndroidEncoding(info);
+        pathCode_ = ANDE_PATH_DIRECT_AIFF_PCM;
+        currentSampleRate_.store(info.sampleRate, std::memory_order_release);
+        currentChannelCount_.store(info.channelCount, std::memory_order_release);
+        currentAndroidEncoding_.store(enc, std::memory_order_release);
+        durationUs_.store(info.durationUs, std::memory_order_release);
+
+        isOpen_.store(true, std::memory_order_release);
+        workerRunning_.store(true, std::memory_order_release);
+        workerThread_ = std::thread(&AurisNativeDecoder::workerLoop, this);
+
+        res.success = true;
+        res.pathCode = ANDE_PATH_DIRECT_AIFF_PCM;
+        res.sampleRate = info.sampleRate;
+        res.channelCount = info.channelCount;
+        res.androidEncoding = enc;
+        res.neonActive = caps_.hasNeon;
+        res.durationUs = info.durationUs;
+        res.mimeType = "audio/x-aiff-direct";
+        return res;
+    }
+
+    // 3. Native C++ Apple Lossless (ALAC in MP4/M4A or CAF) decoder path
+    if (alacDecoder_.openFd(fd, offsetBytes, lengthBytes)) {
+        const AlacStreamInfo& info = alacDecoder_.info();
+        const int32_t enc = mapAlacToAndroidEncoding(info);
+        pathCode_ = ANDE_PATH_NATIVE_ALAC;
+        currentSampleRate_.store(info.sampleRate, std::memory_order_release);
+        currentChannelCount_.store(info.channelCount, std::memory_order_release);
+        currentAndroidEncoding_.store(enc, std::memory_order_release);
+        durationUs_.store(info.durationUs, std::memory_order_release);
+
+        isOpen_.store(true, std::memory_order_release);
+        workerRunning_.store(true, std::memory_order_release);
+        workerThread_ = std::thread(&AurisNativeDecoder::workerLoop, this);
+
+        res.success = true;
+        res.pathCode = ANDE_PATH_NATIVE_ALAC;
+        res.sampleRate = info.sampleRate;
+        res.channelCount = info.channelCount;
+        res.androidEncoding = enc;
+        res.neonActive = caps_.hasNeon;
+        res.durationUs = info.durationUs;
+        res.mimeType = "audio/alac";
+        return res;
+    }
+
+    // Not direct WAV/AIFF/ALAC — fall back to NDK MediaExtractor + AMediaCodec (FLAC, AAC, MP3, Opus, etc.)
     const int dupFd = ::dup(fd);
     if (dupFd < 0) return res;
 
@@ -390,6 +467,10 @@ void AurisNativeDecoder::workerLoop() {
 
             if (pathCode_ == ANDE_PATH_DIRECT_WAV_PCM) {
                 wavReader_.seekUs(target);
+            } else if (pathCode_ == ANDE_PATH_DIRECT_AIFF_PCM) {
+                aiffReader_.seekUs(target);
+            } else if (pathCode_ == ANDE_PATH_NATIVE_ALAC) {
+                alacDecoder_.seekUs(target);
             } else if (pathCode_ == ANDE_PATH_NDK_MEDIACODEC && extractor_ && codec_) {
                 AMediaExtractor_seekTo(extractor_, target, AMEDIAEXTRACTOR_SEEK_CLOSEST_SYNC);
                 AMediaCodec_flush(codec_);
@@ -398,9 +479,37 @@ void AurisNativeDecoder::workerLoop() {
             }
         }
 
-        if (pathCode_ == ANDE_PATH_DIRECT_WAV_PCM) {
-            const WavStreamInfo& info = wavReader_.info();
-            const int32_t bytesPerFrame = std::max(2, info.blockAlign);
+        if (pathCode_ == ANDE_PATH_DIRECT_WAV_PCM ||
+            pathCode_ == ANDE_PATH_DIRECT_AIFF_PCM ||
+            pathCode_ == ANDE_PATH_NATIVE_ALAC) {
+            int32_t sr = 48000;
+            int32_t ch = 2;
+            int32_t enc = kAndroidPcm16Bit;
+            int32_t bytesPerFrame = 4;
+            int64_t totalDurUs = 0;
+            if (pathCode_ == ANDE_PATH_DIRECT_WAV_PCM) {
+                const WavStreamInfo& info = wavReader_.info();
+                sr = info.sampleRate;
+                ch = info.channelCount;
+                enc = mapWavToAndroidEncoding(info);
+                bytesPerFrame = std::max(2, info.blockAlign);
+                totalDurUs = info.durationUs;
+            } else if (pathCode_ == ANDE_PATH_DIRECT_AIFF_PCM) {
+                const AiffStreamInfo& info = aiffReader_.info();
+                sr = info.sampleRate;
+                ch = info.channelCount;
+                enc = mapAiffToAndroidEncoding(info);
+                bytesPerFrame = std::max(2, info.outputBlockAlign);
+                totalDurUs = info.durationUs;
+            } else {
+                const AlacStreamInfo& info = alacDecoder_.info();
+                sr = info.sampleRate;
+                ch = info.channelCount;
+                enc = mapAlacToAndroidEncoding(info);
+                bytesPerFrame = std::max(2, info.outputBlockAlign);
+                totalDurUs = info.durationUs;
+            }
+
             const int32_t maxAligned = static_cast<int32_t>(kMaxPacketBytes - (kMaxPacketBytes % static_cast<size_t>(bytesPerFrame)));
             const int32_t targetPacketBytes = std::min(maxAligned, std::max(bytesPerFrame * 256, bytesPerFrame * 2048));
 
@@ -408,7 +517,11 @@ void AurisNativeDecoder::workerLoop() {
             bool eos = false;
             const int64_t cpuStart = threadCpuTimeNs();
             const auto wallStart = std::chrono::steady_clock::now();
-            const int32_t bytesRead = wavReader_.readFrames(workerScratch_.data(), static_cast<size_t>(targetPacketBytes), &ptsUs, &eos);
+            const int32_t bytesRead = (pathCode_ == ANDE_PATH_DIRECT_WAV_PCM)
+                ? wavReader_.readFrames(workerScratch_.data(), static_cast<size_t>(targetPacketBytes), &ptsUs, &eos)
+                : ((pathCode_ == ANDE_PATH_DIRECT_AIFF_PCM)
+                    ? aiffReader_.readFrames(workerScratch_.data(), static_cast<size_t>(targetPacketBytes), &ptsUs, &eos)
+                    : alacDecoder_.readFrames(workerScratch_.data(), static_cast<size_t>(targetPacketBytes), &ptsUs, &eos));
             const auto wallEnd = std::chrono::steady_clock::now();
             const int64_t cpuEnd = threadCpuTimeNs();
 
@@ -433,17 +546,16 @@ void AurisNativeDecoder::workerLoop() {
                     workerScratch_.data(),
                     bytesRead,
                     ptsUs,
-                    info.sampleRate,
-                    info.channelCount,
-                    mapWavToAndroidEncoding(info),
+                    sr,
+                    ch,
+                    enc,
                     eos && bytesRead == 0
                 )) {
                 continue;
             }
             if (eos) {
                 if (bytesRead > 0) {
-                    pushPacketBlocking(nullptr, 0, info.durationUs, info.sampleRate, info.channelCount,
-                                       mapWavToAndroidEncoding(info), true);
+                    pushPacketBlocking(nullptr, 0, totalDurUs, sr, ch, enc, true);
                 }
                 // Wait cleanly for either seek or close without busy-spinning
                 while (!stopRequested_.load(std::memory_order_acquire) &&

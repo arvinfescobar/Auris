@@ -45,6 +45,7 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
@@ -56,6 +57,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
@@ -66,6 +68,12 @@ import androidx.compose.ui.unit.sp
 import com.example.data.model.Track
 import com.example.ui.theme.AurisColors
 import com.example.ui.theme.PlusJakartaSans
+import com.example.ui.theme.materialyou.AurisMaterialYou
+import com.example.ui.theme.materialyou.LibraryCardStyle
+import com.example.ui.theme.materialyou.TypographyRole
+import com.example.ui.theme.materialyou.materialYouLibraryCard
+import com.example.ui.theme.materialyou.toComposeShape
+import com.example.ui.theme.materialyou.toContentScale
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
@@ -84,6 +92,9 @@ fun TrackItem(
     modifier: Modifier = Modifier
 ) {
     val palette = AurisColors
+    val my = AurisMaterialYou
+    val libCfg = my.config.library
+    val trackArtStyle = my.config.artwork.trackList
     var showMenu by remember { mutableStateOf(false) }
     var showTrackInfoSheet by remember { mutableStateOf(false) }
 
@@ -177,30 +188,77 @@ fun TrackItem(
         }
     }
 
-    Column(
-        modifier = modifier
+    val outerRowMod = if (my.isActive) {
+        modifier
+            .fillMaxWidth()
+            .padding(
+                horizontal = 10.dp,
+                vertical = (libCfg.itemSpacingDp * 0.4f).coerceIn(1f, 8f).dp
+            )
+            .testTag("track_item_${track.id}")
+    } else {
+        modifier
             .fillMaxWidth()
             .testTag("track_item_${track.id}")
-    ) {
-        Row(
-            modifier = Modifier
+    }
+    Column(modifier = outerRowMod) {
+        val scheme = MaterialTheme.colorScheme
+        val rowModifier = if (my.isActive) {
+            val containerBg = if (isCurrentTrack) {
+                scheme.primaryContainer.copy(alpha = 0.72f)
+            } else null
+            Modifier
+                .fillMaxWidth()
+                .materialYouLibraryCard(
+                    style = libCfg.cardStyle,
+                    cornerRadiusDp = libCfg.cardCornerRadiusDp,
+                    elevationDp = libCfg.cardElevationDp,
+                    customContainerArgb = libCfg.customCardContainerArgb
+                )
+                .let { m -> if (containerBg != null) m.background(containerBg) else m }
+                .clickable { onClick() }
+                .padding(
+                    horizontal = libCfg.cardPaddingDp.coerceIn(6f, 20f).dp,
+                    vertical = libCfg.density.verticalPadDp.dp
+                )
+        } else {
+            Modifier
                 .fillMaxWidth()
                 .clickable { onClick() }
                 .background(if (isCurrentTrack) palette.electricCyan.copy(alpha = 0.12f) else Color.Transparent)
-                .padding(horizontal = 14.dp, vertical = 10.dp),
+                .padding(horizontal = 14.dp, vertical = 10.dp)
+        }
+        Row(
+            modifier = rowModifier,
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            // Square album artwork (56dp, 10dp subtle radius, uncropped aspect-preserved)
+            val artSize = if (my.isActive) (56f * trackArtStyle.sizeScale).coerceIn(40f, 80f).dp else 56.dp
+            val artShape = if (my.isActive) trackArtStyle.toComposeShape() else RoundedCornerShape(10.dp)
+            val artBg = if (my.isActive) {
+                trackArtStyle.containerBgArgb?.let { Color(it) } ?: scheme.surfaceContainerHighest
+            } else {
+                palette.pitchBlack
+            }
             Box(
                 modifier = Modifier
-                    .size(56.dp)
-                    .clip(RoundedCornerShape(10.dp))
-                    .background(palette.pitchBlack)
+                    .size(artSize)
+                    .let { m ->
+                        if (my.isActive && trackArtStyle.shadowElevationDp > 0f) {
+                            m.shadow(trackArtStyle.shadowElevationDp.coerceAtMost(12f).dp, artShape)
+                        } else m
+                    }
+                    .clip(artShape)
+                    .background(artBg)
+                    .let { m ->
+                        if (my.isActive && trackArtStyle.paddingDp > 0f && !trackArtStyle.edgeToEdge) {
+                            m.padding((trackArtStyle.paddingDp * 0.4f).coerceAtMost(5f).dp)
+                        } else m
+                    }
                     .border(
                         0.5.dp,
                         if (isCurrentTrack) palette.electricCyan.copy(alpha = 0.5f) else palette.glassBorder,
-                        RoundedCornerShape(10.dp)
+                        artShape
                     )
                     .testTag("track_item_artwork_${track.id}"),
                 contentAlignment = Alignment.Center
@@ -212,8 +270,8 @@ fun TrackItem(
                     targetSizePx = 160,
                     rawArtworkEnabled = rawArtworkEnabled,
                     contentDescription = track.title,
-                    contentScale = ContentScale.Fit,
-                    modifier = Modifier.size(56.dp),
+                    contentScale = if (my.isActive) trackArtStyle.toContentScale() else ContentScale.Fit,
+                    modifier = Modifier.size(artSize),
                     placeholder = {
                         Icon(
                             imageVector = if (isCurrentTrack && isPlaying) Icons.Default.Equalizer else Icons.Default.MusicNote,
@@ -238,7 +296,7 @@ fun TrackItem(
                             color = palette.accentOnPrimary,
                             fontSize = 7.5.sp,
                             fontWeight = FontWeight.Bold,
-                            fontFamily = PlusJakartaSans,
+                            fontFamily = if (my.isActive) my.fontFamilyFor(TypographyRole.CONTROLS) else PlusJakartaSans,
                             maxLines = 1
                         )
                     }
@@ -247,96 +305,115 @@ fun TrackItem(
 
             // Track Metadata
             Column(modifier = Modifier.weight(1f)) {
-                FlowRow(
-                    verticalArrangement = Arrangement.spacedBy(2.dp),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    val badgeColor = if (track.isHiRes) palette.electricCyan else palette.textSecondary
+                val showCodec = !my.isActive || libCfg.showCodec
+                val showDr = !my.isActive || libCfg.showDynamicRange
+                val showSr = !my.isActive || libCfg.showSampleRate
+                val showBits = !my.isActive || libCfg.showBitDepth
+                val showTitle = !my.isActive || libCfg.showTrackTitle
+                val showArtist = !my.isActive || libCfg.showTrackArtist
+                val showAlbum = !my.isActive || libCfg.showTrackAlbum
+                val metaFont = if (my.isActive) my.fontFamilyFor(TypographyRole.METADATA) else PlusJakartaSans
 
-                    Text(
-                        text = track.audioBadgeLabel,
-                        color = badgeColor,
-                        fontSize = 9.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        fontFamily = PlusJakartaSans
-                    )
+                if (showCodec || showDr || track.hasLyrics) {
+                    FlowRow(
+                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        val badgeColor = if (track.isHiRes) palette.electricCyan else palette.textSecondary
+                        var hasLeading = false
 
-                    val drBadge = track.dynamicRangeBadgeText
-                    if (drBadge != null) {
-                        Text(
-                            text = "•",
-                            color = palette.textTertiary,
-                            fontSize = 9.sp
-                        )
+                        if (showCodec || showSr || showBits) {
+                            Text(
+                                text = track.audioBadgeLabel,
+                                color = badgeColor,
+                                fontSize = 9.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                fontFamily = metaFont
+                            )
+                            hasLeading = true
+                        }
 
-                        Text(
-                            text = drBadge,
-                            color = palette.bitPerfectEmerald,
-                            fontSize = 9.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            fontFamily = PlusJakartaSans
-                        )
-                    }
+                        val drBadge = if (showDr) track.dynamicRangeBadgeText else null
+                        if (drBadge != null) {
+                            if (hasLeading) Text(text = "•", color = palette.textTertiary, fontSize = 9.sp)
+                            Text(
+                                text = drBadge,
+                                color = palette.bitPerfectEmerald,
+                                fontSize = 9.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                fontFamily = metaFont
+                            )
+                            hasLeading = true
+                        }
 
-                    Text(
-                        text = "•",
-                        color = palette.textTertiary,
-                        fontSize = 9.sp
-                    )
+                        if (showCodec) {
+                            if (hasLeading) Text(text = "•", color = palette.textTertiary, fontSize = 9.sp)
+                            Text(
+                                text = track.format.substringBefore(" ").uppercase(),
+                                color = palette.textSecondary,
+                                fontSize = 9.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                fontFamily = metaFont
+                            )
+                            hasLeading = true
+                        }
 
-                    Text(
-                        text = track.format.substringBefore(" ").uppercase(),
-                        color = palette.textSecondary,
-                        fontSize = 9.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        fontFamily = PlusJakartaSans
-                    )
-
-                    if (track.hasLyrics) {
-                        Text(
-                            text = "•",
-                            color = palette.textTertiary,
-                            fontSize = 9.sp
-                        )
-                        Text(
-                            text = "LYRICS",
-                            color = palette.electricCyan,
-                            fontSize = 8.5.sp,
-                            fontWeight = FontWeight.Bold,
-                            fontFamily = PlusJakartaSans
-                        )
+                        if (track.hasLyrics) {
+                            if (hasLeading) Text(text = "•", color = palette.textTertiary, fontSize = 9.sp)
+                            Text(
+                                text = "LYRICS",
+                                color = palette.electricCyan,
+                                fontSize = 8.5.sp,
+                                fontWeight = FontWeight.Bold,
+                                fontFamily = metaFont
+                            )
+                        }
                     }
                 }
 
-                Spacer(modifier = Modifier.height(2.dp))
+                if (showTitle) {
+                    Spacer(modifier = Modifier.height(2.dp))
+                    AurisMarqueeText(
+                        text = track.title,
+                        color = if (isCurrentTrack) palette.electricCyan else palette.textPrimary,
+                        fontSize = 14.5.sp,
+                        fontWeight = if (isCurrentTrack) FontWeight.Bold else FontWeight.SemiBold,
+                        typographyRole = TypographyRole.TRACK_TITLES,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("track_item_title_${track.id}")
+                    )
+                }
 
-                AurisMarqueeText(
-                    text = track.title,
-                    color = if (isCurrentTrack) palette.electricCyan else palette.textPrimary,
-                    fontSize = 14.5.sp,
-                    fontWeight = if (isCurrentTrack) FontWeight.Bold else FontWeight.SemiBold,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("track_item_title_${track.id}")
-                )
+                if (showArtist || showAlbum) {
+                    val subtitleText = listOfNotNull(
+                        track.artist.takeIf { showArtist },
+                        track.album.takeIf { showAlbum }
+                    ).joinToString(" • ")
+                    AurisMarqueeText(
+                        text = subtitleText,
+                        color = palette.textSecondary,
+                        fontSize = 11.5.sp,
+                        typographyRole = if (showArtist) TypographyRole.ARTIST_NAMES else TypographyRole.ALBUM_NAMES,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("track_item_subtitle_${track.id}")
+                    )
+                }
 
-                AurisMarqueeText(
-                    text = "${track.artist} • ${track.album}",
-                    color = palette.textSecondary,
-                    fontSize = 11.5.sp,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("track_item_subtitle_${track.id}")
-                )
-
-                Spacer(modifier = Modifier.height(1.dp))
-
-                Text(
-                    text = "${track.sampleRateFormatted} / ${track.bitDepthFormatted} • ${track.bitrateKbps} kbps",
-                    color = palette.textTertiary,
-                    fontSize = 10.sp,
-                    fontFamily = PlusJakartaSans
-                )
+                if (showSr || showBits) {
+                    Spacer(modifier = Modifier.height(1.dp))
+                    val techParts = listOfNotNull(
+                        track.sampleRateFormatted.takeIf { showSr },
+                        track.bitDepthFormatted.takeIf { showBits }
+                    ).joinToString(" / ")
+                    Text(
+                        text = "$techParts • ${track.bitrateKbps} kbps",
+                        color = palette.textTertiary,
+                        fontSize = 10.sp,
+                        fontFamily = metaFont
+                    )
+                }
             }
 
             // Duration & Three-Dot Ellipsis Menu Button
@@ -344,13 +421,15 @@ fun TrackItem(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(2.dp)
             ) {
-                Text(
-                    text = track.durationFormatted,
-                    color = palette.textSecondary,
-                    fontSize = 11.sp,
-                    fontFamily = PlusJakartaSans,
-                    fontWeight = FontWeight.Normal
-                )
+                if (!my.isActive || libCfg.showDuration) {
+                    Text(
+                        text = track.durationFormatted,
+                        color = palette.textSecondary,
+                        fontSize = 11.sp,
+                        fontFamily = if (my.isActive) my.fontFamilyFor(TypographyRole.METADATA) else PlusJakartaSans,
+                        fontWeight = FontWeight.Normal
+                    )
+                }
 
                 Box {
                     IconButton(
@@ -456,11 +535,13 @@ fun TrackItem(
             }
         }
 
-        HorizontalDivider(
-            color = palette.subtleDivider,
-            thickness = 0.5.dp,
-            modifier = Modifier.padding(start = 82.dp)
-        )
+        if (!my.isActive || libCfg.cardStyle == LibraryCardStyle.TRANSPARENT) {
+            HorizontalDivider(
+                color = palette.subtleDivider,
+                thickness = 0.5.dp,
+                modifier = Modifier.padding(start = 82.dp)
+            )
+        }
     }
 }
 

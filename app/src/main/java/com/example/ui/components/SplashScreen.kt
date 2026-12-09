@@ -23,6 +23,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -35,6 +36,8 @@ import androidx.compose.ui.draw.scale
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
@@ -45,6 +48,12 @@ import androidx.compose.ui.unit.sp
 import com.example.R
 import com.example.ui.theme.AurisColors
 import com.example.ui.theme.PlusJakartaSans
+import com.example.ui.theme.materialyou.AurisMaterialYou
+import com.example.ui.theme.materialyou.SplashAlignment
+import com.example.ui.theme.materialyou.SplashBackgroundMode
+import com.example.ui.theme.materialyou.SplashLogoStyle
+import com.example.ui.theme.materialyou.TypographyRole
+import com.example.ui.theme.materialyou.ensureContrastForeground
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.math.cos
@@ -65,15 +74,22 @@ fun SplashScreen(
     onSplashFinished: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    if (AurisMaterialYou.isActive) {
+        MaterialYouSplashScreen(
+            onSplashFinished = onSplashFinished,
+            modifier = modifier
+        )
+        return
+    }
+
     val palette = AurisColors
-    // 5-second choreographed cinematic splash
+    // 5-second choreographed cinematic splash (Obsidian Dark & Misty White invariant)
     val brushAlpha = remember { Animatable(0f) }
     val brushScale = remember { Animatable(0.85f) }
     val explosionProgress = remember { Animatable(0f) }
     val coalesceProgress = remember { Animatable(0f) }
     val wordmarkAlpha = remember { Animatable(0f) }
 
-    // Particle field adapted cleanly for Dark Noir and Daylight Glass themes
     val particles = remember(palette.isDark) {
         val list = mutableListOf<SparkleParticle>()
         val colors = if (palette.isDark) {
@@ -227,6 +243,131 @@ fun SplashScreen(
                 letterSpacing = 8.sp,
                 textAlign = TextAlign.Center,
                 modifier = Modifier.alpha(wordmarkAlpha.value)
+            )
+        }
+    }
+}
+
+@Composable
+private fun MaterialYouSplashScreen(
+    onSplashFinished: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val my = AurisMaterialYou
+    val scheme = MaterialTheme.colorScheme
+    val splash = my.config.splash
+
+    val backdropColor = when (splash.backgroundMode) {
+        SplashBackgroundMode.THEME_SURFACE -> scheme.background
+        SplashBackgroundMode.DYNAMIC_ACCENT -> scheme.primaryContainer
+        SplashBackgroundMode.SOLID_DARK -> Color(0xFF0B0E14)
+        SplashBackgroundMode.SOLID_LIGHT -> Color(0xFFF7F9FC)
+        SplashBackgroundMode.CUSTOM -> splash.customBackgroundArgb?.let { Color(it) } ?: scheme.background
+    }
+
+    val isLightBg = backdropColor.luminance() > 0.45f
+    val wordmarkInk = ensureContrastForeground(
+        background = backdropColor,
+        preferredLight = Color(0xFFF4F7FC),
+        preferredDark = Color(0xFF12161E)
+    )
+
+    val logoTint: Color? = when (splash.logoStyle) {
+        SplashLogoStyle.ORIGINAL -> null
+        SplashLogoStyle.MATERIAL_YOU -> scheme.primary
+        SplashLogoStyle.MONOCHROME -> if (isLightBg) Color(0xFF141821) else Color(0xFFF5F7FA)
+        SplashLogoStyle.CUSTOM_TINT -> splash.customLogoTintArgb?.let { Color(it) } ?: scheme.primary
+    }
+
+    val revealAlpha = remember { Animatable(if (splash.subtleMotionEnabled) 0f else 1f) }
+    val revealScale = remember { Animatable(if (splash.subtleMotionEnabled) 0.90f else 1f) }
+
+    LaunchedEffect(splash.fastLaunchEnabled, splash.subtleMotionEnabled) {
+        if (splash.subtleMotionEnabled) {
+            val animMs = if (splash.fastLaunchEnabled) 260 else 650
+            launch { revealAlpha.animateTo(1f, tween(animMs, easing = FastOutSlowInEasing)) }
+            launch { revealScale.animateTo(1f, tween(animMs + 60, easing = FastOutSlowInEasing)) }
+        }
+        delay(if (splash.fastLaunchEnabled) 420L else 1550L)
+        onSplashFinished()
+    }
+
+    val boxAlignment = when (splash.alignment) {
+        SplashAlignment.CENTER -> Alignment.Center
+        SplashAlignment.UPPER_THIRD -> Alignment.TopCenter
+        SplashAlignment.LOWER_THIRD -> Alignment.BottomCenter
+    }
+
+    val alignmentPadding = when (splash.alignment) {
+        SplashAlignment.CENTER -> Modifier
+        SplashAlignment.UPPER_THIRD -> Modifier.padding(top = 110.dp)
+        SplashAlignment.LOWER_THIRD -> Modifier.padding(bottom = 110.dp)
+    }
+
+    Box(
+        modifier = modifier
+            .fillMaxSize()
+            .background(backdropColor)
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null
+            ) { onSplashFinished() }
+            .testTag("auris_material_you_splash"),
+        contentAlignment = boxAlignment
+    ) {
+        if (splash.backgroundMode == SplashBackgroundMode.THEME_SURFACE ||
+            splash.backgroundMode == SplashBackgroundMode.DYNAMIC_ACCENT
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(340.dp)
+                    .alpha(0.24f)
+                    .background(
+                        brush = Brush.radialGradient(
+                            colors = listOf(
+                                scheme.primary.copy(alpha = 0.42f),
+                                scheme.tertiary.copy(alpha = 0.18f),
+                                Color.Transparent
+                            )
+                        ),
+                        shape = CircleShape
+                    )
+            )
+        }
+
+        Column(
+            modifier = Modifier
+                .safeDrawingPadding()
+                .then(alignmentPadding)
+                .padding(horizontal = 24.dp)
+                .alpha(revealAlpha.value)
+                .scale(revealScale.value),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center
+        ) {
+            val logoRes = if (splash.logoStyle == SplashLogoStyle.ORIGINAL) {
+                R.drawable.auris_splash_logo
+            } else {
+                R.drawable.ic_launcher_monochrome
+            }
+            Image(
+                painter = painterResource(id = logoRes),
+                contentDescription = "Auris Master Audio",
+                colorFilter = logoTint?.let { ColorFilter.tint(it) },
+                modifier = Modifier.size(splash.logoSizeDp.coerceIn(110f, 240f).dp),
+                contentScale = ContentScale.Fit
+            )
+
+            Spacer(modifier = Modifier.height(16.dp))
+
+            Text(
+                text = "A U R I S",
+                color = wordmarkInk,
+                fontSize = 24.sp,
+                fontWeight = FontWeight.Bold,
+                fontFamily = my.fontFamilyFor(TypographyRole.HEADINGS),
+                letterSpacing = 7.sp,
+                textAlign = TextAlign.Center
             )
         }
     }

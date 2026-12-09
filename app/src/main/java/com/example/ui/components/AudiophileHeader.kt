@@ -24,12 +24,15 @@ import androidx.compose.material.icons.filled.QueueMusic
 import androidx.compose.material.icons.filled.Sync
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -40,6 +43,10 @@ import com.example.audio.engine.PlaybackStatusPresentation
 import com.example.audio.engine.SignalPathInfo
 import com.example.ui.theme.AurisColors
 import com.example.ui.theme.PlusJakartaSans
+import com.example.ui.theme.materialyou.AurisMaterialYou
+import com.example.ui.theme.materialyou.MaterialYouButtonStyle
+import com.example.ui.theme.materialyou.TypographyRole
+import com.example.ui.theme.materialyou.ensureContrastForeground
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -56,6 +63,7 @@ fun AudiophileHeader(
     modifier: Modifier = Modifier
 ) {
     val palette = AurisColors
+    val my = AurisMaterialYou
     val badgeText = statusPresentation?.badgeText ?: signalPath.transportBadge
     val isExclusive = if (statusPresentation != null) {
         statusPresentation.tone == PlaybackBadgeTone.BIT_PERFECT
@@ -75,6 +83,25 @@ fun AudiophileHeader(
         }
     }
     val scanBusy = isScanning || isEnriching
+    val controlsFont = if (my.isActive) my.fontFamilyFor(TypographyRole.CONTROLS) else PlusJakartaSans
+    val comp = my.config.components
+    val scheme = MaterialTheme.colorScheme
+
+    val btnShape = if (my.isActive) RoundedCornerShape(comp.buttonCornerRadiusDp.coerceIn(4f, 32f).dp) else RoundedCornerShape(16.dp)
+    val btnBg = if (my.isActive) {
+        when (comp.buttonStyle) {
+            MaterialYouButtonStyle.FILLED -> comp.customButtonBgArgb?.let { Color(it) } ?: scheme.primary
+            MaterialYouButtonStyle.TONAL -> comp.customButtonBgArgb?.let { Color(it) } ?: scheme.secondaryContainer
+            MaterialYouButtonStyle.OUTLINED, MaterialYouButtonStyle.TEXT -> Color.Transparent
+        }
+    } else Color.Transparent
+    val btnFg = if (my.isActive) {
+        comp.customButtonFgArgb?.let { Color(it) } ?: when (comp.buttonStyle) {
+            MaterialYouButtonStyle.FILLED -> ensureContrastForeground(btnBg)
+            MaterialYouButtonStyle.TONAL -> scheme.onSecondaryContainer
+            MaterialYouButtonStyle.OUTLINED, MaterialYouButtonStyle.TEXT -> scheme.primary
+        }
+    } else palette.textPrimary
 
     FlowRow(
         modifier = modifier
@@ -122,7 +149,7 @@ fun AudiophileHeader(
                     color = badgeColor,
                     fontSize = if (isCompact) 8.5.sp else 9.sp,
                     fontWeight = FontWeight.Bold,
-                    fontFamily = PlusJakartaSans,
+                    fontFamily = if (my.isActive) my.fontFamilyFor(TypographyRole.METADATA) else PlusJakartaSans,
                     letterSpacing = 0.5.sp,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
@@ -137,14 +164,31 @@ fun AudiophileHeader(
             Box(
                 modifier = Modifier
                     .defaultMinSize(minHeight = if (isCompact) 32.dp else 36.dp)
-                    .aurisGlassPanel(
-                        shape = RoundedCornerShape(16.dp),
-                        tintColor = palette.elevatedSurface,
-                        tintAlpha = if (palette.isDark) 0.72f else 0.74f,
-                        accentColor = palette.electricCyan,
-                        accentGlowAlpha = if (scanBusy) 0.14f else 0.06f,
-                        borderColor = if (scanBusy) palette.electricCyan.copy(alpha = 0.5f) else palette.glassBorder
-                    )
+                    .let { m ->
+                        if (my.isActive) {
+                            m.let { x ->
+                                if (comp.buttonElevationDp > 0f && comp.buttonStyle != MaterialYouButtonStyle.TEXT) {
+                                    x.shadow(comp.buttonElevationDp.coerceAtMost(8f).dp, btnShape)
+                                } else x
+                            }
+                                .clip(btnShape)
+                                .background(btnBg)
+                                .let { x ->
+                                    if (comp.buttonStyle == MaterialYouButtonStyle.OUTLINED) {
+                                        x.border(1.dp, scheme.outline, btnShape)
+                                    } else x
+                                }
+                        } else {
+                            m.aurisGlassPanel(
+                                shape = RoundedCornerShape(16.dp),
+                                tintColor = palette.elevatedSurface,
+                                tintAlpha = if (palette.isDark) 0.72f else 0.74f,
+                                accentColor = palette.electricCyan,
+                                accentGlowAlpha = if (scanBusy) 0.14f else 0.06f,
+                                borderColor = if (scanBusy) palette.electricCyan.copy(alpha = 0.5f) else palette.glassBorder
+                            )
+                        }
+                    }
                     .clickable { onScanClick() }
                     .padding(horizontal = if (isCompact) 9.dp else 12.dp, vertical = if (isCompact) 4.dp else 6.dp)
                     .testTag("header_media_scanner_button"),
@@ -157,14 +201,14 @@ fun AudiophileHeader(
                     if (scanBusy) {
                         CircularProgressIndicator(
                             modifier = Modifier.size(12.dp),
-                            color = palette.electricCyan,
+                            color = if (my.isActive) btnFg else palette.electricCyan,
                             strokeWidth = 1.5.dp
                         )
                     } else {
                         Icon(
                             imageVector = Icons.Default.Sync,
                             contentDescription = "Scan Media",
-                            tint = palette.electricCyan,
+                            tint = if (my.isActive) btnFg else palette.electricCyan,
                             modifier = Modifier.size(13.dp)
                         )
                     }
@@ -174,10 +218,10 @@ fun AudiophileHeader(
                             isEnriching -> "Enriching..."
                             else -> "Scan"
                         },
-                        color = palette.textPrimary,
+                        color = btnFg,
                         fontSize = if (isCompact) 10.sp else 11.sp,
                         fontWeight = FontWeight.SemiBold,
-                        fontFamily = PlusJakartaSans,
+                        fontFamily = controlsFont,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
@@ -188,14 +232,23 @@ fun AudiophileHeader(
                 modifier = Modifier
                     .minimumInteractiveComponentSize()
                     .size(if (isCompact) 34.dp else 38.dp)
-                    .aurisGlassPanel(
-                        shape = RoundedCornerShape(12.dp),
-                        tintColor = palette.elevatedSurface,
-                        tintAlpha = if (palette.isDark) 0.72f else 0.74f,
-                        accentColor = if (queueCount > 0) palette.electricCyan else palette.textTertiary,
-                        accentGlowAlpha = if (queueCount > 0) 0.10f else 0.03f,
-                        borderColor = palette.glassBorder
-                    )
+                    .let { m ->
+                        if (my.isActive) {
+                            val qShape = RoundedCornerShape((comp.buttonCornerRadiusDp * 0.8f).coerceIn(6f, 24f).dp)
+                            m.clip(qShape)
+                                .background(if (queueCount > 0) scheme.primaryContainer else scheme.surfaceContainerHigh)
+                                .border(0.75.dp, scheme.outlineVariant, qShape)
+                        } else {
+                            m.aurisGlassPanel(
+                                shape = RoundedCornerShape(12.dp),
+                                tintColor = palette.elevatedSurface,
+                                tintAlpha = if (palette.isDark) 0.72f else 0.74f,
+                                accentColor = if (queueCount > 0) palette.electricCyan else palette.textTertiary,
+                                accentGlowAlpha = if (queueCount > 0) 0.10f else 0.03f,
+                                borderColor = palette.glassBorder
+                            )
+                        }
+                    }
                     .clickable { onQueueClick() }
                     .testTag("header_queue_button"),
                 contentAlignment = Alignment.Center
@@ -203,7 +256,9 @@ fun AudiophileHeader(
                 Icon(
                     imageVector = Icons.Default.QueueMusic,
                     contentDescription = "Playback Queue",
-                    tint = if (queueCount > 0) palette.electricCyan else palette.textTertiary,
+                    tint = if (my.isActive) {
+                        if (queueCount > 0) scheme.onPrimaryContainer else scheme.onSurfaceVariant
+                    } else if (queueCount > 0) palette.electricCyan else palette.textTertiary,
                     modifier = Modifier.size(if (isCompact) 16.dp else 18.dp)
                 )
             }

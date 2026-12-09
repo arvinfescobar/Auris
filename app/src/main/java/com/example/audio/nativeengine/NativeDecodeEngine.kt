@@ -25,6 +25,8 @@ data class AndeOpenInfo(
         get() = when (pathCode) {
             NativeDecodeEngine.PATH_DIRECT_WAV_PCM -> "ANDE Direct WAV/PCM"
             NativeDecodeEngine.PATH_NDK_MEDIACODEC -> "ANDE NDK MediaCodec"
+            NativeDecodeEngine.PATH_DIRECT_AIFF_PCM -> "ANDE Direct AIFF/PCM"
+            NativeDecodeEngine.PATH_NATIVE_ALAC -> "ANDE Native ALAC"
             else -> "Android MediaCodec"
         }
 }
@@ -269,6 +271,8 @@ class NativeDecodeEngine {
         const val PATH_NONE = 0
         const val PATH_DIRECT_WAV_PCM = 1
         const val PATH_NDK_MEDIACODEC = 2
+        const val PATH_DIRECT_AIFF_PCM = 3
+        const val PATH_NATIVE_ALAC = 4
         const val MAX_PACKET_BYTES = 32768
 
         fun queryCapabilities(): AndeCapabilities {

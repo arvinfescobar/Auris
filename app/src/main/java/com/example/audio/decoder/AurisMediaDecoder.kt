@@ -470,7 +470,9 @@ class AurisMediaDecoder(
         onProgress: (positionMs: Long, durationMs: Long) -> Unit,
         onCompletion: () -> Unit,
         startPositionMs: Long = 0L,
-        spectralObservatory: SpectralObservatoryEngine? = null
+        spectralObservatory: SpectralObservatoryEngine? = null,
+        onProvideGaplessNextTrack: (() -> Track?)? = null,
+        onGaplessTrackTransition: ((nextTrack: Track, durationMs: Long) -> Unit)? = null
     ) {
         val mySessionId = activeSessionId.incrementAndGet()
         val previousJob = playbackJob
@@ -544,6 +546,8 @@ class AurisMediaDecoder(
                     onProgress = onProgress,
                     onCompletion = onCompletion,
                     spectralObservatory = spectralObservatory,
+                    onProvideGaplessNextTrack = onProvideGaplessNextTrack,
+                    onGaplessTrackTransition = onGaplessTrackTransition,
                     resources = resources,
                     sessionTelemetry = sessionTelemetry
                 )
@@ -572,13 +576,13 @@ class AurisMediaDecoder(
     }
 
     private class PlaybackPipelineState(
-        val track: Track,
-        val totalDurationUs: Long,
+        var track: Track,
+        var totalDurationUs: Long,
         var sampleRate: Int,
         var channelCount: Int,
         var pcmEncoding: Int,
-        val trueSourceBitDepth: Int,
-        val requestHiResCodecOut: Boolean,
+        var trueSourceBitDepth: Int,
+        var requestHiResCodecOut: Boolean,
         var isSpeedCustom: Boolean
     ) {
         var actualSinkSampleRate: Int = sampleRate
@@ -614,6 +618,8 @@ class AurisMediaDecoder(
         var softwareFadeTotalFrames: Int = 0
         var pendingSoftwareFadeFrames: Int = 0
         var andeSource: AndeTrackSource? = null
+        var extractor: MediaExtractor? = null
+        var codec: MediaCodec? = null
         val andeReadBuffer = ByteArray(com.example.audio.nativeengine.NativeDecodeEngine.MAX_PACKET_BYTES)
         var decoderEngineLabel: String = "Android MediaCodec"
         var neonSimdActive: Boolean = false
@@ -861,21 +867,22 @@ class AurisMediaDecoder(
         onProgress: (positionMs: Long, durationMs: Long) -> Unit,
         onCompletion: () -> Unit,
         spectralObservatory: SpectralObservatoryEngine?,
+        onProvideGaplessNextTrack: (() -> Track?)?,
+        onGaplessTrackTransition: ((nextTrack: Track, durationMs: Long) -> Unit)?,
         resources: PlaybackSessionResources,
         sessionTelemetry: SessionTelemetryState
     ) {
         val consumedPreload = if (startPositionMs == 0L) consumePreloadedPipelineIfReady(track) else null
-        var extractor: MediaExtractor? = null
         val state: PlaybackPipelineState
-        var codec: MediaCodec? = null
 
         if (consumedPreload != null) {
-            extractor = consumedPreload.extractor
-            codec = consumedPreload.codec
             state = consumedPreload.state
+            state.extractor = consumedPreload.extractor
+            state.codec = consumedPreload.codec
+            state.andeSource = consumedPreload.andeSource
             totalDurationUs = consumedPreload.durationUs
-            resources.extractor = extractor
-            resources.codec = codec
+            resources.extractor = consumedPreload.extractor
+            resources.codec = consumedPreload.codec
             resources.andeSource = consumedPreload.andeSource
             sessionTelemetry.decoderEngine = state.decoderEngineLabel
             sessionTelemetry.neonSimdActive = state.neonSimdActive
@@ -915,7 +922,6 @@ class AurisMediaDecoder(
                 sessionTelemetry.preferredEncoding = state.curPreferredEncoding
             } else {
                 val fallbackExtractor = MediaExtractor()
-                extractor = fallbackExtractor
                 resources.extractor = fallbackExtractor
                 if (!openDataSource(fallbackExtractor, track)) {
                     Log.e("AurisMediaDecoder", "Cannot open audio data source: path=${track.filePath}, uri=${track.uri}")
@@ -954,7 +960,7 @@ class AurisMediaDecoder(
                 sessionTelemetry.decoderEngine = state.decoderEngineLabel
                 sessionTelemetry.neonSimdActive = state.neonSimdActive
                 sessionTelemetry.preferredEncoding = state.curPreferredEncoding
-                codec = resources.codec ?: return
+                if (resources.codec == null) return
             }
         }
         val bufferInfo = MediaCodec.BufferInfo()
@@ -1074,7 +1080,7 @@ class AurisMediaDecoder(
                 if (recoveryAttempts < maxRecoveryAttempts) {
                     recoveryAttempts++
                     emitLifecycleForSession(mySessionId, PlaybackLifecycleState.RECOVERING, onLifecycleStateChanged)
-                    resetExtractorAndPipelineForRecovery(extractor, codec, dspProcessor, state, clearPendingSeek = false)
+                    resetExtractorAndPipelineForRecovery(dspProcessor, state, clearPendingSeek = false)
                     delay(80)
                     continue
                 } else {
@@ -1141,9 +1147,8 @@ class AurisMediaDecoder(
                 }
 
                 stepLivePlaybackIteration(
+                    scope = this,
                     mySessionId = mySessionId,
-                    extractor = extractor,
-                    codec = codec,
                     bufferInfo = bufferInfo,
                     activeProfile = activeProfile,
                     state = state,
@@ -1156,7 +1161,10 @@ class AurisMediaDecoder(
                     isUnityVolume = isUnityVolume,
                     onProgress = onProgress,
                     spectralObservatory = spectralObservatory,
-                    sessionTelemetry = sessionTelemetry
+                    resources = resources,
+                    sessionTelemetry = sessionTelemetry,
+                    onProvideGaplessNextTrack = onProvideGaplessNextTrack,
+                    onGaplessTrackTransition = onGaplessTrackTransition
                 )
             }
 
@@ -1175,7 +1183,7 @@ class AurisMediaDecoder(
                 if (recoveryAttempts < maxRecoveryAttempts) {
                     recoveryAttempts++
                     emitLifecycleForSession(mySessionId, PlaybackLifecycleState.RECOVERING, onLifecycleStateChanged)
-                    resetExtractorAndPipelineForRecovery(extractor, codec, dspProcessor, state, clearPendingSeek = true)
+                    resetExtractorAndPipelineForRecovery(dspProcessor, state, clearPendingSeek = true)
                     delay(80)
                     continue
                 } else {
@@ -1615,6 +1623,8 @@ class AurisMediaDecoder(
             requestHiResCodecOut = requestHiResCodecOut,
             isSpeedCustom = isSpeedCustom
         ).apply {
+            this.extractor = extractor
+            this.codec = codec
             curPreferredEncoding = outputPlan.androidEncoding
             curRequestedSinkRate = outputPlan.sampleRateHz
             targetOutputEncoding = outputPlan.androidEncoding
@@ -2420,9 +2430,8 @@ class AurisMediaDecoder(
     }
 
     private fun stepLivePlaybackIteration(
+        scope: CoroutineScope,
         mySessionId: Long,
-        extractor: MediaExtractor?,
-        codec: MediaCodec?,
         bufferInfo: MediaCodec.BufferInfo,
         activeProfile: LatencyProfile,
         state: PlaybackPipelineState,
@@ -2435,7 +2444,10 @@ class AurisMediaDecoder(
         isUnityVolume: () -> Boolean,
         onProgress: (positionMs: Long, durationMs: Long) -> Unit,
         spectralObservatory: SpectralObservatoryEngine?,
-        sessionTelemetry: SessionTelemetryState
+        resources: PlaybackSessionResources,
+        sessionTelemetry: SessionTelemetryState,
+        onProvideGaplessNextTrack: (() -> Track?)?,
+        onGaplessTrackTransition: ((nextTrack: Track, durationMs: Long) -> Unit)?
     ) {
         if (state.usedAAudio) {
             val natHealth = state.activeNativeAAudio?.getTelemetry()
@@ -2448,6 +2460,8 @@ class AurisMediaDecoder(
         }
 
         val andeSrc = state.andeSource
+        val extractor = state.extractor
+        val codec = state.codec
 
         pendingSeekUs?.let { seekUs ->
             if (andeSrc != null) {
@@ -2554,15 +2568,22 @@ class AurisMediaDecoder(
         } else if (state.pendingPreRollEos) {
             state.pendingPreRollEos = false
             handleEndOfStreamTail(
-                extractor = extractor,
-                codec = codec,
+                scope = scope,
+                mySessionId = mySessionId,
                 activeLoop = activeLoop,
                 state = state,
                 dspProcessor = dspProcessor,
                 dspSettings = dspSettings,
                 stemSettings = stemSettings,
                 speedConfig = speedConfig,
-                spectralObservatory = spectralObservatory
+                audiophileSettings = audiophileSettings,
+                isUnityVolume = isUnityVolume,
+                onProgress = onProgress,
+                spectralObservatory = spectralObservatory,
+                resources = resources,
+                sessionTelemetry = sessionTelemetry,
+                onProvideGaplessNextTrack = onProvideGaplessNextTrack,
+                onGaplessTrackTransition = onGaplessTrackTransition
             )
             return
         } else if (andeSrc != null) {
@@ -2781,30 +2802,317 @@ class AurisMediaDecoder(
 
         if ((frameFlags and MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0) {
             handleEndOfStreamTail(
-                extractor = extractor,
-                codec = codec,
+                scope = scope,
+                mySessionId = mySessionId,
                 activeLoop = activeLoop,
                 state = state,
                 dspProcessor = dspProcessor,
                 dspSettings = dspSettings,
                 stemSettings = stemSettings,
                 speedConfig = speedConfig,
-                spectralObservatory = spectralObservatory
+                audiophileSettings = audiophileSettings,
+                isUnityVolume = isUnityVolume,
+                onProgress = onProgress,
+                spectralObservatory = spectralObservatory,
+                resources = resources,
+                sessionTelemetry = sessionTelemetry,
+                onProvideGaplessNextTrack = onProvideGaplessNextTrack,
+                onGaplessTrackTransition = onGaplessTrackTransition
             )
         }
     }
 
+    private fun tryGaplessStitchNextTrack(
+        scope: CoroutineScope,
+        mySessionId: Long,
+        state: PlaybackPipelineState,
+        dspProcessor: DspProcessor,
+        dspSettings: () -> DspSettings,
+        stemSettings: () -> StemSettings,
+        speedConfig: () -> SpeedConfig,
+        audiophileSettings: () -> AudiophileSettings,
+        isUnityVolume: () -> Boolean,
+        onProgress: (positionMs: Long, durationMs: Long) -> Unit,
+        spectralObservatory: SpectralObservatoryEngine?,
+        resources: PlaybackSessionResources,
+        sessionTelemetry: SessionTelemetryState,
+        onProvideGaplessNextTrack: (() -> Track?)?,
+        onGaplessTrackTransition: ((nextTrack: Track, durationMs: Long) -> Unit)?
+    ): Boolean {
+        val liveSettings = audiophileSettings()
+        if (!liveSettings.isGaplessEnabled || onProvideGaplessNextTrack == null) return false
+        if (state.needsStreamRecovery || activeSessionId.get() != mySessionId || !scope.isActive) return false
+        if ((state.usedAAudio && state.activeNativeAAudio == null) || (!state.usedAAudio && state.activeTrack == null)) {
+            return false
+        }
+
+        val nextTrack = onProvideGaplessNextTrack.invoke() ?: return false
+        if ((nextTrack.filePath.isBlank() && nextTrack.uri.isBlank()) ||
+            nextTrack.filePath.startsWith("demo://") ||
+            nextTrack.uri.startsWith("demo://")
+        ) {
+            return false
+        }
+
+        val curDsp = dspSettings()
+        val curStems = stemSettings()
+        val aurisSoundActive = dspProcessor.isAurisSoundActiveOrRamping() || liveSettings.isAurisSoundEnabled
+        val isBypass = !curDsp.isMasterDspEnabled &&
+            !(curStems.isEnabled && curStems.modifiesPcm) &&
+            !aurisSoundActive
+
+        var nextPipeline = consumePreloadedPipelineIfReady(nextTrack)
+        if (nextPipeline == null) {
+            var openedExt: MediaExtractor? = null
+            var openedAnde: AndeTrackSource? = null
+            val savedPendingSeek = pendingSeekUs
+            pendingSeekUs = null
+            try {
+                val isWavTrack = nextTrack.format.equals("WAV", ignoreCase = true) ||
+                    nextTrack.filePath.endsWith(".wav", ignoreCase = true)
+                val allowFloatHint = isBypass && !isWavTrack && nextTrack.bitDepth >= 24 &&
+                    Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
+                val andeOpened = AndeTrackSource.tryOpen(context, nextTrack, allowFloatHint)
+                if (andeOpened != null && activeSessionId.get() == mySessionId) {
+                    openedAnde = andeOpened.source
+                    var nextDurUs = andeOpened.durationUs
+                    val nextState = prepareAndeAndPreRoll(
+                        scope = scope,
+                        isSessionCancelled = { activeSessionId.get() != mySessionId || !scope.isActive },
+                        applyPendingSeek = false,
+                        track = nextTrack,
+                        opened = andeOpened,
+                        allowFloatHint = allowFloatHint,
+                        speedConfig = speedConfig,
+                        audiophileSettings = audiophileSettings,
+                        onDurationKnown = { durUs -> nextDurUs = durUs }
+                    )
+                    nextPipeline = PreloadedTrackPipeline(
+                        trackId = nextTrack.id,
+                        uri = nextTrack.uri,
+                        filePath = nextTrack.filePath,
+                        extractor = null,
+                        codec = null,
+                        andeSource = openedAnde,
+                        state = nextState,
+                        durationUs = nextDurUs
+                    )
+                } else {
+                    val extractor = MediaExtractor()
+                    openedExt = extractor
+                    if (openDataSource(extractor, nextTrack)) {
+                        var audioIdx = -1
+                        var audioFmt: MediaFormat? = null
+                        for (i in 0 until extractor.trackCount) {
+                            val fmt = extractor.getTrackFormat(i)
+                            val mime = fmt.getString(MediaFormat.KEY_MIME) ?: ""
+                            if (mime.startsWith("audio/")) {
+                                audioIdx = i
+                                audioFmt = fmt
+                                break
+                            }
+                        }
+                        if (audioIdx >= 0 && audioFmt != null && activeSessionId.get() == mySessionId) {
+                            extractor.selectTrack(audioIdx)
+                            val tempResources = PlaybackSessionResources(sessionTelemetry)
+                            var nextDurUs = nextTrack.durationMs * 1000L
+                            val nextState = prepareCodecAndPreRoll(
+                                scope = scope,
+                                isSessionCancelled = { activeSessionId.get() != mySessionId || !scope.isActive },
+                                applyPendingSeek = false,
+                                track = nextTrack,
+                                extractor = extractor,
+                                format = audioFmt,
+                                dspSettings = dspSettings,
+                                stemSettings = stemSettings,
+                                speedConfig = speedConfig,
+                                audiophileSettings = audiophileSettings,
+                                resources = tempResources,
+                                onDurationKnown = { durUs -> nextDurUs = durUs }
+                            )
+                            val openedCod = tempResources.codec
+                            if (openedCod != null && activeSessionId.get() == mySessionId) {
+                                nextPipeline = PreloadedTrackPipeline(
+                                    trackId = nextTrack.id,
+                                    uri = nextTrack.uri,
+                                    filePath = nextTrack.filePath,
+                                    extractor = extractor,
+                                    codec = openedCod,
+                                    andeSource = null,
+                                    state = nextState,
+                                    durationUs = nextDurUs
+                                )
+                            } else {
+                                try { openedCod?.stop() } catch (_: Exception) {}
+                                try { openedCod?.release() } catch (_: Exception) {}
+                                try { extractor.release() } catch (_: Exception) {}
+                            }
+                        } else {
+                            try { extractor.release() } catch (_: Exception) {}
+                        }
+                    } else {
+                        try { extractor.release() } catch (_: Exception) {}
+                    }
+                }
+            } catch (_: Throwable) {
+                try { openedAnde?.close() } catch (_: Exception) {}
+                try { openedExt?.release() } catch (_: Exception) {}
+                nextPipeline = null
+            } finally {
+                if (pendingSeekUs == null) {
+                    pendingSeekUs = savedPendingSeek
+                }
+            }
+        }
+
+        val ready = nextPipeline ?: return false
+        val nextState = ready.state
+        val curTargetDevice = resolvePreferredTargetDevice(liveSettings.routingPreference)
+        val curIsUsbTarget = isUsbDevice(curTargetDevice)
+        val curIsBtTarget = isBluetoothAudioDevice(curTargetDevice)
+        val curHalNativeRate = audioManager.getProperty(AudioManager.PROPERTY_OUTPUT_SAMPLE_RATE)?.toIntOrNull() ?: 48000
+        val curDeviceRates = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            curTargetDevice?.sampleRates ?: intArrayOf()
+        } else intArrayOf()
+        val curDeviceEncs = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            curTargetDevice?.encodings ?: intArrayOf()
+        } else intArrayOf()
+        val nextOutputPlan = DirectHalManager.planDeviceCapabilityDrivenOutput(
+            sourceSampleRate = nextState.sampleRate,
+            sourceBitDepth = nextState.trueSourceBitDepth,
+            decodedEncoding = nextState.pcmEncoding,
+            deviceSampleRates = curDeviceRates,
+            deviceEncodings = curDeviceEncs,
+            halNativeRate = curHalNativeRate,
+            isUsbDevice = curIsUsbTarget,
+            isBluetoothDevice = curIsBtTarget,
+            apiLevel = Build.VERSION.SDK_INT,
+            preferRawPcm = liveSettings.isRawPcmEnabled
+        )
+
+        val curSoftVol = !liveSettings.bypassAndroidVolume && !isUnityVolume()
+        val nextSpeed = speedConfig()
+        val nextSpeedActive = abs(nextSpeed.speed - 1.0f) > 0.005f || !nextSpeed.pitchLock
+        val sameSinkParams = nextOutputPlan.sampleRateHz == state.actualSinkSampleRate &&
+            nextOutputPlan.androidEncoding == state.targetOutputEncoding
+        val usbBpChangeConflict = sessionTelemetry.appliedUsbMixerAttr != null &&
+            (!isBypass || curSoftVol || nextSpeedActive || !liveSettings.isBitPerfectEnabled || !sameSinkParams)
+
+        if (!sameSinkParams || usbBpChangeConflict || activeSessionId.get() != mySessionId) {
+            synchronized(preloadLock) {
+                if (preloadedPipeline == null && activeSessionId.get() == mySessionId) {
+                    preloadedPipeline = ready
+                } else {
+                    disposePreloadedPipeline(ready)
+                }
+            }
+            return false
+        }
+
+        val prevSampleRate = state.sampleRate
+        if (prevSampleRate != nextState.sampleRate && state.actualSinkSampleRate != prevSampleRate && prevSampleRate > 0) {
+            val resampTail = state.resamplerState.flush(prevSampleRate, state.actualSinkSampleRate)
+            if (resampTail.size >= 2) {
+                val (tailFloats, tailCount) = if (state.actualSinkChannels == 1) {
+                    val mono = downmixFloatToMono(resampTail, resampTail.size, 2)
+                    mono to mono.size
+                } else {
+                    resampTail to resampTail.size
+                }
+                writeFloatsToSink(
+                    floats = tailFloats,
+                    sampleCount = tailCount,
+                    dstEncoding = state.targetOutputEncoding,
+                    applyTpdfDither = !isBypass || state.actualSinkSampleRate != prevSampleRate || nextSpeedActive,
+                    ditherRng = state.ditherRng,
+                    usedAAudio = state.usedAAudio,
+                    nativeEngine = state.activeNativeAAudio,
+                    audioTrack = state.activeTrack,
+                    shortScratch = state.pcmTransferBuffer,
+                    byteScratch = state.rawByteTransferBuffer,
+                    onGrowShortScratch = { state.pcmTransferBuffer = it },
+                    onGrowByteScratch = { state.rawByteTransferBuffer = it },
+                    spectralObservatory = spectralObservatory,
+                    sinkSampleRate = state.actualSinkSampleRate,
+                    sinkChannels = state.actualSinkChannels
+                )
+            }
+            state.resamplerState.reset()
+        }
+
+        try { state.andeSource?.close() } catch (_: Exception) {}
+        try { state.codec?.stop() } catch (_: Exception) {}
+        try { state.codec?.release() } catch (_: Exception) {}
+        try { state.extractor?.release() } catch (_: Exception) {}
+
+        resources.andeSource = ready.andeSource
+        resources.extractor = ready.extractor
+        resources.codec = ready.codec
+        state.andeSource = ready.andeSource
+        state.extractor = ready.extractor
+        state.codec = ready.codec
+        state.track = nextTrack
+        state.totalDurationUs = ready.durationUs
+        totalDurationUs = ready.durationUs
+        state.sampleRate = nextState.sampleRate
+        state.channelCount = nextState.channelCount
+        state.pcmEncoding = nextState.pcmEncoding
+        state.trueSourceBitDepth = nextState.trueSourceBitDepth
+        state.requestHiResCodecOut = nextState.requestHiResCodecOut
+        state.isSpeedCustom = nextSpeedActive
+        state.curPreferredEncoding = nextOutputPlan.androidEncoding
+        state.curRequestedSinkRate = nextOutputPlan.sampleRateHz
+        state.decoderEngineLabel = nextState.decoderEngineLabel
+        state.neonSimdActive = nextState.neonSimdActive
+        state.inputEosSent = nextState.inputEosSent
+        state.pendingPreRollEos = nextState.pendingPreRollEos
+        state.isEos = false
+        state.preRolledFrames.clear()
+        state.preRolledFrames.addAll(nextState.preRolledFrames)
+        state.primedBackupFrames.clear()
+        currentPositionUs = 0L
+        pendingSeekUs = null
+
+        sessionTelemetry.trackBitDepth = nextTrack.bitDepth
+        sessionTelemetry.sampleRate = state.sampleRate
+        sessionTelemetry.channelCount = state.channelCount
+        sessionTelemetry.pcmEncoding = state.pcmEncoding
+        sessionTelemetry.curPreferredEncoding = state.curPreferredEncoding
+        sessionTelemetry.decoderEngine = state.decoderEngineLabel
+        sessionTelemetry.neonSimdActive = state.neonSimdActive
+        emitSessionTelemetry(mySessionId, sessionTelemetry, if (isPaused) "PAUSED" else "STARTED")
+
+        val nextDurMs = (ready.durationUs / 1000L).takeIf { it > 0L } ?: nextTrack.durationMs
+        onGaplessTrackTransition?.invoke(nextTrack, nextDurMs)
+        onProgress(0L, nextDurMs)
+
+        Log.i(
+            "AurisMediaDecoder",
+            "0ms Gapless sink stitch -> ${nextTrack.title} (${state.sampleRate}Hz/${state.channelCount}ch/enc=${state.pcmEncoding}, engine=${state.decoderEngineLabel})"
+        )
+        return true
+    }
+
     private fun handleEndOfStreamTail(
-        extractor: MediaExtractor?,
-        codec: MediaCodec?,
+        scope: CoroutineScope,
+        mySessionId: Long,
         activeLoop: LoopConfig?,
         state: PlaybackPipelineState,
         dspProcessor: DspProcessor,
         dspSettings: () -> DspSettings,
         stemSettings: () -> StemSettings,
         speedConfig: () -> SpeedConfig,
-        spectralObservatory: SpectralObservatoryEngine?
+        audiophileSettings: () -> AudiophileSettings,
+        isUnityVolume: () -> Boolean,
+        onProgress: (positionMs: Long, durationMs: Long) -> Unit,
+        spectralObservatory: SpectralObservatoryEngine?,
+        resources: PlaybackSessionResources,
+        sessionTelemetry: SessionTelemetryState,
+        onProvideGaplessNextTrack: (() -> Track?)?,
+        onGaplessTrackTransition: ((nextTrack: Track, durationMs: Long) -> Unit)?
     ) {
+        val extractor = state.extractor
+        val codec = state.codec
         if (activeLoop != null && activeLoop.isActive && activeLoop.wrapLoop && activeLoop.endMs > activeLoop.startMs) {
             val targetSeekUs = activeLoop.startMs * 1000L
             val andeSrc = state.andeSource
@@ -2821,6 +3129,27 @@ class AurisMediaDecoder(
             stemProcessor.reset()
             state.preRolledFrames.clear()
             state.pendingPreRollEos = false
+            return
+        }
+
+        if (tryGaplessStitchNextTrack(
+                scope = scope,
+                mySessionId = mySessionId,
+                state = state,
+                dspProcessor = dspProcessor,
+                dspSettings = dspSettings,
+                stemSettings = stemSettings,
+                speedConfig = speedConfig,
+                audiophileSettings = audiophileSettings,
+                isUnityVolume = isUnityVolume,
+                onProgress = onProgress,
+                spectralObservatory = spectralObservatory,
+                resources = resources,
+                sessionTelemetry = sessionTelemetry,
+                onProvideGaplessNextTrack = onProvideGaplessNextTrack,
+                onGaplessTrackTransition = onGaplessTrackTransition
+            )
+        ) {
             return
         }
 
@@ -3040,8 +3369,6 @@ class AurisMediaDecoder(
     }
 
     private fun resetExtractorAndPipelineForRecovery(
-        extractor: MediaExtractor?,
-        codec: MediaCodec?,
         dspProcessor: DspProcessor,
         state: PlaybackPipelineState,
         clearPendingSeek: Boolean
@@ -3050,8 +3377,8 @@ class AurisMediaDecoder(
         if (andeSrc != null) {
             andeSrc.seekUs(currentPositionUs.coerceAtLeast(0L))
         } else {
-            extractor?.seekTo(currentPositionUs.coerceAtLeast(0L), MediaExtractor.SEEK_TO_CLOSEST_SYNC)
-            codec?.flush()
+            state.extractor?.seekTo(currentPositionUs.coerceAtLeast(0L), MediaExtractor.SEEK_TO_CLOSEST_SYNC)
+            state.codec?.flush()
         }
         state.resamplerState.reset()
         state.wsolaStretcher.reset()
@@ -4789,7 +5116,7 @@ class AurisMediaDecoder(
     }
 
     private class SessionTelemetryState(
-        val trackBitDepth: Int,
+        @Volatile var trackBitDepth: Int,
         val dspSettings: () -> DspSettings,
         val stemSettings: () -> StemSettings,
         val aurisSoundActive: () -> Boolean = { false },

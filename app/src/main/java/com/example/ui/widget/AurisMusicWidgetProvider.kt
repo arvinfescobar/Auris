@@ -7,26 +7,48 @@ import android.content.BroadcastReceiver
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.net.Uri
+import android.os.Build
+import android.util.TypedValue
+import android.view.View
 import android.widget.RemoteViews
 import androidx.annotation.VisibleForTesting
+import androidx.compose.material3.dynamicDarkColorScheme
+import androidx.compose.material3.dynamicLightColorScheme
+import androidx.compose.ui.graphics.toArgb
+import androidx.core.content.FileProvider
 import com.example.MainActivity
 import com.example.R
+import com.example.audio.engine.AppThemeMode
+import com.example.audio.engine.EnginePreferencesStore
 import com.example.audio.engine.PlaybackRepeatMode
 import com.example.audio.service.AudioEngineHolder
 import com.example.audio.service.AurisPlaybackService
 import com.example.data.art.ArtworkManager
 import com.example.data.model.Track
+import com.example.ui.theme.materialyou.AurisWidgetKind
+import com.example.ui.theme.materialyou.MaterialYouConfig
+import com.example.ui.theme.materialyou.MaterialYouRepository
+import com.example.ui.theme.materialyou.SingleWidgetConfig
+import com.example.ui.theme.materialyou.WidgetProgressStyle
+import com.example.ui.theme.materialyou.buildMaterialYouColorScheme
+import java.io.File
+import java.io.FileOutputStream
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 
 internal data class WidgetVariantSpec(
+    val kind: AurisWidgetKind,
     val providerClass: Class<out AppWidgetProvider>,
     val layoutResId: Int,
     val isLightTheme: Boolean,
     val hasAlbumText: Boolean,
-    val hasShuffleAndRepeat: Boolean
+    val hasShuffleAndRepeat: Boolean,
+    val baseTitleSp: Float,
+    val baseArtistSp: Float
 )
 
 class AurisMusicWidgetProvider : AppWidgetProvider() {
@@ -54,39 +76,54 @@ class AurisMusicWidgetProvider : AppWidgetProvider() {
 
         private val WIDGET_VARIANTS: List<WidgetVariantSpec> = listOf(
             WidgetVariantSpec(
+                kind = AurisWidgetKind.GLASS,
                 providerClass = AurisMusicWidgetProvider::class.java,
                 layoutResId = R.layout.widget_auris_glass,
                 isLightTheme = false,
                 hasAlbumText = true,
-                hasShuffleAndRepeat = true
+                hasShuffleAndRepeat = true,
+                baseTitleSp = 15f,
+                baseArtistSp = 12f
             ),
             WidgetVariantSpec(
+                kind = AurisWidgetKind.COMPACT,
                 providerClass = AurisCompactWidgetProvider::class.java,
                 layoutResId = R.layout.widget_auris_compact_pill,
                 isLightTheme = false,
                 hasAlbumText = false,
-                hasShuffleAndRepeat = false
+                hasShuffleAndRepeat = false,
+                baseTitleSp = 13.5f,
+                baseArtistSp = 11f
             ),
             WidgetVariantSpec(
+                kind = AurisWidgetKind.COVER,
                 providerClass = AurisCoverWidgetProvider::class.java,
                 layoutResId = R.layout.widget_auris_square_cover,
                 isLightTheme = false,
                 hasAlbumText = false,
-                hasShuffleAndRepeat = false
+                hasShuffleAndRepeat = false,
+                baseTitleSp = 13.5f,
+                baseArtistSp = 11f
             ),
             WidgetVariantSpec(
+                kind = AurisWidgetKind.FROST,
                 providerClass = AurisFrostWidgetProvider::class.java,
                 layoutResId = R.layout.widget_auris_light_frost,
                 isLightTheme = true,
                 hasAlbumText = true,
-                hasShuffleAndRepeat = true
+                hasShuffleAndRepeat = true,
+                baseTitleSp = 15f,
+                baseArtistSp = 12f
             ),
             WidgetVariantSpec(
+                kind = AurisWidgetKind.STUDIO,
                 providerClass = AurisStudioWidgetProvider::class.java,
                 layoutResId = R.layout.widget_auris_studio_editorial,
                 isLightTheme = false,
                 hasAlbumText = true,
-                hasShuffleAndRepeat = true
+                hasShuffleAndRepeat = true,
+                baseTitleSp = 16f,
+                baseArtistSp = 12.5f
             )
         )
 
@@ -109,7 +146,9 @@ class AurisMusicWidgetProvider : AppWidgetProvider() {
         private const val KEY_REPEAT_MODE = "repeat_mode"
 
         private const val WIDGET_MAX_ARTWORK_PX = 288
+        private const val STUDIO_HD_ARTWORK_PX = 1080
         private const val WIDGET_MAX_IPC_BYTES = 262_144 // 256 KB Binder IPC cap
+        private const val WIDGET_ART_DIR = "widget_art"
 
         private val stateLock = Any()
         private val artExecutor = Executors.newSingleThreadExecutor { r ->
@@ -123,6 +162,7 @@ class AurisMusicWidgetProvider : AppWidgetProvider() {
         @Volatile private var lastIsPlaying: Boolean = false
         @Volatile private var lastArtworkRes: Int = R.drawable.auris_splash_logo
         @Volatile private var lastArtworkBitmap: Bitmap? = null
+        @Volatile private var lastHdArtworkUri: Uri? = null
         @Volatile private var lastProgressPct: Int = 0
         @Volatile private var lastIsShuffle: Boolean = false
         @Volatile private var lastRepeatMode: PlaybackRepeatMode = PlaybackRepeatMode.REPEAT_OFF
@@ -151,6 +191,40 @@ class AurisMusicWidgetProvider : AppWidgetProvider() {
 
         @Volatile
         private var pendingDecodeRequest: ArtDecodeRequest? = null
+
+        fun refreshAllWidgets(context: Context) {
+            val appCtx = context.applicationContext ?: context
+            val decodeJobKey = synchronized(stateLock) {
+                hydrateFromPrefsIfNeededLocked(appCtx)
+                val targetKey = currentTargetArtKey
+                val needsDecode = targetKey.isNotEmpty() &&
+                    (lastDecodedArtKey != targetKey ||
+                        lastArtworkBitmap == null ||
+                        lastArtworkBitmap?.isRecycled == true ||
+                        lastHdArtworkUri == null) &&
+                    pendingDecodeArtKey != targetKey
+                if (needsDecode) {
+                    pendingDecodeArtKey = targetKey
+                    ArtDecodeRequest(
+                        artKey = targetKey,
+                        title = lastTrackTitle,
+                        artist = lastTrackArtist,
+                        album = lastTrackAlbum,
+                        artworkDrawable = lastArtworkDrawable,
+                        artworkUri = lastArtworkUri,
+                        trackUri = lastTrackUri,
+                        trackFilePath = lastTrackFilePath,
+                        trackSignatureHash = lastTrackSignatureHash
+                    ).also { pendingDecodeRequest = it }
+                } else {
+                    null
+                }
+            }
+            pushAllWidgets(appCtx)
+            if (decodeJobKey != null) {
+                scheduleArtworkDecode(appCtx, decodeJobKey)
+            }
+        }
 
         internal fun handleWidgetUpdate(
             context: Context,
@@ -337,8 +411,9 @@ class AurisMusicWidgetProvider : AppWidgetProvider() {
             currentTargetArtKey = newArtKey
 
             if (newArtKey != prevTargetKey || newArtKey != lastDecodedArtKey) {
-                // Immediately drop stale bitmap from previous track so it never flashes or persists
+                // Immediately drop stale bitmap & URI from previous track so it never flashes or persists
                 lastArtworkBitmap = null
+                lastHdArtworkUri = null
             }
 
             persistStateLocked(context)
@@ -465,6 +540,14 @@ class AurisMusicWidgetProvider : AppWidgetProvider() {
                         trackFallback = trackFallback
                     )
 
+                    val hdUri = generate1080pArtworkFileUri(
+                        context = appCtx,
+                        artKey = request.artKey,
+                        artworkUri = request.artworkUri,
+                        artworkDrawable = request.artworkDrawable,
+                        trackFallback = trackFallback
+                    )
+
                     var shouldPush = false
                     synchronized(stateLock) {
                         if (pendingDecodeArtKey == request.artKey) {
@@ -473,6 +556,7 @@ class AurisMusicWidgetProvider : AppWidgetProvider() {
                         if (currentTargetArtKey == request.artKey) {
                             lastDecodedArtKey = request.artKey
                             lastArtworkBitmap = decoded
+                            lastHdArtworkUri = hdUri
                             shouldPush = true
                         }
                     }
@@ -488,6 +572,103 @@ class AurisMusicWidgetProvider : AppWidgetProvider() {
                 } finally {
                     onFinished?.invoke()
                 }
+            }
+        }
+
+        private fun generate1080pArtworkFileUri(
+            context: Context,
+            artKey: String,
+            artworkUri: String?,
+            artworkDrawable: String?,
+            trackFallback: Track?
+        ): Uri? {
+            return try {
+                val hdBitmapRaw = if (!artworkUri.isNullOrBlank() || trackFallback != null) {
+                    ArtworkManager.loadSampledBitmapBlocking(
+                        context = context,
+                        source = artworkUri,
+                        targetWidth = STUDIO_HD_ARTWORK_PX,
+                        targetHeight = STUDIO_HD_ARTWORK_PX,
+                        trackFallback = trackFallback
+                    )
+                } else {
+                    null
+                } ?: decodeBoundedDrawableBitmap(
+                    context = context,
+                    artworkDrawable = artworkDrawable,
+                    maxPx = STUDIO_HD_ARTWORK_PX,
+                    config = Bitmap.Config.ARGB_8888
+                ) ?: return null
+
+                val cameFromCache = !artworkUri.isNullOrBlank() || trackFallback != null
+                val squareScaled = scaleSquareTo1080IfNeeded(hdBitmapRaw)
+                val isNewScaled = squareScaled !== hdBitmapRaw
+
+                val dir = File(context.filesDir, WIDGET_ART_DIR).apply { mkdirs() }
+                val safeHash = artKey.hashCode().toUInt().toString(16)
+                val targetFile = File(dir, "cover_$safeHash.jpg")
+
+                // Delete stale cover files so storage stays tiny
+                dir.listFiles()?.forEach { f ->
+                    if (f.name != targetFile.name && f.name.startsWith("cover_")) {
+                        try { f.delete() } catch (_: Throwable) {}
+                    }
+                }
+
+                FileOutputStream(targetFile).use { out ->
+                    squareScaled.compress(Bitmap.CompressFormat.JPEG, 94, out)
+                }
+                if (isNewScaled || !cameFromCache) {
+                    try {
+                        if (!squareScaled.isRecycled) squareScaled.recycle()
+                    } catch (_: Throwable) {}
+                }
+
+                val contentUri = FileProvider.getUriForFile(
+                    context,
+                    "${context.packageName}.fileprovider",
+                    targetFile
+                )
+                grantLauncherReadPermission(context, contentUri)
+                contentUri
+            } catch (_: Throwable) {
+                null
+            }
+        }
+
+        private fun scaleSquareTo1080IfNeeded(src: Bitmap): Bitmap {
+            val w = src.width.coerceAtLeast(1)
+            val h = src.height.coerceAtLeast(1)
+            if (w == STUDIO_HD_ARTWORK_PX && h == STUDIO_HD_ARTWORK_PX) return src
+            val ratio = minOf(
+                STUDIO_HD_ARTWORK_PX.toFloat() / w,
+                STUDIO_HD_ARTWORK_PX.toFloat() / h
+            )
+            // Preserve aspect ratio cleanly while capping max dimension at 1080px,
+            // or upscale low-res embedded art cleanly with bilinear filtering up to 1080px
+            val dstW = (w * ratio).toInt().coerceIn(1, STUDIO_HD_ARTWORK_PX)
+            val dstH = (h * ratio).toInt().coerceIn(1, STUDIO_HD_ARTWORK_PX)
+            return Bitmap.createScaledBitmap(src, dstW, dstH, true)
+        }
+
+        private fun grantLauncherReadPermission(context: Context, uri: Uri) {
+            try {
+                val homeIntent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME)
+                val resolved = context.packageManager.queryIntentActivities(homeIntent, 0)
+                val packages = LinkedHashSet<String>()
+                for (info in resolved) {
+                    val pkg = info.activityInfo?.packageName
+                    if (!pkg.isNullOrBlank()) packages.add(pkg)
+                }
+                packages.add("com.android.systemui")
+                packages.add("com.google.android.apps.nexuslauncher")
+                for (pkg in packages) {
+                    try {
+                        context.grantUriPermission(pkg, uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    } catch (_: Throwable) {
+                    }
+                }
+            } catch (_: Throwable) {
             }
         }
 
@@ -583,6 +764,7 @@ class AurisMusicWidgetProvider : AppWidgetProvider() {
             val isShuffle: Boolean
             val repeatMode: PlaybackRepeatMode
             val artBitmap: Bitmap?
+            val hdArtUri: Uri?
             val artRes: Int
 
             synchronized(stateLock) {
@@ -596,17 +778,125 @@ class AurisMusicWidgetProvider : AppWidgetProvider() {
                 repeatMode = lastRepeatMode
                 val bmp = lastArtworkBitmap
                 artBitmap = if (bmp != null && !bmp.isRecycled && bmp.width > 0 && bmp.height > 0) bmp else null
+                hdArtUri = lastHdArtworkUri
                 artRes = lastArtworkRes
             }
+
+            val isMaterialYou = try {
+                EnginePreferencesStore(context).loadSettings().themeMode == AppThemeMode.MATERIAL_YOU
+            } catch (_: Throwable) {
+                false
+            }
+            val myConfig: MaterialYouConfig? = if (isMaterialYou) {
+                try { MaterialYouRepository.loadActiveConfigSnapshot(context) } catch (_: Throwable) { null }
+            } else {
+                null
+            }
+            val widgetCfg: SingleWidgetConfig? = myConfig?.widgets?.forKind(spec.kind)
 
             views.setTextViewText(R.id.widget_track_title, title)
             views.setTextViewText(R.id.widget_track_artist, artist)
             if (spec.hasAlbumText) {
                 views.setTextViewText(R.id.widget_track_album, album)
+                if (widgetCfg != null) {
+                    views.setViewVisibility(
+                        R.id.widget_track_album,
+                        if (widgetCfg.showAlbumInfo) View.VISIBLE else View.GONE
+                    )
+                }
             }
             views.setProgressBar(R.id.widget_progress_bar, 100, progressPct, false)
 
-            val iconTint = if (spec.isLightTheme) COLOR_ICON_LIGHT_THEME else COLOR_ICON_DARK_THEME
+            var iconTint = if (spec.isLightTheme) COLOR_ICON_LIGHT_THEME else COLOR_ICON_DARK_THEME
+            var activeToggleTint = if (spec.isLightTheme) COLOR_CYAN_LIGHT_ACTIVE else COLOR_CYAN_ACTIVE
+            var mutedToggleTint = if (spec.isLightTheme) COLOR_MUTED_LIGHT_OFF else COLOR_MUTED_OFF
+
+            if (isMaterialYou && myConfig != null && widgetCfg != null) {
+                val systemDark = (context.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
+                    Configuration.UI_MODE_NIGHT_YES
+                val (scheme, _) = buildMaterialYouColorScheme(
+                    colorConfig = myConfig.color,
+                    systemDark = systemDark,
+                    dynamicSchemeProvider = { dark ->
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                            if (dark) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
+                        } else {
+                            null
+                        }
+                    }
+                )
+
+                val bgAlphaInt = (widgetCfg.bgTransparency.coerceIn(0.25f, 1.0f) * 255f).toInt()
+                val rawBgArgb = if (widgetCfg.syncWithMaterialYouTheme) {
+                    scheme.surfaceContainerHigh.toArgb()
+                } else {
+                    widgetCfg.customBgArgb?.toInt() ?: scheme.surfaceContainerHigh.toArgb()
+                }
+                val bgWithAlpha = (bgAlphaInt shl 24) or (rawBgArgb and 0x00FFFFFF)
+
+                // Cover widget paints full-bleed cover art in widget_root; avoid solid fill masking art
+                if (spec.kind != AurisWidgetKind.COVER) {
+                    views.setInt(R.id.widget_root, "setBackgroundColor", bgWithAlpha)
+                }
+
+                val titleColor = if (widgetCfg.syncWithMaterialYouTheme) {
+                    if (spec.kind == AurisWidgetKind.COVER) android.graphics.Color.WHITE else scheme.onSurface.toArgb()
+                } else {
+                    widgetCfg.customTitleArgb?.toInt() ?: scheme.onSurface.toArgb()
+                }
+                val subColor = if (widgetCfg.syncWithMaterialYouTheme) {
+                    if (spec.kind == AurisWidgetKind.COVER) 0xFFE2E8F0.toInt() else scheme.onSurfaceVariant.toArgb()
+                } else {
+                    widgetCfg.customSubtitleArgb?.toInt() ?: scheme.onSurfaceVariant.toArgb()
+                }
+
+                views.setTextColor(R.id.widget_track_title, titleColor)
+                views.setTextColor(R.id.widget_track_artist, subColor)
+                if (spec.hasAlbumText) {
+                    views.setTextColor(R.id.widget_track_album, subColor)
+                }
+
+                views.setTextViewTextSize(
+                    R.id.widget_track_title,
+                    TypedValue.COMPLEX_UNIT_SP,
+                    (spec.baseTitleSp * widgetCfg.textScale).coerceIn(10f, 24f)
+                )
+                views.setTextViewTextSize(
+                    R.id.widget_track_artist,
+                    TypedValue.COMPLEX_UNIT_SP,
+                    (spec.baseArtistSp * widgetCfg.textScale).coerceIn(9f, 19f)
+                )
+
+                iconTint = if (widgetCfg.syncWithMaterialYouTheme) {
+                    scheme.onSurface.toArgb()
+                } else {
+                    widgetCfg.customControlTintArgb?.toInt() ?: scheme.onSurface.toArgb()
+                }
+                activeToggleTint = if (widgetCfg.syncWithMaterialYouTheme) {
+                    scheme.primary.toArgb()
+                } else {
+                    widgetCfg.customPlayBgArgb?.toInt() ?: scheme.primary.toArgb()
+                }
+                mutedToggleTint = scheme.onSurfaceVariant.toArgb()
+
+                views.setViewVisibility(
+                    R.id.widget_progress_bar,
+                    if (widgetCfg.progressStyle == WidgetProgressStyle.HIDDEN) View.GONE else View.VISIBLE
+                )
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                    val progColor = if (widgetCfg.syncWithMaterialYouTheme) {
+                        scheme.primary.toArgb()
+                    } else {
+                        widgetCfg.customProgressArgb?.toInt() ?: scheme.primary.toArgb()
+                    }
+                    views.setColorStateList(
+                        R.id.widget_progress_bar,
+                        "setProgressTintList",
+                        android.content.res.ColorStateList.valueOf(progColor)
+                    )
+                }
+            }
+
             views.setImageViewResource(
                 R.id.widget_btn_play_pause,
                 if (isPlaying) R.drawable.ic_widget_pause else R.drawable.ic_widget_play
@@ -620,9 +910,18 @@ class AurisMusicWidgetProvider : AppWidgetProvider() {
             )
 
             if (spec.hasShuffleAndRepeat) {
-                val activeCyan = if (spec.isLightTheme) COLOR_CYAN_LIGHT_ACTIVE else COLOR_CYAN_ACTIVE
+                val showExtra = widgetCfg?.showShuffleRepeat ?: true
+                val extraVis = if (showExtra) View.VISIBLE else View.GONE
+                views.setViewVisibility(R.id.widget_btn_shuffle, extraVis)
+                views.setViewVisibility(R.id.widget_btn_repeat, extraVis)
+
+                val activeCyan = if (isMaterialYou) activeToggleTint else {
+                    if (spec.isLightTheme) COLOR_CYAN_LIGHT_ACTIVE else COLOR_CYAN_ACTIVE
+                }
                 val activeBg = if (spec.isLightTheme) R.drawable.bg_widget_toggle_active_light else R.drawable.bg_widget_toggle_active
-                val mutedOff = if (spec.isLightTheme) COLOR_MUTED_LIGHT_OFF else COLOR_MUTED_OFF
+                val mutedOff = if (isMaterialYou) mutedToggleTint else {
+                    if (spec.isLightTheme) COLOR_MUTED_LIGHT_OFF else COLOR_MUTED_OFF
+                }
 
                 views.setImageViewResource(R.id.widget_btn_shuffle, R.drawable.ic_widget_shuffle)
                 views.setInt(
@@ -640,9 +939,15 @@ class AurisMusicWidgetProvider : AppWidgetProvider() {
                     if (isShuffle) "Shuffle On" else "Shuffle Off"
                 )
 
-                val (repeatIconRes, repeatTint, repeatBgRes) = resolveRepeatVisualState(repeatMode, spec.isLightTheme)
+                val (repeatIconRes, defaultRepeatTint, repeatBgRes) = resolveRepeatVisualState(repeatMode, spec.isLightTheme)
+                val resolvedRepeatTint = when {
+                    !isMaterialYou -> defaultRepeatTint
+                    repeatMode == PlaybackRepeatMode.REPEAT_OFF -> mutedOff
+                    repeatMode == PlaybackRepeatMode.PLAY_THEN_STOP -> COLOR_AMBER_STOP
+                    else -> activeCyan
+                }
                 views.setImageViewResource(R.id.widget_btn_repeat, repeatIconRes)
-                views.setInt(R.id.widget_btn_repeat, "setColorFilter", repeatTint)
+                views.setInt(R.id.widget_btn_repeat, "setColorFilter", resolvedRepeatTint)
                 views.setInt(
                     R.id.widget_btn_repeat,
                     "setBackgroundResource",
@@ -654,7 +959,10 @@ class AurisMusicWidgetProvider : AppWidgetProvider() {
                 )
             }
 
-            if (artBitmap != null) {
+            val preferHdUri = widgetCfg?.hd1080pArtwork ?: (spec.kind == AurisWidgetKind.STUDIO || spec.kind == AurisWidgetKind.COVER)
+            if (preferHdUri && hdArtUri != null) {
+                views.setImageViewUri(R.id.widget_album_art, hdArtUri)
+            } else if (artBitmap != null) {
                 views.setImageViewBitmap(R.id.widget_album_art, artBitmap)
             } else {
                 views.setImageViewResource(R.id.widget_album_art, artRes)
@@ -734,6 +1042,7 @@ class AurisMusicWidgetProvider : AppWidgetProvider() {
                 try {
                     synchronized(stateLock) {
                         lastArtworkBitmap = null
+                        lastHdArtworkUri = null
                     }
                     views.setImageViewResource(R.id.widget_album_art, artRes)
                     appWidgetManager.updateAppWidget(appWidgetId, views)
@@ -812,7 +1121,12 @@ class AurisMusicWidgetProvider : AppWidgetProvider() {
             }
         }
 
-        private fun decodeBoundedDrawableBitmap(context: Context, artworkDrawable: String?): Bitmap? {
+        private fun decodeBoundedDrawableBitmap(
+            context: Context,
+            artworkDrawable: String?,
+            maxPx: Int = WIDGET_MAX_ARTWORK_PX,
+            config: Bitmap.Config = Bitmap.Config.RGB_565
+        ): Bitmap? {
             if (artworkDrawable.isNullOrBlank()) return null
             val resId = context.resources.getIdentifier(artworkDrawable, "drawable", context.packageName)
             if (resId == 0) return null
@@ -820,14 +1134,14 @@ class AurisMusicWidgetProvider : AppWidgetProvider() {
                 val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
                 BitmapFactory.decodeResource(context.resources, resId, bounds)
                 var sample = 1
-                while ((bounds.outWidth / (sample * 2)) >= WIDGET_MAX_ARTWORK_PX &&
-                    (bounds.outHeight / (sample * 2)) >= WIDGET_MAX_ARTWORK_PX
+                while ((bounds.outWidth / (sample * 2)) >= maxPx &&
+                    (bounds.outHeight / (sample * 2)) >= maxPx
                 ) {
                     sample *= 2
                 }
                 val opts = BitmapFactory.Options().apply {
                     inSampleSize = sample
-                    inPreferredConfig = Bitmap.Config.RGB_565
+                    inPreferredConfig = config
                 }
                 val bmp = BitmapFactory.decodeResource(context.resources, resId, opts)
                 if (ArtworkManager.validateBitmap(bmp)) bmp else null
@@ -854,6 +1168,7 @@ class AurisMusicWidgetProvider : AppWidgetProvider() {
                 lastIsPlaying = false
                 lastArtworkRes = R.drawable.auris_splash_logo
                 lastArtworkBitmap = null
+                lastHdArtworkUri = null
                 lastProgressPct = 0
                 lastIsShuffle = false
                 lastRepeatMode = PlaybackRepeatMode.REPEAT_OFF
@@ -871,6 +1186,9 @@ class AurisMusicWidgetProvider : AppWidgetProvider() {
 
         @VisibleForTesting
         fun getLastDecodedArtworkBitmapForTest(): Bitmap? = synchronized(stateLock) { lastArtworkBitmap }
+
+        @VisibleForTesting
+        fun getLastHdArtworkUriForTest(): Uri? = synchronized(stateLock) { lastHdArtworkUri }
 
         @VisibleForTesting
         fun getLastTrackTitleForTest(): String = synchronized(stateLock) { lastTrackTitle }

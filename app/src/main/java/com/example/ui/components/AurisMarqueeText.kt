@@ -15,6 +15,8 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import com.example.ui.theme.PlusJakartaSans
+import com.example.ui.theme.materialyou.AurisMaterialYou
+import com.example.ui.theme.materialyou.TypographyRole
 
 object AurisMarqueeDefaults {
     const val INITIAL_DELAY_MS: Int = 1500
@@ -39,18 +41,28 @@ fun AurisMarqueeText(
     modifier: Modifier = Modifier,
     fontWeight: FontWeight = FontWeight.Normal,
     fontFamily: FontFamily = PlusJakartaSans,
+    typographyRole: TypographyRole? = null,
     textAlign: TextAlign = TextAlign.Start,
     letterSpacing: TextUnit = TextUnit.Unspecified,
     initialDelayMillis: Int = AurisMarqueeDefaults.INITIAL_DELAY_MS,
     repeatDelayMillis: Int = AurisMarqueeDefaults.REPEAT_DELAY_MS,
     velocity: Dp = AurisMarqueeDefaults.VELOCITY
 ) {
+    val my = AurisMaterialYou
+    val resolvedRole = typographyRole ?: TypographyRole.TRACK_TITLES
+    val resolvedFontFamily = if (my.isActive) my.fontFamilyFor(resolvedRole) else fontFamily
+    val resolvedSize = if (my.isActive && typographyRole != null) {
+        val spec = my.config.typography.specFor(resolvedRole)
+        fontSize * spec.sizeMultiplier
+    } else {
+        fontSize
+    }
     Text(
         text = text,
         color = color,
-        fontSize = fontSize,
+        fontSize = resolvedSize,
         fontWeight = fontWeight,
-        fontFamily = fontFamily,
+        fontFamily = resolvedFontFamily,
         textAlign = textAlign,
         letterSpacing = letterSpacing,
         maxLines = 1,

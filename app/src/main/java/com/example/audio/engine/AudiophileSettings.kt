@@ -3,6 +3,7 @@ package com.example.audio.engine
 enum class AppThemeMode(val title: String, val subtitle: String) {
     DARK("Obsidian Graphite", "Deep charcoal-black canvas with smoked glass & muted platinum"),
     LIGHT("Misty White", "Frosted white translucent surfaces with silver borders & gentle shadows"),
+    MATERIAL_YOU("Material You", "Dynamic & customizable Material Design 3 design studio experience"),
     FOLLOW_SYSTEM("Follow System", "Follows Android system Dark or Light theme")
 }
 

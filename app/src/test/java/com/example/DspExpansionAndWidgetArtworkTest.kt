@@ -91,9 +91,9 @@ class DspExpansionAndWidgetArtworkTest {
     }
 
     @Test
-    fun `version bumped to 1_11_0 with versionCode 12`() {
-        assertEquals(12, BuildConfig.VERSION_CODE)
-        assertEquals("1.11.0", BuildConfig.VERSION_NAME)
+    fun `version bumped to 1_12_0 with versionCode 13`() {
+        assertEquals(13, BuildConfig.VERSION_CODE)
+        assertEquals("1.12.0", BuildConfig.VERSION_NAME)
     }
 
     @Test

@@ -81,6 +81,7 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
@@ -99,6 +100,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -124,6 +126,12 @@ import com.example.ui.components.aurisGlassPanel
 import com.example.ui.components.resolveAlphabetJumpIndex
 import com.example.ui.theme.AurisColors
 import com.example.ui.theme.PlusJakartaSans
+import com.example.ui.theme.materialyou.AurisMaterialYou
+import com.example.ui.theme.materialyou.MaterialYouSwitch
+import com.example.ui.theme.materialyou.TypographyRole
+import com.example.ui.theme.materialyou.materialYouLibraryCard
+import com.example.ui.theme.materialyou.toComposeShape
+import com.example.ui.theme.materialyou.toContentScale
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.launch
 import java.io.File
@@ -223,6 +231,10 @@ fun LibraryScreen(
     modifier: Modifier = Modifier
 ) {
     val palette = AurisColors
+    val my = AurisMaterialYou
+    val scheme = MaterialTheme.colorScheme
+    val libCfg = if (my.isActive) my.config.library else null
+    val compCfg = if (my.isActive) my.config.components else null
     val activeDetailScreen = detailBackStack.lastOrNull()
     var showCreatePlaylistDialog by remember { mutableStateOf(false) }
     var showFormatFilterSheet by remember { mutableStateOf(false) }
@@ -689,6 +701,7 @@ fun LibraryScreen(
 
     // MAIN LIBRARY CATEGORIES VIEW
     val cardGlassSurface = palette.elevatedSurface.copy(alpha = if (palette.isDark) 0.68f else 0.72f)
+    val itemSpacing = libCfg?.itemSpacingDp?.coerceIn(2f, 18f)?.dp ?: 8.dp
     BoxWithConstraints(
         modifier = modifier.fillMaxSize()
     ) {
@@ -703,157 +716,230 @@ fun LibraryScreen(
                 .padding(horizontal = outerHorizPad, vertical = outerVertPad)
         ) {
             // Search & Filter Header Row
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(bottom = if (isCompactDisplay) 6.dp else 10.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                OutlinedTextField(
-                    value = searchQuery,
-                    onValueChange = onSearchChange,
-                    placeholder = {
-                        Text(
-                            text = if (isCompactDisplay) "Search library..." else "Search tracks, albums, artists...",
-                            color = palette.textTertiary,
-                            fontSize = if (isCompactDisplay) 12.sp else 13.5.sp,
-                            fontFamily = PlusJakartaSans
-                        )
-                    },
-                    leadingIcon = {
+            if (libCfg == null || libCfg.showSearchBar) {
+                val searchRadius = compCfg?.searchCornerRadiusDp?.coerceIn(6f, 32f)?.dp ?: 18.dp
+                val searchBg = if (compCfg != null) {
+                    compCfg.customSearchBgArgb?.let { Color(it) } ?: scheme.surfaceContainerHigh
+                } else {
+                    cardGlassSurface
+                }
+                val searchBorder = if (compCfg != null) {
+                    compCfg.customSearchBorderArgb?.let { Color(it) } ?: scheme.outlineVariant
+                } else {
+                    palette.glassBorder
+                }
+                val searchTextColor = if (compCfg != null) {
+                    compCfg.customSearchTextArgb?.let { Color(it) } ?: scheme.onSurface
+                } else {
+                    palette.textPrimary
+                }
+                val searchIconColor = if (compCfg != null) {
+                    compCfg.customSearchIconArgb?.let { Color(it) } ?: scheme.onSurfaceVariant
+                } else {
+                    palette.textSecondary
+                }
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(bottom = if (isCompactDisplay) 6.dp else 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    OutlinedTextField(
+                        value = searchQuery,
+                        onValueChange = onSearchChange,
+                        placeholder = {
+                            Text(
+                                text = if (isCompactDisplay) "Search library..." else "Search tracks, albums, artists...",
+                                color = if (my.isActive) searchIconColor.copy(alpha = 0.78f) else palette.textTertiary,
+                                fontSize = if (isCompactDisplay) 12.sp else 13.5.sp,
+                                fontFamily = my.fontFamilyFor(TypographyRole.CONTROLS)
+                            )
+                        },
+                        leadingIcon = {
+                            Icon(
+                                imageVector = Icons.Default.Search,
+                                contentDescription = "Search",
+                                tint = searchIconColor,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        },
+                        trailingIcon = {
+                            if (searchQuery.isNotEmpty()) {
+                                IconButton(
+                                    onClick = { onSearchChange("") },
+                                    modifier = Modifier.testTag("clear_search_button")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.Clear,
+                                        contentDescription = "Clear",
+                                        tint = searchIconColor,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                            }
+                        },
+                        singleLine = true,
+                        shape = RoundedCornerShape(searchRadius),
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedContainerColor = searchBg,
+                            unfocusedContainerColor = searchBg,
+                            focusedBorderColor = if (my.isActive) scheme.primary else palette.electricCyan,
+                            unfocusedBorderColor = searchBorder,
+                            focusedTextColor = searchTextColor,
+                            unfocusedTextColor = searchTextColor
+                        ),
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("library_search_field")
+                    )
+
+                    // Format Filter Button
+                    Box(
+                        modifier = Modifier
+                            .size(48.dp)
+                            .let { m ->
+                                if (my.isActive) {
+                                    m.clip(RoundedCornerShape(searchRadius.coerceAtMost(18.dp)))
+                                        .background(if (enabledFormats.isNotEmpty()) scheme.primaryContainer else scheme.surfaceContainerHigh)
+                                        .border(
+                                            1.dp,
+                                            if (enabledFormats.isNotEmpty()) scheme.primary else scheme.outlineVariant,
+                                            RoundedCornerShape(searchRadius.coerceAtMost(18.dp))
+                                        )
+                                } else {
+                                    m.aurisGlassPanel(
+                                        shape = RoundedCornerShape(18.dp),
+                                        tintColor = if (enabledFormats.isNotEmpty()) palette.electricCyan else palette.elevatedSurface,
+                                        tintAlpha = if (enabledFormats.isNotEmpty()) 0.22f else (if (palette.isDark) 0.70f else 0.72f),
+                                        borderColor = if (enabledFormats.isNotEmpty()) palette.electricCyan else palette.glassBorder
+                                    )
+                                }
+                            }
+                            .clickable { showFormatFilterSheet = true }
+                            .testTag("format_filter_button"),
+                        contentAlignment = Alignment.Center
+                    ) {
                         Icon(
-                            imageVector = Icons.Default.Search,
-                            contentDescription = "Search",
-                            tint = palette.textSecondary,
+                            imageVector = Icons.Default.FilterList,
+                            contentDescription = "Audio Format Filters",
+                            tint = if (my.isActive) {
+                                if (enabledFormats.isNotEmpty()) scheme.onPrimaryContainer else searchIconColor
+                            } else {
+                                if (enabledFormats.isNotEmpty()) palette.electricCyan else palette.textSecondary
+                            },
                             modifier = Modifier.size(20.dp)
                         )
-                    },
-                    trailingIcon = {
-                        if (searchQuery.isNotEmpty()) {
-                            IconButton(
-                                onClick = { onSearchChange("") },
-                                modifier = Modifier.testTag("clear_search_button")
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Default.Clear,
-                                    contentDescription = "Clear",
-                                    tint = palette.textSecondary,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                            }
-                        }
-                    },
-                    singleLine = true,
-                    shape = RoundedCornerShape(18.dp),
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedContainerColor = cardGlassSurface,
-                        unfocusedContainerColor = cardGlassSurface,
-                        focusedBorderColor = palette.electricCyan,
-                        unfocusedBorderColor = palette.glassBorder,
-                        focusedTextColor = palette.textPrimary,
-                        unfocusedTextColor = palette.textPrimary
-                    ),
-                    modifier = Modifier
-                        .weight(1f)
-                        .testTag("library_search_field")
-                )
-
-                // Format Filter Button
-                Box(
-                    modifier = Modifier
-                        .size(48.dp)
-                        .aurisGlassPanel(
-                            shape = RoundedCornerShape(18.dp),
-                            tintColor = if (enabledFormats.isNotEmpty()) palette.electricCyan else palette.elevatedSurface,
-                            tintAlpha = if (enabledFormats.isNotEmpty()) 0.22f else (if (palette.isDark) 0.70f else 0.72f),
-                            borderColor = if (enabledFormats.isNotEmpty()) palette.electricCyan else palette.glassBorder
-                        )
-                        .clickable { showFormatFilterSheet = true }
-                        .testTag("format_filter_button"),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.FilterList,
-                        contentDescription = "Audio Format Filters",
-                        tint = if (enabledFormats.isNotEmpty()) palette.electricCyan else palette.textSecondary,
-                        modifier = Modifier.size(20.dp)
-                    )
+                    }
                 }
             }
 
         // Library Category Tabs Row (adapts cleanly on narrow screens / large font scales)
-        val libraryFontScale = LocalDensity.current.fontScale
-        BoxWithConstraints(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(bottom = 8.dp)
-        ) {
-            val useScrollableTabs = maxWidth < 380.dp || libraryFontScale >= 1.25f
-            if (useScrollableTabs) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    LibraryCategory.values().forEach { category ->
-                        val isSelected = selectedCategory == category
-                        Box(
-                            modifier = Modifier
-                                .heightIn(min = 38.dp)
-                                .aurisGlassPanel(
-                                    shape = RoundedCornerShape(12.dp),
-                                    tintColor = if (isSelected) palette.electricCyan else palette.elevatedSurface,
-                                    tintAlpha = if (isSelected) 0.92f else (if (palette.isDark) 0.68f else 0.72f),
-                                    borderColor = if (isSelected) palette.electricCyan else palette.glassBorder
+        if (libCfg == null || libCfg.showCategoryTabs) {
+            val libraryFontScale = LocalDensity.current.fontScale
+            BoxWithConstraints(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(bottom = 8.dp)
+            ) {
+                val useScrollableTabs = maxWidth < 380.dp || libraryFontScale >= 1.25f
+                if (useScrollableTabs) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        LibraryCategory.values().forEach { category ->
+                            val isSelected = selectedCategory == category
+                            Box(
+                                modifier = Modifier
+                                    .heightIn(min = 38.dp)
+                                    .let { m ->
+                                        if (my.isActive) {
+                                            m.clip(RoundedCornerShape(12.dp))
+                                                .background(if (isSelected) scheme.primaryContainer else scheme.surfaceContainer)
+                                                .border(
+                                                    1.dp,
+                                                    if (isSelected) scheme.primary.copy(alpha = 0.45f) else scheme.outlineVariant.copy(alpha = 0.5f),
+                                                    RoundedCornerShape(12.dp)
+                                                )
+                                        } else {
+                                            m.aurisGlassPanel(
+                                                shape = RoundedCornerShape(12.dp),
+                                                tintColor = if (isSelected) palette.electricCyan else palette.elevatedSurface,
+                                                tintAlpha = if (isSelected) 0.92f else (if (palette.isDark) 0.68f else 0.72f),
+                                                borderColor = if (isSelected) palette.electricCyan else palette.glassBorder
+                                            )
+                                        }
+                                    }
+                                    .clickable { onSelectCategory(category) }
+                                    .padding(horizontal = 12.dp, vertical = 8.dp)
+                                    .testTag("category_tab_${category.name.lowercase()}"),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = category.title,
+                                    color = if (my.isActive) {
+                                        if (isSelected) scheme.onPrimaryContainer else scheme.onSurfaceVariant
+                                    } else {
+                                        if (isSelected) palette.accentOnPrimary else palette.textSecondary
+                                    },
+                                    fontSize = 11.sp,
+                                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                                    fontFamily = my.fontFamilyFor(TypographyRole.CONTROLS),
+                                    textAlign = TextAlign.Center
                                 )
-                                .clickable { onSelectCategory(category) }
-                                .padding(horizontal = 12.dp, vertical = 8.dp)
-                                .testTag("category_tab_${category.name.lowercase()}"),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Text(
-                                text = category.title,
-                                color = if (isSelected) palette.accentOnPrimary else palette.textSecondary,
-                                fontSize = 11.sp,
-                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                                fontFamily = PlusJakartaSans,
-                                textAlign = TextAlign.Center
-                            )
+                            }
                         }
                     }
-                }
-            } else {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    LibraryCategory.values().forEach { category ->
-                        val isSelected = selectedCategory == category
-                        Box(
-                            modifier = Modifier
-                                .weight(1f)
-                                .heightIn(min = 38.dp)
-                                .aurisGlassPanel(
-                                    shape = RoundedCornerShape(12.dp),
-                                    tintColor = if (isSelected) palette.electricCyan else palette.elevatedSurface,
-                                    tintAlpha = if (isSelected) 0.92f else (if (palette.isDark) 0.68f else 0.72f),
-                                    borderColor = if (isSelected) palette.electricCyan else palette.glassBorder
+                } else {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        LibraryCategory.values().forEach { category ->
+                            val isSelected = selectedCategory == category
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .heightIn(min = 38.dp)
+                                    .let { m ->
+                                        if (my.isActive) {
+                                            m.clip(RoundedCornerShape(12.dp))
+                                                .background(if (isSelected) scheme.primaryContainer else scheme.surfaceContainer)
+                                                .border(
+                                                    1.dp,
+                                                    if (isSelected) scheme.primary.copy(alpha = 0.45f) else scheme.outlineVariant.copy(alpha = 0.5f),
+                                                    RoundedCornerShape(12.dp)
+                                                )
+                                        } else {
+                                            m.aurisGlassPanel(
+                                                shape = RoundedCornerShape(12.dp),
+                                                tintColor = if (isSelected) palette.electricCyan else palette.elevatedSurface,
+                                                tintAlpha = if (isSelected) 0.92f else (if (palette.isDark) 0.68f else 0.72f),
+                                                borderColor = if (isSelected) palette.electricCyan else palette.glassBorder
+                                            )
+                                        }
+                                    }
+                                    .clickable { onSelectCategory(category) }
+                                    .padding(horizontal = 4.dp, vertical = 8.dp)
+                                    .testTag("category_tab_${category.name.lowercase()}"),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = category.title,
+                                    color = if (my.isActive) {
+                                        if (isSelected) scheme.onPrimaryContainer else scheme.onSurfaceVariant
+                                    } else {
+                                        if (isSelected) palette.accentOnPrimary else palette.textSecondary
+                                    },
+                                    fontSize = 11.sp,
+                                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                                    fontFamily = my.fontFamilyFor(TypographyRole.CONTROLS),
+                                    textAlign = TextAlign.Center
                                 )
-                                .clickable { onSelectCategory(category) }
-                                .padding(horizontal = 4.dp, vertical = 8.dp)
-                                .testTag("category_tab_${category.name.lowercase()}"),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Text(
-                                text = category.title,
-                                color = if (isSelected) palette.accentOnPrimary else palette.textSecondary,
-                                fontSize = 11.sp,
-                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                                fontFamily = PlusJakartaSans,
-                                textAlign = TextAlign.Center
-                            )
+                            }
                         }
                     }
                 }
@@ -862,147 +948,189 @@ fun LibraryScreen(
 
         // Library View Controls Row: Filter (All / Hi-Res) + Sort Option/Direction + List/Grid Toggle
         val isGridView = categoryGridLayouts[selectedCategory] ?: (selectedCategory == LibraryCategory.ALBUMS)
-        FlowRow(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(bottom = 10.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalArrangement = Arrangement.spacedBy(6.dp)
-        ) {
+        if (libCfg == null || libCfg.showSortFilterControls || libCfg.showLayoutSwitch) {
             FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(bottom = 10.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
                 verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                // Filter All / Hi-Res Only toggle chip
-                val isHiResFilter = libraryFilter == LibraryFilter.HI_RES_ONLY
-                Box(
-                    modifier = Modifier
-                        .aurisGlassPanel(
-                            shape = RoundedCornerShape(10.dp),
-                            tintColor = if (isHiResFilter) palette.electricCyan else palette.elevatedSurface,
-                            tintAlpha = if (isHiResFilter) 0.20f else (if (palette.isDark) 0.68f else 0.72f),
-                            borderColor = if (isHiResFilter) palette.electricCyan else palette.glassBorder
-                        )
-                        .clickable {
-                            onLibraryFilterChange(if (isHiResFilter) LibraryFilter.ALL else LibraryFilter.HI_RES_ONLY)
-                        }
-                        .padding(horizontal = 10.dp, vertical = 6.dp)
-                        .testTag("library_filter_toggle")
-                ) {
-                    Text(
-                        text = if (isHiResFilter) "HI-RES ONLY" else "ALL AUDIO",
-                        color = if (isHiResFilter) palette.electricCyan else palette.textSecondary,
-                        fontSize = 10.5.sp,
-                        fontWeight = FontWeight.Bold,
-                        fontFamily = PlusJakartaSans
-                    )
-                }
-
-                // Sort Picker Dropdown
-                Box {
-                    Row(
-                        modifier = Modifier
-                            .aurisGlassPanel(
-                                shape = RoundedCornerShape(10.dp),
-                                tintAlpha = if (palette.isDark) 0.68f else 0.72f
-                            )
-                            .clickable { showSortMenu = true }
-                            .padding(horizontal = 10.dp, vertical = 6.dp)
-                            .testTag("library_sort_button"),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                if (libCfg == null || libCfg.showSortFilterControls) {
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        Icon(
-                            imageVector = Icons.Default.SwapVert,
-                            contentDescription = "Sort Order",
-                            tint = palette.electricCyan,
-                            modifier = Modifier.size(14.dp)
-                        )
-                        Text(
-                            text = sortOption.label,
-                            color = palette.textPrimary,
-                            fontSize = 10.5.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            fontFamily = PlusJakartaSans
-                        )
-                    }
-
-                    DropdownMenu(
-                        expanded = showSortMenu,
-                        onDismissRequest = { showSortMenu = false },
-                        modifier = Modifier.background(palette.elevatedSurface)
-                    ) {
-                        LibrarySortOption.entries.forEach { option ->
-                            val active = option == sortOption
-                            DropdownMenuItem(
-                                text = {
-                                    Text(
-                                        text = option.label,
-                                        color = if (active) palette.electricCyan else palette.textPrimary,
-                                        fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
-                                        fontSize = 13.sp,
-                                        fontFamily = PlusJakartaSans
-                                    )
-                                },
-                                onClick = {
-                                    onSortOptionChange(option)
-                                    showSortMenu = false
+                        // Filter All / Hi-Res Only toggle chip
+                        val isHiResFilter = libraryFilter == LibraryFilter.HI_RES_ONLY
+                        Box(
+                            modifier = Modifier
+                                .let { m ->
+                                    if (my.isActive) {
+                                        m.clip(RoundedCornerShape(10.dp))
+                                            .background(if (isHiResFilter) scheme.secondaryContainer else scheme.surfaceContainer)
+                                            .border(1.dp, if (isHiResFilter) scheme.secondary else scheme.outlineVariant, RoundedCornerShape(10.dp))
+                                    } else {
+                                        m.aurisGlassPanel(
+                                            shape = RoundedCornerShape(10.dp),
+                                            tintColor = if (isHiResFilter) palette.electricCyan else palette.elevatedSurface,
+                                            tintAlpha = if (isHiResFilter) 0.20f else (if (palette.isDark) 0.68f else 0.72f),
+                                            borderColor = if (isHiResFilter) palette.electricCyan else palette.glassBorder
+                                        )
+                                    }
                                 }
+                                .clickable {
+                                    onLibraryFilterChange(if (isHiResFilter) LibraryFilter.ALL else LibraryFilter.HI_RES_ONLY)
+                                }
+                                .padding(horizontal = 10.dp, vertical = 6.dp)
+                                .testTag("library_filter_toggle")
+                        ) {
+                            Text(
+                                text = if (isHiResFilter) "HI-RES ONLY" else "ALL AUDIO",
+                                color = if (my.isActive) {
+                                    if (isHiResFilter) scheme.onSecondaryContainer else scheme.onSurfaceVariant
+                                } else {
+                                    if (isHiResFilter) palette.electricCyan else palette.textSecondary
+                                },
+                                fontSize = 10.5.sp,
+                                fontWeight = FontWeight.Bold,
+                                fontFamily = my.fontFamilyFor(TypographyRole.CONTROLS)
+                            )
+                        }
+
+                        // Sort Picker Dropdown
+                        Box {
+                            Row(
+                                modifier = Modifier
+                                    .let { m ->
+                                        if (my.isActive) {
+                                            m.clip(RoundedCornerShape(10.dp))
+                                                .background(scheme.surfaceContainer)
+                                                .border(1.dp, scheme.outlineVariant, RoundedCornerShape(10.dp))
+                                        } else {
+                                            m.aurisGlassPanel(
+                                                shape = RoundedCornerShape(10.dp),
+                                                tintAlpha = if (palette.isDark) 0.68f else 0.72f
+                                            )
+                                        }
+                                    }
+                                    .clickable { showSortMenu = true }
+                                    .padding(horizontal = 10.dp, vertical = 6.dp)
+                                    .testTag("library_sort_button"),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.SwapVert,
+                                    contentDescription = "Sort Order",
+                                    tint = if (my.isActive) scheme.primary else palette.electricCyan,
+                                    modifier = Modifier.size(14.dp)
+                                )
+                                Text(
+                                    text = sortOption.label,
+                                    color = if (my.isActive) scheme.onSurface else palette.textPrimary,
+                                    fontSize = 10.5.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    fontFamily = my.fontFamilyFor(TypographyRole.CONTROLS)
+                                )
+                            }
+
+                            DropdownMenu(
+                                expanded = showSortMenu,
+                                onDismissRequest = { showSortMenu = false },
+                                modifier = Modifier.background(if (my.isActive) scheme.surfaceContainerHigh else palette.elevatedSurface)
+                            ) {
+                                LibrarySortOption.entries.forEach { option ->
+                                    val active = option == sortOption
+                                    DropdownMenuItem(
+                                        text = {
+                                            Text(
+                                                text = option.label,
+                                                color = if (active) (if (my.isActive) scheme.primary else palette.electricCyan) else palette.textPrimary,
+                                                fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
+                                                fontSize = 13.sp,
+                                                fontFamily = my.fontFamilyFor(TypographyRole.CONTROLS)
+                                            )
+                                        },
+                                        onClick = {
+                                            onSortOptionChange(option)
+                                            showSortMenu = false
+                                        }
+                                    )
+                                }
+                            }
+                        }
+
+                        // Sort Direction Asc / Desc button
+                        Box(
+                            modifier = Modifier
+                                .let { m ->
+                                    if (my.isActive) {
+                                        m.clip(RoundedCornerShape(10.dp))
+                                            .background(scheme.surfaceContainer)
+                                            .border(1.dp, scheme.outlineVariant, RoundedCornerShape(10.dp))
+                                    } else {
+                                        m.aurisGlassPanel(
+                                            shape = RoundedCornerShape(10.dp),
+                                            tintAlpha = if (palette.isDark) 0.68f else 0.72f
+                                        )
+                                    }
+                                }
+                                .clickable { onToggleSortDirection() }
+                                .padding(horizontal = 8.dp, vertical = 5.dp)
+                                .testTag("library_sort_direction_button"),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = if (isSortAscending) Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown,
+                                contentDescription = if (isSortAscending) "Ascending" else "Descending",
+                                tint = if (my.isActive) scheme.primary else palette.electricCyan,
+                                modifier = Modifier.size(16.dp)
                             )
                         }
                     }
                 }
 
-                // Sort Direction Asc / Desc button
-                Box(
-                    modifier = Modifier
-                        .aurisGlassPanel(
-                            shape = RoundedCornerShape(10.dp),
-                            tintAlpha = if (palette.isDark) 0.68f else 0.72f
-                        )
-                        .clickable { onToggleSortDirection() }
-                        .padding(horizontal = 8.dp, vertical = 5.dp)
-                        .testTag("library_sort_direction_button"),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = if (isSortAscending) Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown,
-                        contentDescription = if (isSortAscending) "Ascending" else "Descending",
-                        tint = palette.electricCyan,
-                        modifier = Modifier.size(16.dp)
-                    )
-                }
-            }
-
-            // List / Grid Layout Toggle
-            Box(
-                modifier = Modifier
-                    .aurisGlassPanel(
-                        shape = RoundedCornerShape(10.dp),
-                        tintAlpha = if (palette.isDark) 0.68f else 0.72f
-                    )
-                    .clickable { onToggleCategoryLayout(selectedCategory) }
-                    .padding(horizontal = 10.dp, vertical = 5.dp)
-                    .testTag("library_layout_toggle"),
-                contentAlignment = Alignment.Center
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp)
-                ) {
-                    Icon(
-                        imageVector = if (isGridView) Icons.AutoMirrored.Filled.ViewList else Icons.Default.GridView,
-                        contentDescription = if (isGridView) "Switch to List Layout" else "Switch to Grid Layout",
-                        tint = palette.electricCyan,
-                        modifier = Modifier.size(16.dp)
-                    )
-                    Text(
-                        text = if (isGridView) "GRID" else "LIST",
-                        color = palette.textSecondary,
-                        fontSize = 10.sp,
-                        fontWeight = FontWeight.Bold,
-                        fontFamily = PlusJakartaSans
-                    )
+                // List / Grid Layout Toggle
+                if (libCfg == null || libCfg.showLayoutSwitch) {
+                    Box(
+                        modifier = Modifier
+                            .let { m ->
+                                if (my.isActive) {
+                                    m.clip(RoundedCornerShape(10.dp))
+                                        .background(scheme.surfaceContainer)
+                                        .border(1.dp, scheme.outlineVariant, RoundedCornerShape(10.dp))
+                                } else {
+                                    m.aurisGlassPanel(
+                                        shape = RoundedCornerShape(10.dp),
+                                        tintAlpha = if (palette.isDark) 0.68f else 0.72f
+                                    )
+                                }
+                            }
+                            .clickable { onToggleCategoryLayout(selectedCategory) }
+                            .padding(horizontal = 10.dp, vertical = 5.dp)
+                            .testTag("library_layout_toggle"),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Icon(
+                                imageVector = if (isGridView) Icons.AutoMirrored.Filled.ViewList else Icons.Default.GridView,
+                                contentDescription = if (isGridView) "Switch to List Layout" else "Switch to Grid Layout",
+                                tint = if (my.isActive) scheme.primary else palette.electricCyan,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Text(
+                                text = if (isGridView) "GRID" else "LIST",
+                                color = if (my.isActive) scheme.onSurfaceVariant else palette.textSecondary,
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.Bold,
+                                fontFamily = my.fontFamilyFor(TypographyRole.CONTROLS)
+                            )
+                        }
+                    }
                 }
             }
         }
@@ -1017,8 +1145,8 @@ fun LibraryScreen(
                         LazyVerticalGrid(
                             state = categoryGridState,
                             columns = GridCells.Adaptive(minSize = adaptiveGridMin),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                            horizontalArrangement = Arrangement.spacedBy(itemSpacing),
+                            verticalArrangement = Arrangement.spacedBy(itemSpacing),
                             contentPadding = PaddingValues(bottom = 24.dp),
                             modifier = Modifier
                                 .fillMaxSize()
@@ -1059,7 +1187,7 @@ fun LibraryScreen(
                                 modifier = Modifier
                                     .fillMaxSize()
                                     .testTag("tracks_lazy_column"),
-                                verticalArrangement = Arrangement.spacedBy(0.dp),
+                                verticalArrangement = Arrangement.spacedBy(if (my.isActive) (itemSpacing * 0.5f) else 0.dp),
                                 contentPadding = PaddingValues(bottom = 24.dp)
                             ) {
                                 items(
@@ -1078,7 +1206,7 @@ fun LibraryScreen(
                                 }
                             }
 
-                            if (isAlphaSortedTracks) {
+                            if (isAlphaSortedTracks && (libCfg == null || libCfg.showAlphabetScroller)) {
                                 AlphabetScrollerOverlay(
                                     listState = categoryListState,
                                     itemCount = tracks.size,
@@ -1101,14 +1229,17 @@ fun LibraryScreen(
             }
 
             LibraryCategory.ALBUMS -> {
+                val albumColsOverride = if (my.isActive) {
+                    (libCfg?.albumGridColumns?.takeIf { it in 2..4 } ?: my.config.artwork.albumGrid.gridColumnsOverride.takeIf { it in 2..4 } ?: 0)
+                } else 0
                 if (smartAlbums.isEmpty()) {
                     EmptyCategoryView(text = "No albums discovered yet.")
                 } else if (isGridView) {
                     LazyVerticalGrid(
                         state = categoryGridState,
-                        columns = GridCells.Adaptive(minSize = adaptiveGridMin),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                        columns = if (albumColsOverride in 2..4) GridCells.Fixed(albumColsOverride) else GridCells.Adaptive(minSize = adaptiveGridMin),
+                        horizontalArrangement = Arrangement.spacedBy(itemSpacing),
+                        verticalArrangement = Arrangement.spacedBy(itemSpacing),
                         contentPadding = PaddingValues(bottom = 24.dp),
                         modifier = Modifier
                             .fillMaxSize()
@@ -1150,7 +1281,7 @@ fun LibraryScreen(
                             modifier = Modifier
                                 .fillMaxSize()
                                 .testTag("albums_lazy_column"),
-                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(itemSpacing),
                             contentPadding = PaddingValues(bottom = 24.dp)
                         ) {
                             items(smartAlbums, key = { it.albumKey }) { album ->
@@ -1164,7 +1295,7 @@ fun LibraryScreen(
                             }
                         }
 
-                        if (isAlphaSortedAlbums) {
+                        if (isAlphaSortedAlbums && (libCfg == null || libCfg.showAlphabetScroller)) {
                             AlphabetScrollerOverlay(
                                 listState = categoryListState,
                                 itemCount = smartAlbums.size,
@@ -1205,14 +1336,17 @@ fun LibraryScreen(
                     }
                     if (isSortAscending) sorted else sorted.reversed()
                 }
+                val artistColsOverride = if (my.isActive) {
+                    (libCfg?.artistGridColumns?.takeIf { it in 2..4 } ?: my.config.artwork.artistGrid.gridColumnsOverride.takeIf { it in 2..4 } ?: 0)
+                } else 0
                 if (sortedArtists.isEmpty()) {
                     EmptyCategoryView(text = "No artists discovered yet.")
                 } else if (isGridView) {
                     LazyVerticalGrid(
                         state = categoryGridState,
-                        columns = GridCells.Adaptive(minSize = adaptiveGridMin),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                        columns = if (artistColsOverride in 2..4) GridCells.Fixed(artistColsOverride) else GridCells.Adaptive(minSize = adaptiveGridMin),
+                        horizontalArrangement = Arrangement.spacedBy(itemSpacing),
+                        verticalArrangement = Arrangement.spacedBy(itemSpacing),
                         contentPadding = PaddingValues(bottom = 24.dp),
                         modifier = Modifier
                             .fillMaxSize()
@@ -1252,7 +1386,7 @@ fun LibraryScreen(
                             modifier = Modifier
                                 .fillMaxSize()
                                 .testTag("artists_lazy_column"),
-                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(itemSpacing),
                             contentPadding = PaddingValues(bottom = 24.dp)
                         ) {
                             items(sortedArtists, key = { it }) { artistName ->
@@ -1272,7 +1406,7 @@ fun LibraryScreen(
                             }
                         }
 
-                        if (isAlphaSortedArtists) {
+                        if (isAlphaSortedArtists && (libCfg == null || libCfg.showAlphabetScroller)) {
                             AlphabetScrollerOverlay(
                                 listState = categoryListState,
                                 itemCount = sortedArtists.size,
@@ -2533,22 +2667,48 @@ private fun AlbumGridCard(
     onClick: () -> Unit
 ) {
     val palette = AurisColors
-    Box(
-        modifier = Modifier
+    val my = AurisMaterialYou
+    val scheme = MaterialTheme.colorScheme
+    val libCfg = if (my.isActive) my.config.library else null
+    val artStyle = if (my.isActive) my.config.artwork.albumGrid else null
+    val cardMod = if (libCfg != null) {
+        Modifier
+            .fillMaxWidth()
+            .materialYouLibraryCard(
+                style = libCfg.cardStyle,
+                cornerRadiusDp = libCfg.cardCornerRadiusDp,
+                elevationDp = libCfg.cardElevationDp,
+                customContainerArgb = libCfg.customCardContainerArgb
+            )
+            .clickable { onClick() }
+            .padding(if (libCfg.edgeToEdgeArtwork) 0.dp else libCfg.cardPaddingDp.coerceIn(6f, 20f).dp)
+            .testTag("album_grid_card_$albumTitle")
+    } else {
+        Modifier
             .fillMaxWidth()
             .aurisGlassPanel(shape = RoundedCornerShape(16.dp))
             .clickable { onClick() }
             .padding(8.dp)
             .testTag("album_grid_card_$albumTitle")
-    ) {
+    }
+    val artShape = artStyle?.toComposeShape() ?: RoundedCornerShape(10.dp)
+    val artScale = artStyle?.toContentScale() ?: ContentScale.Fit
+    val artPad = if (artStyle != null && !artStyle.edgeToEdge && !(libCfg?.edgeToEdgeArtwork == true)) {
+        artStyle.paddingDp.coerceIn(0f, 16f).dp
+    } else 0.dp
+    val artShadow = artStyle?.shadowElevationDp?.coerceIn(0f, 24f)?.dp ?: 0.dp
+
+    Box(modifier = cardMod) {
         Column {
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
                     .aspectRatio(1f)
-                    .clip(RoundedCornerShape(10.dp))
-                    .background(palette.pitchBlack)
-                    .border(0.5.dp, palette.glassBorder, RoundedCornerShape(10.dp)),
+                    .let { m -> if (artShadow > 0.dp) m.shadow(artShadow, artShape) else m }
+                    .clip(artShape)
+                    .background(artStyle?.containerBgArgb?.let { Color(it) } ?: if (my.isActive) scheme.surfaceContainerHighest else palette.pitchBlack)
+                    .border(0.5.dp, if (my.isActive) scheme.outlineVariant else palette.glassBorder, artShape)
+                    .padding(artPad),
                 contentAlignment = Alignment.Center
             ) {
                 com.example.data.art.AurisArtworkImage(
@@ -2558,40 +2718,48 @@ private fun AlbumGridCard(
                     targetSizePx = 300,
                     rawArtworkEnabled = rawArtworkEnabled,
                     contentDescription = albumTitle,
-                    contentScale = ContentScale.Fit,
-                    modifier = Modifier.fillMaxSize(),
+                    contentScale = artScale,
+                    modifier = Modifier.fillMaxSize().let { m -> if (artPad > 0.dp) m.clip(artShape) else m },
                     placeholder = {
                         Icon(
                             imageVector = Icons.Default.Album,
                             contentDescription = null,
-                            tint = palette.electricCyan,
+                            tint = if (my.isActive) scheme.primary else palette.electricCyan,
                             modifier = Modifier.size(42.dp)
                         )
                     }
                 )
             }
 
-            Spacer(modifier = Modifier.height(8.dp))
+            Column(modifier = if (libCfg?.edgeToEdgeArtwork == true) Modifier.padding(10.dp) else Modifier) {
+                Spacer(modifier = Modifier.height(8.dp))
 
-            AurisMarqueeText(
-                text = albumTitle,
-                color = palette.textPrimary,
-                fontSize = 13.5.sp,
-                fontWeight = FontWeight.SemiBold
-            )
+                if (libCfg == null || libCfg.showTrackAlbum) {
+                    AurisMarqueeText(
+                        text = albumTitle,
+                        color = if (my.isActive) scheme.onSurface else palette.textPrimary,
+                        fontSize = 13.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        typographyRole = TypographyRole.ALBUM_NAMES
+                    )
+                }
 
-            AurisMarqueeText(
-                text = artist,
-                color = palette.textSecondary,
-                fontSize = 11.5.sp
-            )
+                if (libCfg == null || libCfg.showTrackArtist) {
+                    AurisMarqueeText(
+                        text = artist,
+                        color = if (my.isActive) scheme.onSurfaceVariant else palette.textSecondary,
+                        fontSize = 11.5.sp,
+                        typographyRole = TypographyRole.ARTIST_NAMES
+                    )
+                }
 
-            Text(
-                text = "$trackCount tracks",
-                color = palette.textTertiary,
-                fontSize = 10.sp,
-                fontFamily = PlusJakartaSans
-            )
+                Text(
+                    text = "$trackCount tracks",
+                    color = if (my.isActive) scheme.onSurfaceVariant.copy(alpha = 0.78f) else palette.textTertiary,
+                    fontSize = 10.sp,
+                    fontFamily = my.fontFamilyFor(TypographyRole.METADATA)
+                )
+            }
         }
     }
 }
@@ -2606,22 +2774,37 @@ private fun ArtistRowCard(
     onClick: () -> Unit
 ) {
     val palette = AurisColors
+    val my = AurisMaterialYou
+    val scheme = MaterialTheme.colorScheme
+    val libCfg = if (my.isActive) my.config.library else null
+    val artStyle = if (my.isActive) my.config.artwork.artistGrid else null
+    val artShape = artStyle?.toComposeShape() ?: RoundedCornerShape(10.dp)
+    val artSize = (54f * (artStyle?.sizeScale?.coerceIn(0.75f, 1.30f) ?: 1f)).dp
+    val vPad = libCfg?.density?.verticalPadDp?.dp ?: 10.dp
+    val hPad = libCfg?.cardPaddingDp?.coerceIn(6f, 20f)?.dp ?: 12.dp
+
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .aurisGlassPanel(shape = RoundedCornerShape(16.dp))
+            .let { m ->
+                if (libCfg != null) {
+                    m.materialYouLibraryCard(libCfg.cardStyle, libCfg.cardCornerRadiusDp, libCfg.cardElevationDp, libCfg.customCardContainerArgb)
+                } else {
+                    m.aurisGlassPanel(shape = RoundedCornerShape(16.dp))
+                }
+            }
             .clickable { onClick() }
-            .padding(horizontal = 12.dp, vertical = 10.dp)
+            .padding(horizontal = hPad, vertical = vPad)
             .testTag("artist_row_card_$artistName"),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         Box(
             modifier = Modifier
-                .size(54.dp)
-                .clip(RoundedCornerShape(10.dp))
-                .background(palette.pitchBlack)
-                .border(0.5.dp, palette.glassBorder, RoundedCornerShape(10.dp))
+                .size(artSize)
+                .clip(artShape)
+                .background(artStyle?.containerBgArgb?.let { Color(it) } ?: if (my.isActive) scheme.surfaceContainerHighest else palette.pitchBlack)
+                .border(0.5.dp, if (my.isActive) scheme.outlineVariant else palette.glassBorder, artShape)
                 .testTag("artist_row_artwork_$artistName"),
             contentAlignment = Alignment.Center
         ) {
@@ -2633,13 +2816,13 @@ private fun ArtistRowCard(
                     targetSizePx = 160,
                     rawArtworkEnabled = rawArtworkEnabled,
                     contentDescription = artistName,
-                    contentScale = ContentScale.Fit,
+                    contentScale = artStyle?.toContentScale() ?: ContentScale.Fit,
                     modifier = Modifier.fillMaxSize(),
                     placeholder = {
                         Icon(
                             imageVector = Icons.Default.Person,
                             contentDescription = null,
-                            tint = palette.electricCyan,
+                            tint = if (my.isActive) scheme.primary else palette.electricCyan,
                             modifier = Modifier.size(26.dp)
                         )
                     }
@@ -2648,7 +2831,7 @@ private fun ArtistRowCard(
                 Icon(
                     imageVector = Icons.Default.Person,
                     contentDescription = null,
-                    tint = palette.electricCyan,
+                    tint = if (my.isActive) scheme.primary else palette.electricCyan,
                     modifier = Modifier.size(26.dp)
                 )
             }
@@ -2657,15 +2840,16 @@ private fun ArtistRowCard(
         Column(modifier = Modifier.weight(1f)) {
             AurisMarqueeText(
                 text = artistName,
-                color = palette.textPrimary,
+                color = if (my.isActive) scheme.onSurface else palette.textPrimary,
                 fontSize = 14.sp,
-                fontWeight = FontWeight.SemiBold
+                fontWeight = FontWeight.SemiBold,
+                typographyRole = TypographyRole.ARTIST_NAMES
             )
             Text(
                 text = "$trackCount tracks",
-                color = palette.textSecondary,
+                color = if (my.isActive) scheme.onSurfaceVariant else palette.textSecondary,
                 fontSize = 11.5.sp,
-                fontFamily = PlusJakartaSans
+                fontFamily = my.fontFamilyFor(TypographyRole.METADATA)
             )
         }
     }
@@ -2810,26 +2994,46 @@ private fun TrackGridCard(
     onClick: () -> Unit
 ) {
     val palette = AurisColors
+    val my = AurisMaterialYou
+    val scheme = MaterialTheme.colorScheme
+    val libCfg = if (my.isActive) my.config.library else null
+    val artStyle = if (my.isActive) my.config.artwork.trackList else null
+    val artShape = artStyle?.toComposeShape() ?: RoundedCornerShape(10.dp)
+    val artScale = artStyle?.toContentScale() ?: ContentScale.Fit
+
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .aurisGlassPanel(
-                shape = RoundedCornerShape(16.dp),
-                tintColor = if (isCurrentTrack) palette.electricCyan else palette.elevatedSurface,
-                tintAlpha = if (isCurrentTrack) 0.14f else (if (palette.isDark) 0.70f else 0.72f),
-                borderColor = if (isCurrentTrack) palette.electricCyan else palette.glassBorder
-            )
+            .let { m ->
+                if (libCfg != null) {
+                    m.materialYouLibraryCard(
+                        style = libCfg.cardStyle,
+                        cornerRadiusDp = libCfg.cardCornerRadiusDp,
+                        elevationDp = libCfg.cardElevationDp,
+                        customContainerArgb = if (isCurrentTrack) null else libCfg.customCardContainerArgb
+                    ).let { styled ->
+                        if (isCurrentTrack) styled.background(scheme.primaryContainer.copy(alpha = 0.55f)) else styled
+                    }
+                } else {
+                    m.aurisGlassPanel(
+                        shape = RoundedCornerShape(16.dp),
+                        tintColor = if (isCurrentTrack) palette.electricCyan else palette.elevatedSurface,
+                        tintAlpha = if (isCurrentTrack) 0.14f else (if (palette.isDark) 0.70f else 0.72f),
+                        borderColor = if (isCurrentTrack) palette.electricCyan else palette.glassBorder
+                    )
+                }
+            }
             .clickable { onClick() }
-            .padding(8.dp)
+            .padding(if (libCfg?.edgeToEdgeArtwork == true) 0.dp else (libCfg?.cardPaddingDp?.coerceIn(6f, 20f)?.dp ?: 8.dp))
     ) {
         Column {
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
                     .aspectRatio(1f)
-                    .clip(RoundedCornerShape(10.dp))
-                    .background(palette.pitchBlack)
-                    .border(0.5.dp, palette.glassBorder, RoundedCornerShape(10.dp)),
+                    .clip(artShape)
+                    .background(artStyle?.containerBgArgb?.let { Color(it) } ?: if (my.isActive) scheme.surfaceContainerHighest else palette.pitchBlack)
+                    .border(0.5.dp, if (my.isActive) scheme.outlineVariant else palette.glassBorder, artShape),
                 contentAlignment = Alignment.Center
             ) {
                 com.example.data.art.AurisArtworkImage(
@@ -2839,38 +3043,58 @@ private fun TrackGridCard(
                     targetSizePx = 280,
                     rawArtworkEnabled = rawArtworkEnabled,
                     contentDescription = track.title,
-                    contentScale = ContentScale.Fit,
+                    contentScale = artScale,
                     modifier = Modifier.fillMaxSize(),
                     placeholder = {
                         Icon(
                             imageVector = Icons.Default.MusicNote,
                             contentDescription = null,
-                            tint = palette.electricCyan,
+                            tint = if (my.isActive) scheme.primary else palette.electricCyan,
                             modifier = Modifier.size(36.dp)
                         )
                     }
                 )
             }
-            Spacer(modifier = Modifier.height(8.dp))
-            AurisMarqueeText(
-                text = track.title,
-                color = if (isCurrentTrack) palette.electricCyan else palette.textPrimary,
-                fontSize = 13.sp,
-                fontWeight = FontWeight.SemiBold
-            )
-            AurisMarqueeText(
-                text = track.artist,
-                color = palette.textSecondary,
-                fontSize = 11.sp
-            )
-            Text(
-                text = "${track.bitDepth}bit/${track.sampleRate / 1000}kHz • ${track.durationFormatted}${if (isPlaying) " • PLAYING" else ""}",
-                color = if (track.isHiRes) palette.bitPerfectEmerald else palette.textTertiary,
-                fontSize = 10.sp,
-                fontFamily = PlusJakartaSans,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
+            Column(modifier = if (libCfg?.edgeToEdgeArtwork == true) Modifier.padding(10.dp) else Modifier) {
+                Spacer(modifier = Modifier.height(8.dp))
+                if (libCfg == null || libCfg.showTrackTitle) {
+                    AurisMarqueeText(
+                        text = track.title,
+                        color = if (isCurrentTrack) (if (my.isActive) scheme.primary else palette.electricCyan) else (if (my.isActive) scheme.onSurface else palette.textPrimary),
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        typographyRole = TypographyRole.TRACK_TITLES
+                    )
+                }
+                if (libCfg == null || libCfg.showTrackArtist) {
+                    AurisMarqueeText(
+                        text = track.artist,
+                        color = if (my.isActive) scheme.onSurfaceVariant else palette.textSecondary,
+                        fontSize = 11.sp,
+                        typographyRole = TypographyRole.ARTIST_NAMES
+                    )
+                }
+                val metaParts = buildList {
+                    if (libCfg == null || (libCfg.showBitDepth || libCfg.showSampleRate)) {
+                        val b = if (libCfg == null || libCfg.showBitDepth) "${track.bitDepth}bit" else null
+                        val s = if (libCfg == null || libCfg.showSampleRate) "${track.sampleRate / 1000}kHz" else null
+                        val combined = listOfNotNull(b, s).joinToString("/")
+                        if (combined.isNotEmpty()) add(combined)
+                    }
+                    if (libCfg == null || libCfg.showDuration) add(track.durationFormatted)
+                    if (isPlaying) add("PLAYING")
+                }
+                if (metaParts.isNotEmpty()) {
+                    Text(
+                        text = metaParts.joinToString(" • "),
+                        color = if (track.isHiRes) (if (my.isActive) scheme.tertiary else palette.bitPerfectEmerald) else (if (my.isActive) scheme.onSurfaceVariant.copy(alpha = 0.78f) else palette.textTertiary),
+                        fontSize = 10.sp,
+                        fontFamily = my.fontFamilyFor(TypographyRole.METADATA),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
         }
     }
 }
@@ -2882,21 +3106,36 @@ private fun AlbumRowCard(
     onClick: () -> Unit
 ) {
     val palette = AurisColors
+    val my = AurisMaterialYou
+    val scheme = MaterialTheme.colorScheme
+    val libCfg = if (my.isActive) my.config.library else null
+    val artStyle = if (my.isActive) my.config.artwork.albumGrid else null
+    val artShape = artStyle?.toComposeShape() ?: RoundedCornerShape(10.dp)
+    val artSize = (56f * (artStyle?.sizeScale?.coerceIn(0.75f, 1.30f) ?: 1f)).dp
+    val vPad = libCfg?.density?.verticalPadDp?.dp ?: 10.dp
+    val hPad = libCfg?.cardPaddingDp?.coerceIn(6f, 20f)?.dp ?: 12.dp
+
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .aurisGlassPanel(shape = RoundedCornerShape(16.dp))
+            .let { m ->
+                if (libCfg != null) {
+                    m.materialYouLibraryCard(libCfg.cardStyle, libCfg.cardCornerRadiusDp, libCfg.cardElevationDp, libCfg.customCardContainerArgb)
+                } else {
+                    m.aurisGlassPanel(shape = RoundedCornerShape(16.dp))
+                }
+            }
             .clickable { onClick() }
-            .padding(horizontal = 12.dp, vertical = 10.dp),
+            .padding(horizontal = hPad, vertical = vPad),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         Box(
             modifier = Modifier
-                .size(56.dp)
-                .clip(RoundedCornerShape(10.dp))
-                .background(palette.pitchBlack)
-                .border(0.5.dp, palette.glassBorder, RoundedCornerShape(10.dp)),
+                .size(artSize)
+                .clip(artShape)
+                .background(artStyle?.containerBgArgb?.let { Color(it) } ?: if (my.isActive) scheme.surfaceContainerHighest else palette.pitchBlack)
+                .border(0.5.dp, if (my.isActive) scheme.outlineVariant else palette.glassBorder, artShape),
             contentAlignment = Alignment.Center
         ) {
             com.example.data.art.AurisArtworkImage(
@@ -2906,30 +3145,36 @@ private fun AlbumRowCard(
                 targetSizePx = 180,
                 rawArtworkEnabled = rawArtworkEnabled,
                 contentDescription = album.albumTitle,
-                contentScale = ContentScale.Fit,
+                contentScale = artStyle?.toContentScale() ?: ContentScale.Fit,
                 modifier = Modifier.fillMaxSize(),
                 placeholder = {
-                    Icon(imageVector = Icons.Default.Album, contentDescription = null, tint = palette.electricCyan, modifier = Modifier.size(26.dp))
+                    Icon(imageVector = Icons.Default.Album, contentDescription = null, tint = if (my.isActive) scheme.primary else palette.electricCyan, modifier = Modifier.size(26.dp))
                 }
             )
         }
         Column(modifier = Modifier.weight(1f)) {
-            AurisMarqueeText(
-                text = album.albumTitle,
-                color = palette.textPrimary,
-                fontSize = 14.sp,
-                fontWeight = FontWeight.SemiBold
-            )
-            AurisMarqueeText(
-                text = album.artist,
-                color = palette.textSecondary,
-                fontSize = 12.sp
-            )
+            if (libCfg == null || libCfg.showTrackAlbum) {
+                AurisMarqueeText(
+                    text = album.albumTitle,
+                    color = if (my.isActive) scheme.onSurface else palette.textPrimary,
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    typographyRole = TypographyRole.ALBUM_NAMES
+                )
+            }
+            if (libCfg == null || libCfg.showTrackArtist) {
+                AurisMarqueeText(
+                    text = album.artist,
+                    color = if (my.isActive) scheme.onSurfaceVariant else palette.textSecondary,
+                    fontSize = 12.sp,
+                    typographyRole = TypographyRole.ARTIST_NAMES
+                )
+            }
             Text(
                 text = "${album.tracks.size} tracks • ${album.totalDurationFormatted}",
-                color = palette.textTertiary,
+                color = if (my.isActive) scheme.onSurfaceVariant.copy(alpha = 0.78f) else palette.textTertiary,
                 fontSize = 10.5.sp,
-                fontFamily = PlusJakartaSans
+                fontFamily = my.fontFamilyFor(TypographyRole.METADATA)
             )
         }
     }
@@ -2944,12 +3189,26 @@ private fun ArtistGridCard(
     onClick: () -> Unit
 ) {
     val palette = AurisColors
+    val my = AurisMaterialYou
+    val scheme = MaterialTheme.colorScheme
+    val libCfg = if (my.isActive) my.config.library else null
+    val artStyle = if (my.isActive) my.config.artwork.artistGrid else null
+    val artShape = artStyle?.toComposeShape() ?: RoundedCornerShape(10.dp)
+    val artScale = artStyle?.toContentScale() ?: ContentScale.Fit
+    val artShadow = artStyle?.shadowElevationDp?.coerceIn(0f, 24f)?.dp ?: 0.dp
+
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .aurisGlassPanel(shape = RoundedCornerShape(16.dp))
+            .let { m ->
+                if (libCfg != null) {
+                    m.materialYouLibraryCard(libCfg.cardStyle, libCfg.cardCornerRadiusDp, libCfg.cardElevationDp, libCfg.customCardContainerArgb)
+                } else {
+                    m.aurisGlassPanel(shape = RoundedCornerShape(16.dp))
+                }
+            }
             .clickable { onClick() }
-            .padding(8.dp)
+            .padding(if (libCfg?.edgeToEdgeArtwork == true) 0.dp else (libCfg?.cardPaddingDp?.coerceIn(6f, 20f)?.dp ?: 8.dp))
             .testTag("artist_grid_card_$artistName"),
         horizontalAlignment = Alignment.Start
     ) {
@@ -2957,9 +3216,10 @@ private fun ArtistGridCard(
             modifier = Modifier
                 .fillMaxWidth()
                 .aspectRatio(1f)
-                .clip(RoundedCornerShape(10.dp))
-                .background(palette.pitchBlack)
-                .border(0.5.dp, palette.glassBorder, RoundedCornerShape(10.dp))
+                .let { m -> if (artShadow > 0.dp) m.shadow(artShadow, artShape) else m }
+                .clip(artShape)
+                .background(artStyle?.containerBgArgb?.let { Color(it) } ?: if (my.isActive) scheme.surfaceContainerHighest else palette.pitchBlack)
+                .border(0.5.dp, if (my.isActive) scheme.outlineVariant else palette.glassBorder, artShape)
                 .testTag("artist_grid_artwork_$artistName"),
             contentAlignment = Alignment.Center
         ) {
@@ -2971,29 +3231,32 @@ private fun ArtistGridCard(
                     targetSizePx = 300,
                     rawArtworkEnabled = rawArtworkEnabled,
                     contentDescription = artistName,
-                    contentScale = ContentScale.Fit,
+                    contentScale = artScale,
                     modifier = Modifier.fillMaxSize(),
                     placeholder = {
-                        Icon(imageVector = Icons.Default.Person, contentDescription = null, tint = palette.electricCyan, modifier = Modifier.size(40.dp))
+                        Icon(imageVector = Icons.Default.Person, contentDescription = null, tint = if (my.isActive) scheme.primary else palette.electricCyan, modifier = Modifier.size(40.dp))
                     }
                 )
             } else {
-                Icon(imageVector = Icons.Default.Person, contentDescription = null, tint = palette.electricCyan, modifier = Modifier.size(40.dp))
+                Icon(imageVector = Icons.Default.Person, contentDescription = null, tint = if (my.isActive) scheme.primary else palette.electricCyan, modifier = Modifier.size(40.dp))
             }
         }
-        Spacer(modifier = Modifier.height(8.dp))
-        AurisMarqueeText(
-            text = artistName,
-            color = palette.textPrimary,
-            fontSize = 13.5.sp,
-            fontWeight = FontWeight.SemiBold
-        )
-        Text(
-            text = "$trackCount tracks",
-            color = palette.textSecondary,
-            fontSize = 11.sp,
-            fontFamily = PlusJakartaSans
-        )
+        Column(modifier = if (libCfg?.edgeToEdgeArtwork == true) Modifier.padding(10.dp) else Modifier) {
+            Spacer(modifier = Modifier.height(8.dp))
+            AurisMarqueeText(
+                text = artistName,
+                color = if (my.isActive) scheme.onSurface else palette.textPrimary,
+                fontSize = 13.5.sp,
+                fontWeight = FontWeight.SemiBold,
+                typographyRole = TypographyRole.ARTIST_NAMES
+            )
+            Text(
+                text = "$trackCount tracks",
+                color = if (my.isActive) scheme.onSurfaceVariant else palette.textSecondary,
+                fontSize = 11.sp,
+                fontFamily = my.fontFamilyFor(TypographyRole.METADATA)
+            )
+        }
     }
 }
 

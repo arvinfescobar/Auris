@@ -19,12 +19,14 @@ import androidx.compose.material.icons.automirrored.outlined.QueueMusic
 import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
@@ -37,6 +39,10 @@ import com.example.data.art.AurisArtworkImage
 import com.example.data.model.Track
 import com.example.ui.theme.AurisColors
 import com.example.ui.theme.PlusJakartaSans
+import com.example.ui.theme.materialyou.AurisMaterialYou
+import com.example.ui.theme.materialyou.TypographyRole
+import com.example.ui.theme.materialyou.toComposeShape
+import com.example.ui.theme.materialyou.toContentScale
 
 /**
  * Uncarded, borderless Next Track Preview anchored at the bottom of Now Playing.
@@ -53,13 +59,23 @@ fun NextTrackPreviewBar(
     modifier: Modifier = Modifier
 ) {
     val palette = AurisColors
-    val fadeBottomColor = if (palette.isDark) {
+    val my = AurisMaterialYou
+    val artStyle = my.config.artwork.nextTrackPreview
+    val fadeBottomColor = if (my.isActive) {
+        MaterialTheme.colorScheme.surfaceContainerLow.copy(alpha = 0.72f)
+    } else if (palette.isDark) {
         palette.pitchBlack.copy(alpha = 0.22f)
     } else {
         palette.pitchBlack.copy(alpha = 0.08f)
     }
-    val artSize = if (isCompact) 48.dp else 68.dp
-    val artCorner = if (isCompact) 8.dp else 10.dp
+    val baseArtSize = if (isCompact) 48f else 68f
+    val artSize = if (my.isActive) (baseArtSize * artStyle.sizeScale).coerceIn(38f, 88f).dp else baseArtSize.dp
+    val artShape = if (my.isActive) artStyle.toComposeShape() else RoundedCornerShape(if (isCompact) 8.dp else 10.dp)
+    val artBg = if (my.isActive) {
+        artStyle.containerBgArgb?.let { Color(it) } ?: MaterialTheme.colorScheme.surfaceContainerHighest
+    } else {
+        palette.pitchBlack.copy(alpha = 0.72f)
+    }
 
     Column(
         modifier = modifier
@@ -85,9 +101,19 @@ fun NextTrackPreviewBar(
             Box(
                 modifier = Modifier
                     .size(artSize)
-                    .clip(RoundedCornerShape(artCorner))
-                    .background(palette.pitchBlack.copy(alpha = 0.72f))
-                    .alpha(0.90f)
+                    .let { m ->
+                        if (my.isActive && artStyle.shadowElevationDp > 0f) {
+                            m.shadow(artStyle.shadowElevationDp.coerceAtMost(14f).dp, artShape)
+                        } else m
+                    }
+                    .clip(artShape)
+                    .background(artBg)
+                    .let { m ->
+                        if (my.isActive && artStyle.paddingDp > 0f && !artStyle.edgeToEdge) {
+                            m.padding((artStyle.paddingDp * 0.45f).coerceAtMost(6f).dp)
+                        } else m
+                    }
+                    .alpha(if (my.isActive) 1f else 0.90f)
                     .testTag("next_track_preview_art"),
                 contentAlignment = Alignment.Center
             ) {
@@ -99,7 +125,7 @@ fun NextTrackPreviewBar(
                         targetSizePx = 256,
                         rawArtworkEnabled = rawArtworkEnabled,
                         contentDescription = nextTrack.title,
-                        contentScale = ContentScale.Fit,
+                        contentScale = if (my.isActive) artStyle.toContentScale() else ContentScale.Fit,
                         modifier = Modifier.fillMaxSize(),
                         placeholder = {
                             Icon(
@@ -128,19 +154,20 @@ fun NextTrackPreviewBar(
             ) {
                 Text(
                     text = if (nextTrack != null) "UP NEXT" else "QUEUE",
-                    color = palette.textTertiary.copy(alpha = 0.75f),
+                    color = if (my.isActive) MaterialTheme.colorScheme.primary else palette.textTertiary.copy(alpha = 0.75f),
                     fontSize = if (isCompact) 9.sp else 10.sp,
                     fontWeight = FontWeight.Bold,
-                    fontFamily = PlusJakartaSans,
+                    fontFamily = if (my.isActive) my.fontFamilyFor(TypographyRole.METADATA) else PlusJakartaSans,
                     letterSpacing = 0.9.sp,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
                 AurisMarqueeText(
                     text = nextTrack?.title ?: "End of Queue",
-                    color = palette.textPrimary.copy(alpha = 0.86f),
+                    color = if (my.isActive) MaterialTheme.colorScheme.onSurface else palette.textPrimary.copy(alpha = 0.86f),
                     fontSize = if (isCompact) 14.sp else 16.sp,
                     fontWeight = FontWeight.SemiBold,
+                    typographyRole = TypographyRole.TRACK_TITLES,
                     modifier = Modifier
                         .fillMaxWidth()
                         .testTag("next_track_preview_title")
@@ -151,8 +178,9 @@ fun NextTrackPreviewBar(
                     } else {
                         "Tap to view playback queue"
                     },
-                    color = palette.textSecondary.copy(alpha = 0.68f),
+                    color = if (my.isActive) MaterialTheme.colorScheme.onSurfaceVariant else palette.textSecondary.copy(alpha = 0.68f),
                     fontSize = if (isCompact) 11.5.sp else 13.5.sp,
+                    typographyRole = TypographyRole.ARTIST_NAMES,
                     modifier = Modifier
                         .fillMaxWidth()
                         .testTag("next_track_preview_subtitle")
@@ -161,7 +189,7 @@ fun NextTrackPreviewBar(
         }
 
         HorizontalDivider(
-            color = palette.glassBorder.copy(alpha = 0.45f),
+            color = if (my.isActive) MaterialTheme.colorScheme.outlineVariant else palette.glassBorder.copy(alpha = 0.45f),
             thickness = 0.6.dp,
             modifier = Modifier.testTag("next_track_preview_bottom_divider")
         )

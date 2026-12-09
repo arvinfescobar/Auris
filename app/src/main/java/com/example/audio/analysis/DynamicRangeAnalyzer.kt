@@ -7,6 +7,7 @@ import android.media.MediaExtractor
 import android.media.MediaFormat
 import android.net.Uri
 import android.os.Build
+import com.example.audio.decoder.DirectAiffPcmReader
 import com.example.data.model.DynamicRangeSource
 import com.example.data.model.Track
 import java.io.File
@@ -305,13 +306,157 @@ object DynamicRangeAnalyzer {
         // 1. Direct RIFF/WAV fast path (works both on Android devices and JVM Robolectric tests)
         if (localFile != null) {
             analyzeWavFile(localFile)?.let { return it }
+            analyzeAiffFile(localFile)?.let { return it }
         }
         if (contentUri.startsWith("content://")) {
             analyzeWavContentUri(context, contentUri)?.let { return it }
+            analyzeAiffContentUri(context, contentUri)?.let { return it }
         }
 
         // 2. Android MediaExtractor + MediaCodec offline PCM decoder for compressed/lossless formats
         return analyzeViaMediaCodec(context, localFile, contentUri)
+    }
+
+    internal fun analyzeAiffFile(file: File): Int? {
+        return try {
+            RandomAccessFile(file, "r").use { raf ->
+                analyzeAiffChannel(raf.channel, raf.length())
+            }
+        } catch (_: Throwable) {
+            null
+        }
+    }
+
+    private fun analyzeAiffContentUri(context: Context, contentUri: String): Int? {
+        return try {
+            val uri = Uri.parse(contentUri)
+            context.contentResolver.openFileDescriptor(uri, "r")?.use { pfd ->
+                FileInputStream(pfd.fileDescriptor).use { fis ->
+                    val ch = fis.channel
+                    val len = try { ch.size() } catch (_: Throwable) { -1L }
+                    if (len >= 32L) return analyzeAiffChannel(ch, len)
+                }
+            }
+            null
+        } catch (_: Throwable) {
+            null
+        }
+    }
+
+    internal fun analyzeAiffChannel(channel: FileChannel, fileLength: Long): Int? {
+        if (fileLength < 32L) return null
+        val hdrScan = readChannelBytesAt(channel, 0L, minOf(fileLength, (512 * 1024).toLong()).toInt())
+        val hdr = DirectAiffPcmReader.parseHeaderFromBytes(hdrScan) ?: return null
+        val frameBytes = hdr.blockAlign
+        if (frameBytes <= 0 || hdr.dataSize <= 0L || hdr.dataOffset < 0L || hdr.dataOffset >= fileLength) return null
+
+        val availableDataBytes = minOf(hdr.dataSize, fileLength - hdr.dataOffset)
+        val totalFrames = availableDataBytes / frameBytes
+        if (totalFrames <= 0L) return null
+
+        val acc = TtDynamicRangeAccumulator(hdr.sampleRate, hdr.channelCount)
+        val chunkFrames = 8192
+        val rawBuf = ByteArray(chunkFrames * frameBytes)
+        val bb = ByteBuffer.wrap(rawBuf)
+        val doubleScratch = DoubleArray(chunkFrames * hdr.channelCount)
+        channel.position(hdr.dataOffset)
+        var remaining = availableDataBytes
+
+        while (remaining >= frameBytes && acc.canAcceptMoreFrames()) {
+            bb.clear()
+            val toRead = minOf(remaining, rawBuf.size.toLong()).toInt()
+            val alignedToRead = (toRead / frameBytes) * frameBytes
+            if (alignedToRead <= 0) break
+            bb.limit(alignedToRead)
+            val n = readFull(channel, bb)
+            if (n < frameBytes) break
+            val alignedN = (n / frameBytes) * frameBytes
+            remaining -= alignedN
+            val framesRead = alignedN / frameBytes
+            val totalSamples = framesRead * hdr.channelCount
+
+            when {
+                hdr.isFloat && hdr.bitsPerSample == 32 -> {
+                    val fBuf = ByteBuffer.wrap(rawBuf, 0, alignedN)
+                        .order(if (hdr.isLittleEndianPcm) ByteOrder.LITTLE_ENDIAN else ByteOrder.BIG_ENDIAN)
+                    for (i in 0 until totalSamples) {
+                        doubleScratch[i] = fBuf.float.toDouble()
+                    }
+                }
+                hdr.isFloat && hdr.bitsPerSample == 64 -> {
+                    val dBuf = ByteBuffer.wrap(rawBuf, 0, alignedN)
+                        .order(if (hdr.isLittleEndianPcm) ByteOrder.LITTLE_ENDIAN else ByteOrder.BIG_ENDIAN)
+                    for (i in 0 until totalSamples) {
+                        doubleScratch[i] = dBuf.double
+                    }
+                }
+                hdr.bitsPerSample == 8 -> {
+                    for (i in 0 until totalSamples) {
+                        doubleScratch[i] = rawBuf[i].toInt() / 128.0
+                    }
+                }
+                hdr.bitsPerSample == 16 && !hdr.isLittleEndianPcm -> {
+                    for (i in 0 until totalSamples) {
+                        val off = i * 2
+                        val s = ((rawBuf[off].toInt() shl 8) or (rawBuf[off + 1].toInt() and 0xFF)).toShort()
+                        doubleScratch[i] = s / 32768.0
+                    }
+                }
+                hdr.bitsPerSample == 16 && hdr.isLittleEndianPcm -> {
+                    for (i in 0 until totalSamples) {
+                        val off = i * 2
+                        val s = ((rawBuf[off + 1].toInt() shl 8) or (rawBuf[off].toInt() and 0xFF)).toShort()
+                        doubleScratch[i] = s / 32768.0
+                    }
+                }
+                hdr.bitsPerSample == 24 && !hdr.isLittleEndianPcm -> {
+                    for (i in 0 until totalSamples) {
+                        val off = i * 3
+                        val signed24 = (rawBuf[off].toInt() shl 16) or
+                            ((rawBuf[off + 1].toInt() and 0xFF) shl 8) or
+                            (rawBuf[off + 2].toInt() and 0xFF)
+                        doubleScratch[i] = signed24 / 8388608.0
+                    }
+                }
+                hdr.bitsPerSample == 24 && hdr.isLittleEndianPcm -> {
+                    for (i in 0 until totalSamples) {
+                        val off = i * 3
+                        val signed24 = (rawBuf[off + 2].toInt() shl 16) or
+                            ((rawBuf[off + 1].toInt() and 0xFF) shl 8) or
+                            (rawBuf[off].toInt() and 0xFF)
+                        doubleScratch[i] = signed24 / 8388608.0
+                    }
+                }
+                hdr.bitsPerSample == 32 && !hdr.isLittleEndianPcm -> {
+                    for (i in 0 until totalSamples) {
+                        val off = i * 4
+                        val s = (rawBuf[off].toInt() shl 24) or
+                            ((rawBuf[off + 1].toInt() and 0xFF) shl 16) or
+                            ((rawBuf[off + 2].toInt() and 0xFF) shl 8) or
+                            (rawBuf[off + 3].toInt() and 0xFF)
+                        doubleScratch[i] = s / 2147483648.0
+                    }
+                }
+                hdr.bitsPerSample == 32 && hdr.isLittleEndianPcm -> {
+                    for (i in 0 until totalSamples) {
+                        val off = i * 4
+                        val s = (rawBuf[off + 3].toInt() shl 24) or
+                            ((rawBuf[off + 2].toInt() and 0xFF) shl 16) or
+                            ((rawBuf[off + 1].toInt() and 0xFF) shl 8) or
+                            (rawBuf[off].toInt() and 0xFF)
+                        doubleScratch[i] = s / 2147483648.0
+                    }
+                }
+                else -> return null
+            }
+            acc.feedInterleavedDouble(doubleScratch, framesRead)
+        }
+        return acc.finishAndCompute()
+    }
+
+    private fun readChannelBytesAt(channel: FileChannel, offset: Long, count: Int): ByteArray {
+        channel.position(offset)
+        return readChannelBytes(channel, count)
     }
 
     internal fun analyzeWavFile(file: File): Int? {
@@ -657,7 +802,8 @@ object DynamicRangeAnalyzer {
         if (magicRead < 4) return null
         val magic4 = String(magic, 0, 4, Charsets.ISO_8859_1)
         val isMp4 = (magicRead >= 8 && String(magic, 4, 4, Charsets.ISO_8859_1) == "ftyp") ||
-            lowerName.endsWith(".m4a") || lowerName.endsWith(".mp4") || lowerName.endsWith(".aac")
+            lowerName.endsWith(".m4a") || lowerName.endsWith(".mp4") || lowerName.endsWith(".aac") ||
+            lowerName.endsWith(".alac")
 
         channel.position(0L)
         return when {
@@ -669,6 +815,7 @@ object DynamicRangeAnalyzer {
                 extractVorbisCommentDrFromBytes(readChannelBytes(channel, cap))
             }
             magic4 == "RIFF" || magic4 == "RF64" -> extractWavId3DrFromChannel(channel, fileLength)
+            magic4 == "FORM" -> extractAiffId3DrFromChannel(channel, fileLength)
             else -> null
         }
     }
@@ -707,6 +854,43 @@ object DynamicRangeAnalyzer {
             val chunkLen = chunkHdr.int.toLong() and 0xFFFFFFFFL
             val chunkStart = pos + 8L
             if (id.equals("id3 ", ignoreCase = true) && chunkLen in 10L..MAX_TAG_SCAN_BYTES.toLong()) {
+                channel.position(chunkStart)
+                return parseId3v2HeaderAndBody(channel, minOf(fileLength, chunkStart + chunkLen))
+            }
+            val padded = chunkLen + (chunkLen and 1L)
+            pos = chunkStart + padded
+        }
+        return null
+    }
+
+    private fun extractAiffId3DrFromChannel(channel: FileChannel, fileLength: Long): Int? {
+        if (fileLength < 12L) return null
+        channel.position(0L)
+        val formHdr = ByteBuffer.allocate(12).order(ByteOrder.BIG_ENDIAN)
+        if (readFull(channel, formHdr) < 12) return null
+        formHdr.flip()
+        val formBytes = ByteArray(4)
+        formHdr.get(formBytes)
+        if (String(formBytes, Charsets.ISO_8859_1) != "FORM") return null
+        formHdr.int
+        val typeBytes = ByteArray(4)
+        formHdr.get(typeBytes)
+        val formType = String(typeBytes, Charsets.ISO_8859_1)
+        if (formType != "AIFF" && formType != "AIFC") return null
+
+        var pos = 12L
+        val chunkHdr = ByteBuffer.allocate(8).order(ByteOrder.BIG_ENDIAN)
+        while (pos + 8L <= fileLength) {
+            channel.position(pos)
+            chunkHdr.clear()
+            if (readFull(channel, chunkHdr) < 8) break
+            chunkHdr.flip()
+            val idBytes = ByteArray(4)
+            chunkHdr.get(idBytes)
+            val id = String(idBytes, Charsets.ISO_8859_1)
+            val chunkLen = chunkHdr.int.toLong() and 0xFFFFFFFFL
+            val chunkStart = pos + 8L
+            if (id.equals("ID3 ", ignoreCase = true) && chunkLen in 10L..MAX_TAG_SCAN_BYTES.toLong()) {
                 channel.position(chunkStart)
                 return parseId3v2HeaderAndBody(channel, minOf(fileLength, chunkStart + chunkLen))
             }

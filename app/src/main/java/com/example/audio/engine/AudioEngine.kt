@@ -3297,8 +3297,99 @@ class AudioEngine(private val context: Context) {
                 }
             },
             startPositionMs = safeStartMs,
-            spectralObservatory = spectralObservatory
+            spectralObservatory = spectralObservatory,
+            onProvideGaplessNextTrack = {
+                if (playbackGeneration.get() == myGeneration) {
+                    resolveNextAutoTransitionTrack()
+                } else {
+                    null
+                }
+            },
+            onGaplessTrackTransition = { nextTrack, durMs ->
+                if (playbackGeneration.get() == myGeneration) {
+                    handleSeamlessGaplessTransition(nextTrack, durMs)
+                }
+            }
         )
+    }
+
+    private fun handleSeamlessGaplessTransition(nextTrack: Track, durMs: Long) {
+        consecutivePlaybackErrors = 0
+        lastNavigationDirection = 1
+        lastPreviousTapMs = 0L
+
+        val queue = _playbackQueue.value
+        when (_repeatMode.value) {
+            PlaybackRepeatMode.REPEAT_ONE -> {
+                // Keep active track at index 0
+            }
+            PlaybackRepeatMode.REPEAT_ALL -> {
+                _playedQueueTrackIds.value = emptySet()
+                if (queue.size > 1) {
+                    val targetIdx = queue.drop(1).indexOfFirst { it.id == nextTrack.id }
+                        .let { if (it >= 0) it + 1 else 1 }
+                    _playbackQueue.value = rotateQueueToIndexFirst(queue, targetIdx)
+                    remainingTracksInPass = queue.lastIndex
+                }
+            }
+            PlaybackRepeatMode.REPEAT_OFF -> {
+                val curId = queue.firstOrNull()?.id
+                val updatedPlayed = if (curId != null) {
+                    _playedQueueTrackIds.value + curId
+                } else {
+                    _playedQueueTrackIds.value
+                }
+                _playedQueueTrackIds.value = updatedPlayed
+                val targetIdx = queue.drop(1).indexOfFirst { it.id == nextTrack.id && !updatedPlayed.contains(it.id) }
+                    .let { if (it >= 0) it + 1 else 1 }
+                if (queue.size > 1 && targetIdx in queue.indices) {
+                    val rotated = rotateQueueToIndexFirst(queue, targetIdx)
+                    _playbackQueue.value = rotated
+                    remainingTracksInPass = recomputeRemainingUnplayedCount(rotated, updatedPlayed)
+                }
+            }
+            PlaybackRepeatMode.PLAY_THEN_STOP -> Unit
+        }
+        currentIndex = 0
+
+        val resolvedDur = durMs.takeIf { it > 0L } ?: nextTrack.durationMs
+        _playbackError.value = null
+        _currentTrack.value = nextTrack
+        _durationMs.value = resolvedDur
+        _playbackPositionMs.value = 0L
+        clearLoop()
+        stopBookmarkPlayback()
+
+        val (metaRgDb, metaRgPeak) = if (nextTrack.replayGainTrackDb != null || nextTrack.replayGainTrackPeak != null) {
+            nextTrack.replayGainTrackDb to nextTrack.replayGainTrackPeak
+        } else if (nextTrack.uri.isNotBlank() && !nextTrack.uri.startsWith("demo://")) {
+            try {
+                BackgroundEnrichmentEngine.extractReplayGainForTrack(context, nextTrack)
+            } catch (_: Throwable) {
+                null to null
+            }
+        } else {
+            null to null
+        }
+        currentTrackReplayGainDb = metaRgDb
+        currentTrackReplayGainPeak = metaRgPeak
+
+        val trackRate = nextTrack.sampleRate.takeIf { it > 0 }?.coerceIn(8000, 768000) ?: 48000
+        val currentDsp = _dspSettings.value
+        val activeFirSum = if (currentDsp.convolution.isEnabled) dspProcessor.getFirSummary(currentDsp.convolution) else null
+        val trackAutoPreampDsp = resolveLockedAutoPreampSettings(currentDsp, trackRate, firSummaryOverride = activeFirSum)
+        if (trackAutoPreampDsp != currentDsp) {
+            _dspSettings.value = trackAutoPreampDsp
+            dspPrefsStore.saveSettings(trackAutoPreampDsp)
+            dspProcessor.updateFiltersWithoutFir(trackAutoPreampDsp, trackRate)
+        }
+        refreshStaticClipTelemetry(_dspSettings.value, trackRate, resetClipState = true)
+        playbackVolumeGuardEvaluated = false
+        applyPerPlaybackVolumeGuard(forceReevaluate = true)
+
+        updateSignalPath()
+        preloadNextTrackForGapless()
+        syncPlaybackUiTargets(posOverrideMs = 0L, durOverrideMs = resolvedDur)
     }
 
     private fun handlePlaybackError(failedTrack: Track, reason: String) {

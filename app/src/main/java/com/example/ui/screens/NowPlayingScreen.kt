@@ -85,6 +85,7 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
@@ -154,10 +155,18 @@ import com.example.ui.components.AurisMarqueeText
 import com.example.ui.components.GlassmorphicPill
 import com.example.ui.components.GlassmorphicStyle
 import com.example.ui.components.GlassmorphicSurface
+import com.example.ui.components.MaterialYouPlaybackSeekBar
 import com.example.ui.components.NextTrackPreviewBar
 import com.example.ui.components.NowPlayingSpectrumVisualizer
 import com.example.ui.components.PlaybackSpeedDialog
 import com.example.ui.components.SleepTimerSheet
+import com.example.ui.theme.materialyou.AurisMaterialYou
+import com.example.ui.theme.materialyou.MaterialYouPlayShape
+import com.example.ui.theme.materialyou.MaterialYouTransportStyle
+import com.example.ui.theme.materialyou.TypographyRole
+import com.example.ui.theme.materialyou.ensureContrastForeground
+import com.example.ui.theme.materialyou.toComposeShape
+import com.example.ui.theme.materialyou.toContentScale
 import com.example.ui.components.SpectrumVisualizerConfigDialog
 import com.example.ui.components.TrackBookmarksSheet
 import com.example.ui.components.aurisGlassPanel
@@ -523,6 +532,7 @@ fun NowPlayingScreen(
 
                         NowPlayingOpenTransportDeck(
                             trackKey = currentTrack?.id,
+                            currentTrack = currentTrack,
                             isPlaying = isPlaying,
                             positionMs = positionMs,
                             durationMs = durationMs,
@@ -644,6 +654,7 @@ fun NowPlayingScreen(
 
                         NowPlayingOpenTransportDeck(
                             trackKey = currentTrack?.id,
+                            currentTrack = currentTrack,
                             isPlaying = isPlaying,
                             positionMs = positionMs,
                             durationMs = durationMs,
@@ -1645,7 +1656,27 @@ private fun NowPlayingArtworkCard(
     onArtworkClick: () -> Unit = {}
 ) {
     val palette = AurisColors
-    val artCorner = if (isCompact) 10.dp else 12.dp
+    val my = AurisMaterialYou
+    val scheme = MaterialTheme.colorScheme
+    val artStyle = if (my.isActive) my.config.artwork.nowPlaying else null
+    val effectiveArtSize = if (artStyle != null) {
+        (artworkSizeDp * artStyle.sizeScale.coerceIn(0.70f, 1.18f)).coerceAtLeast(96.dp)
+    } else {
+        artworkSizeDp
+    }
+    val artShape = artStyle?.toComposeShape() ?: RoundedCornerShape(if (isCompact) 10.dp else 12.dp)
+    val artElevation = artStyle?.shadowElevationDp?.coerceIn(0f, 28f)?.dp ?: if (isCompact) 12.dp else 22.dp
+    val artContainerBg = if (artStyle != null) {
+        artStyle.containerBgArgb?.let { Color(it) } ?: scheme.surfaceContainerHigh
+    } else {
+        palette.pitchBlack
+    }
+    val artInnerPad = if (artStyle != null && !artStyle.edgeToEdge) {
+        artStyle.paddingDp.coerceIn(0f, 20f).dp
+    } else {
+        0.dp
+    }
+    val artContentScale = artStyle?.toContentScale() ?: ContentScale.Fit
     val artworkOpacity by animateFloatAsState(
         targetValue = if (isSpectrumVisualizerEnabled) {
             if (palette.isDark) 0.24f else 0.20f
@@ -1656,16 +1687,23 @@ private fun NowPlayingArtworkCard(
     )
     Box(
         modifier = Modifier
-            .size(artworkSizeDp)
+            .size(effectiveArtSize)
             .aspectRatio(1f)
             .shadow(
-                elevation = if (isCompact) 12.dp else 22.dp,
-                shape = RoundedCornerShape(artCorner),
-                spotColor = palette.electricCyan.copy(alpha = 0.18f)
+                elevation = artElevation,
+                shape = artShape,
+                spotColor = if (my.isActive) scheme.primary.copy(alpha = 0.22f) else palette.electricCyan.copy(alpha = 0.18f)
             )
-            .clip(RoundedCornerShape(artCorner))
-            .background(palette.pitchBlack)
-            .border(1.dp, palette.glassBorder, RoundedCornerShape(artCorner))
+            .clip(artShape)
+            .background(artContainerBg)
+            .let { m ->
+                if (my.isActive) {
+                    m.border(0.75.dp, scheme.outlineVariant.copy(alpha = 0.55f), artShape)
+                } else {
+                    m.border(1.dp, palette.glassBorder, artShape)
+                }
+            }
+            .padding(artInnerPad)
             .testTag("now_playing_album_art"),
         contentAlignment = Alignment.Center
     ) {
@@ -1676,9 +1714,10 @@ private fun NowPlayingArtworkCard(
             targetSizePx = 1080,
             rawArtworkEnabled = rawArtworkEnabled,
             contentDescription = currentTrack?.title ?: "Cover Art",
-            contentScale = ContentScale.Fit,
+            contentScale = artContentScale,
             modifier = Modifier
                 .fillMaxSize()
+                .let { m -> if (artInnerPad > 0.dp) m.clip(artShape) else m }
                 .alpha(artworkOpacity),
             placeholder = {
                 Box(
@@ -1749,6 +1788,8 @@ private fun NowPlayingMetadataSection(
     onShowTrackInfo: () -> Unit
 ) {
     val palette = AurisColors
+    val my = AurisMaterialYou
+    val scheme = MaterialTheme.colorScheme
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -1757,9 +1798,10 @@ private fun NowPlayingMetadataSection(
     ) {
         AurisMarqueeText(
             text = currentTrack?.title ?: "No Active Track",
-            color = palette.textPrimary,
+            color = if (my.isActive) scheme.onSurface else palette.textPrimary,
             fontSize = if (isCompact) 19.sp else 24.sp,
             fontWeight = FontWeight.Bold,
+            typographyRole = TypographyRole.TRACK_TITLES,
             textAlign = TextAlign.Center,
             modifier = Modifier
                 .fillMaxWidth()
@@ -1774,9 +1816,10 @@ private fun NowPlayingMetadataSection(
             } else {
                 "Auris Audio Engine • Idle"
             },
-            color = palette.textSecondary,
+            color = if (my.isActive) scheme.onSurfaceVariant else palette.textSecondary,
             fontSize = if (isCompact) 11.5.sp else 13.sp,
             fontWeight = FontWeight.Normal,
+            typographyRole = TypographyRole.ARTIST_NAMES,
             textAlign = TextAlign.Center,
             modifier = Modifier
                 .fillMaxWidth()
@@ -1795,23 +1838,45 @@ private fun NowPlayingMetadataSection(
             "Auris Audio Engine • Ready"
         }
 
-        GlassmorphicPill(
-            tintAlpha = 0.56f,
-            modifier = Modifier.clickable { onShowTrackInfo() }
-        ) {
-            Text(
-                text = metadataPillText,
-                color = palette.electricCyan,
-                fontSize = if (isCompact) 9.sp else 10.sp,
-                fontWeight = FontWeight.SemiBold,
-                fontFamily = PlusJakartaSans,
-                textAlign = TextAlign.Center,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
+        if (my.isActive) {
+            Box(
                 modifier = Modifier
+                    .clip(RoundedCornerShape(100.dp))
+                    .background(scheme.secondaryContainer)
+                    .clickable { onShowTrackInfo() }
                     .padding(horizontal = 12.dp, vertical = 4.dp)
-                    .testTag("now_playing_quality_pill")
-            )
+            ) {
+                Text(
+                    text = metadataPillText,
+                    color = scheme.onSecondaryContainer,
+                    fontSize = if (isCompact) 9.sp else 10.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    fontFamily = my.fontFamilyFor(TypographyRole.METADATA),
+                    textAlign = TextAlign.Center,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.testTag("now_playing_quality_pill")
+                )
+            }
+        } else {
+            GlassmorphicPill(
+                tintAlpha = 0.56f,
+                modifier = Modifier.clickable { onShowTrackInfo() }
+            ) {
+                Text(
+                    text = metadataPillText,
+                    color = palette.electricCyan,
+                    fontSize = if (isCompact) 9.sp else 10.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    fontFamily = PlusJakartaSans,
+                    textAlign = TextAlign.Center,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier
+                        .padding(horizontal = 12.dp, vertical = 4.dp)
+                        .testTag("now_playing_quality_pill")
+                )
+            }
         }
     }
 }
@@ -1820,6 +1885,7 @@ private fun NowPlayingMetadataSection(
 @Composable
 private fun NowPlayingOpenTransportDeck(
     trackKey: Long?,
+    currentTrack: Track? = null,
     isPlaying: Boolean,
     positionMs: Long,
     durationMs: Long,
@@ -1840,6 +1906,8 @@ private fun NowPlayingOpenTransportDeck(
     onClearLoop: () -> Unit
 ) {
     val palette = AurisColors
+    val my = AurisMaterialYou
+    val scheme = MaterialTheme.colorScheme
     var isDraggingSeekSlider by remember { mutableStateOf(false) }
     var dragProgress by remember { mutableFloatStateOf(0f) }
 
@@ -1898,6 +1966,46 @@ private fun NowPlayingOpenTransportDeck(
             modifier = Modifier.fillMaxWidth(),
             verticalArrangement = Arrangement.spacedBy(2.dp)
         ) {
+            if (my.isActive) {
+                MaterialYouPlaybackSeekBar(
+                    config = my.config.progressBar,
+                    currentTrack = currentTrack,
+                    isPlaying = isPlaying,
+                    animatedProgress = animatedProgress,
+                    safeDuration = safeDuration,
+                    positionMs = positionMs,
+                    isDraggingSeekSlider = isDraggingSeekSlider,
+                    isLoopActive = isLoopActive,
+                    loopStartMs = loopStartMs,
+                    loopEndMs = loopEndMs,
+                    isCompact = isCompact,
+                    scrubPrecisionLabel = scrubPrecisionLabel,
+                    onDragStart = { progress, precision, delta ->
+                        isDraggingSeekSlider = true
+                        dragProgress = progress
+                        scrubPrecisionLabel = precision
+                        scrubDeltaMs = delta
+                    },
+                    onDragMove = { progress, precision, delta ->
+                        dragProgress = progress
+                        scrubPrecisionLabel = precision
+                        scrubDeltaMs = delta
+                    },
+                    onDragEnd = { targetMs ->
+                        isDraggingSeekSlider = false
+                        pendingSeekTargetMs = targetMs
+                        onSeek(targetMs)
+                    },
+                    onTapSeek = { targetMs ->
+                        pendingSeekTargetMs = targetMs
+                        onSeek(targetMs)
+                    },
+                    onJumpToLoopPoint = { jumpMs ->
+                        pendingSeekTargetMs = jumpMs
+                        onSeek(jumpMs)
+                    }
+                )
+            } else {
             BoxWithConstraints(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -2163,6 +2271,7 @@ private fun NowPlayingOpenTransportDeck(
                     }
                 }
             }
+            }
 
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -2171,9 +2280,9 @@ private fun NowPlayingOpenTransportDeck(
             ) {
                 Text(
                     text = formatDuration(displayMs),
-                    color = if (isDraggingSeekSlider) palette.electricCyan else palette.textSecondary,
+                    color = if (isDraggingSeekSlider) (if (my.isActive) scheme.primary else palette.electricCyan) else palette.textSecondary,
                     fontSize = 11.5.sp,
-                    fontFamily = PlusJakartaSans,
+                    fontFamily = if (my.isActive) my.fontFamilyFor(TypographyRole.METADATA) else PlusJakartaSans,
                     fontWeight = if (isDraggingSeekSlider) FontWeight.Bold else FontWeight.Medium
                 )
 
@@ -2292,12 +2401,36 @@ private fun NowPlayingOpenTransportDeck(
         }
 
         // Open, unboxed transport controls floating smoothly on the ambient glass canvas
-        val playBtnSize = if (isCompact) 56.dp else 66.dp
-        val skipIconSize = if (isCompact) 28.dp else 32.dp
-        val modeIconSize = if (isCompact) 20.dp else 23.dp
+        val compCfg = if (my.isActive) my.config.components else null
+        val playBtnSize = if (compCfg != null) {
+            (compCfg.playButtonSizeDp * if (isCompact) 0.88f else 1f).coerceIn(50.dp.value, 78.dp.value).dp
+        } else {
+            if (isCompact) 56.dp else 66.dp
+        }
+        val skipIconSize = if (compCfg != null) {
+            (compCfg.transportIconSizeDp * if (isCompact) 0.90f else 1f).coerceIn(20f, 36f).dp
+        } else {
+            if (isCompact) 28.dp else 32.dp
+        }
+        val modeIconSize = if (compCfg != null) {
+            (compCfg.transportIconSizeDp * 0.72f).coerceIn(18f, 26f).dp
+        } else {
+            if (isCompact) 20.dp else 23.dp
+        }
+        val activeTransportTint = compCfg?.customTransportActiveArgb?.let { Color(it) }
+            ?: if (my.isActive) scheme.primary else palette.electricCyan
+        val inactiveTransportTint = compCfg?.customTransportInactiveArgb?.let { Color(it) }
+            ?: if (my.isActive) scheme.onSurfaceVariant else palette.textDisabled
+        val primaryIconTint = compCfg?.customTransportActiveArgb?.let { Color(it) }
+            ?: if (my.isActive) scheme.onSurface else palette.textPrimary
+
         Row(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
+            horizontalArrangement = if (compCfg != null && compCfg.transportSpacingDp > 0f) {
+                Arrangement.spacedBy(compCfg.transportSpacingDp.coerceIn(2f, 18f).dp, Alignment.CenterHorizontally)
+            } else {
+                Arrangement.SpaceBetween
+            },
             verticalAlignment = Alignment.CenterVertically
         ) {
             IconButton(
@@ -2309,7 +2442,7 @@ private fun NowPlayingOpenTransportDeck(
                 Icon(
                     imageVector = Icons.Default.Shuffle,
                     contentDescription = "Shuffle",
-                    tint = if (isShuffle) palette.electricCyan else palette.textDisabled,
+                    tint = if (isShuffle) activeTransportTint else inactiveTransportTint,
                     modifier = Modifier.size(modeIconSize)
                 )
             }
@@ -2324,35 +2457,78 @@ private fun NowPlayingOpenTransportDeck(
                 Icon(
                     imageVector = Icons.Default.SkipPrevious,
                     contentDescription = "Previous Track",
-                    tint = palette.textPrimary,
+                    tint = primaryIconTint,
                     modifier = Modifier.size(skipIconSize)
                 )
             }
 
-            val playButtonBrush = remember(palette.isDark) {
-                Brush.horizontalGradient(if (palette.isDark) AuroraColors else MistySlateColors)
-            }
-            Box(
-                modifier = Modifier
-                    .size(playBtnSize)
-                    .shadow(
-                        elevation = 14.dp,
-                        shape = CircleShape,
-                        ambientColor = if (palette.isDark) Color.Black.copy(alpha = 0.55f) else Color(0xFF334155).copy(alpha = 0.25f),
-                        spotColor = if (palette.isDark) Color.Black.copy(alpha = 0.55f) else Color(0xFF334155).copy(alpha = 0.30f)
+            if (compCfg != null) {
+                val playShape = compCfg.playButtonShape.toComposeShape()
+                val customPlayBg = compCfg.customTransportActiveArgb?.let { Color(it) }
+                val playBg = when (compCfg.transportStyle) {
+                    MaterialYouTransportStyle.FILLED -> customPlayBg ?: scheme.primary
+                    MaterialYouTransportStyle.TONAL -> customPlayBg?.copy(alpha = 0.22f) ?: scheme.primaryContainer
+                    MaterialYouTransportStyle.OUTLINED -> Color.Transparent
+                    MaterialYouTransportStyle.MINIMAL -> scheme.surfaceContainerHigh.copy(alpha = 0.45f)
+                }
+                val playFg = when (compCfg.transportStyle) {
+                    MaterialYouTransportStyle.FILLED -> ensureContrastForeground(playBg)
+                    MaterialYouTransportStyle.TONAL -> customPlayBg ?: scheme.onPrimaryContainer
+                    MaterialYouTransportStyle.OUTLINED, MaterialYouTransportStyle.MINIMAL -> customPlayBg ?: scheme.primary
+                }
+                val playElev = when (compCfg.transportStyle) {
+                    MaterialYouTransportStyle.FILLED -> 8.dp
+                    MaterialYouTransportStyle.TONAL -> 2.dp
+                    else -> 0.dp
+                }
+                Box(
+                    modifier = Modifier
+                        .size(playBtnSize)
+                        .let { m -> if (playElev > 0.dp) m.shadow(playElev, playShape) else m }
+                        .clip(playShape)
+                        .background(playBg)
+                        .let { m ->
+                            if (compCfg.transportStyle == MaterialYouTransportStyle.OUTLINED) {
+                                m.border(1.5.dp, customPlayBg ?: scheme.primary, playShape)
+                            } else m
+                        }
+                        .clickable { onTogglePlayPause() }
+                        .testTag("play_pause_button"),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = if (isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
+                        contentDescription = if (isPlaying) "Pause" else "Play",
+                        tint = playFg,
+                        modifier = Modifier.size(if (isCompact) 28.dp else 34.dp)
                     )
-                    .clip(CircleShape)
-                    .background(playButtonBrush)
-                    .clickable { onTogglePlayPause() }
-                    .testTag("play_pause_button"),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(
-                    imageVector = if (isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
-                    contentDescription = if (isPlaying) "Pause" else "Play",
-                    tint = palette.accentOnPrimary,
-                    modifier = Modifier.size(if (isCompact) 28.dp else 34.dp)
-                )
+                }
+            } else {
+                val playButtonBrush = remember(palette.isDark) {
+                    Brush.horizontalGradient(if (palette.isDark) AuroraColors else MistySlateColors)
+                }
+                Box(
+                    modifier = Modifier
+                        .size(playBtnSize)
+                        .shadow(
+                            elevation = 14.dp,
+                            shape = CircleShape,
+                            ambientColor = if (palette.isDark) Color.Black.copy(alpha = 0.55f) else Color(0xFF334155).copy(alpha = 0.25f),
+                            spotColor = if (palette.isDark) Color.Black.copy(alpha = 0.55f) else Color(0xFF334155).copy(alpha = 0.30f)
+                        )
+                        .clip(CircleShape)
+                        .background(playButtonBrush)
+                        .clickable { onTogglePlayPause() }
+                        .testTag("play_pause_button"),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = if (isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
+                        contentDescription = if (isPlaying) "Pause" else "Play",
+                        tint = palette.accentOnPrimary,
+                        modifier = Modifier.size(if (isCompact) 28.dp else 34.dp)
+                    )
+                }
             }
 
             IconButton(
@@ -2365,7 +2541,7 @@ private fun NowPlayingOpenTransportDeck(
                 Icon(
                     imageVector = Icons.Default.SkipNext,
                     contentDescription = "Next Track",
-                    tint = palette.textPrimary,
+                    tint = primaryIconTint,
                     modifier = Modifier.size(skipIconSize)
                 )
             }
@@ -2382,7 +2558,7 @@ private fun NowPlayingOpenTransportDeck(
                             Icon(
                                 imageVector = Icons.Default.Repeat,
                                 contentDescription = "Repeat All",
-                                tint = palette.electricCyan,
+                                tint = activeTransportTint,
                                 modifier = Modifier.size(modeIconSize)
                             )
                         }
@@ -2390,7 +2566,7 @@ private fun NowPlayingOpenTransportDeck(
                             Icon(
                                 imageVector = Icons.Default.RepeatOne,
                                 contentDescription = "Repeat Once",
-                                tint = palette.electricCyan,
+                                tint = activeTransportTint,
                                 modifier = Modifier.size(modeIconSize)
                             )
                         }
@@ -2406,7 +2582,7 @@ private fun NowPlayingOpenTransportDeck(
                             Icon(
                                 imageVector = Icons.Default.Repeat,
                                 contentDescription = "Repeat Off",
-                                tint = palette.textDisabled,
+                                tint = inactiveTransportTint,
                                 modifier = Modifier.size(modeIconSize)
                             )
                         }

@@ -40,6 +40,13 @@ import com.example.data.scanner.ScanStage
 import com.example.data.scanner.StageStatus
 import com.example.ui.screens.LibraryCategory
 import com.example.ui.screens.LibraryDetailScreen
+import com.example.ui.theme.materialyou.AppIconSwitcher
+import com.example.ui.theme.materialyou.AppIconVariant
+import com.example.ui.theme.materialyou.MaterialYouConfig
+import com.example.ui.theme.materialyou.MaterialYouProfile
+import com.example.ui.theme.materialyou.MaterialYouRepository
+import com.example.ui.theme.materialyou.ProfileImportResult
+import com.example.ui.widget.AurisMusicWidgetProvider
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -93,6 +100,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         isPlaybackActive = { audioEngine.isPlaying.value }
     )
     val dspPresetRepository = DspPresetRepository(database.dspPresetDao())
+    val materialYouRepo = MaterialYouRepository(application)
+
+    val materialYouConfig: StateFlow<MaterialYouConfig> = materialYouRepo.activeConfig
+    val materialYouProfiles: StateFlow<List<MaterialYouProfile>> = materialYouRepo.profiles
+    val activeMaterialYouProfileId: StateFlow<String> = materialYouRepo.activeProfileId
+    private val _materialYouNotice = MutableStateFlow<String?>(null)
+    val materialYouNotice: StateFlow<String?> = _materialYouNotice.asStateFlow()
 
     private val prefs = application.getSharedPreferences("auris_preferences", Context.MODE_PRIVATE)
 
@@ -1086,7 +1100,97 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         audioEngine.updateSettings(audioEngine.settings.value.copy(routingPreference = pref))
     }
 
-    fun setThemeMode(mode: AppThemeMode) = audioEngine.setThemeMode(mode)
+    fun setThemeMode(mode: AppThemeMode) {
+        audioEngine.setThemeMode(mode)
+        AurisMusicWidgetProvider.refreshAllWidgets(getApplication())
+    }
+
+    fun updateMaterialYouConfig(config: MaterialYouConfig, refreshWidgets: Boolean = true) {
+        val prev = materialYouRepo.activeConfig.value
+        materialYouRepo.updateActiveConfig(config)
+        if (refreshWidgets && (config.widgets != prev.widgets || config.color != prev.color)) {
+            AurisMusicWidgetProvider.refreshAllWidgets(getApplication())
+        }
+    }
+
+    fun refreshHomeWidgets() {
+        AurisMusicWidgetProvider.refreshAllWidgets(getApplication())
+    }
+
+    fun restoreDefaultMaterialYou() {
+        materialYouRepo.restoreDefaultConfig()
+        _materialYouNotice.value = "Restored default Material You configuration"
+        AurisMusicWidgetProvider.refreshAllWidgets(getApplication())
+    }
+
+    fun applyMaterialYouProfile(profileId: String) {
+        materialYouRepo.applyProfile(profileId)
+        val matched = materialYouRepo.profiles.value.firstOrNull { it.id == profileId }
+        _materialYouNotice.value = matched?.let { "Applied profile \"${it.name}\"" }
+        AurisMusicWidgetProvider.refreshAllWidgets(getApplication())
+    }
+
+    fun saveMaterialYouProfile(name: String) {
+        val created = materialYouRepo.saveCurrentAsNewProfile(name)
+        _materialYouNotice.value = "Saved profile \"${created.name}\""
+    }
+
+    fun duplicateMaterialYouProfile(sourceId: String, newName: String? = null) {
+        val dup = materialYouRepo.duplicateProfile(sourceId, newName)
+        if (dup != null) {
+            _materialYouNotice.value = "Duplicated as \"${dup.name}\""
+        }
+    }
+
+    fun renameMaterialYouProfile(profileId: String, newName: String) {
+        if (materialYouRepo.renameUserProfile(profileId, newName)) {
+            _materialYouNotice.value = "Renamed profile to \"${newName.trim()}\""
+        }
+    }
+
+    fun updateMaterialYouProfile(profileId: String) {
+        if (materialYouRepo.updateUserProfileWithActiveConfig(profileId)) {
+            _materialYouNotice.value = "Updated saved profile with current studio settings"
+        }
+    }
+
+    fun deleteMaterialYouProfile(profileId: String) {
+        if (materialYouRepo.deleteUserProfile(profileId)) {
+            _materialYouNotice.value = "Deleted custom profile"
+        }
+    }
+
+    fun exportMaterialYouJson(profileName: String): String =
+        materialYouRepo.exportActiveAsJson(profileName)
+
+    fun importMaterialYouJson(json: String): ProfileImportResult {
+        val res = materialYouRepo.importAndApplyJson(json)
+        when (res) {
+            is ProfileImportResult.Success -> {
+                _materialYouNotice.value = "Imported & applied \"${res.profile.name}\""
+                AurisMusicWidgetProvider.refreshAllWidgets(getApplication())
+            }
+            is ProfileImportResult.Error -> {
+                _materialYouNotice.value = res.message
+            }
+        }
+        return res
+    }
+
+    fun selectAppIconVariant(variant: AppIconVariant) {
+        val applied = AppIconSwitcher.applyVariant(getApplication(), variant)
+        val cur = materialYouRepo.activeConfig.value
+        materialYouRepo.updateActiveConfig(cur.copy(appIcon = cur.appIcon.copy(variant = variant)))
+        _materialYouNotice.value = if (applied) {
+            "Launcher icon set to ${variant.label} (launcher may take a moment to refresh)"
+        } else {
+            "Could not switch launcher icon alias on this runtime"
+        }
+    }
+
+    fun clearMaterialYouNotice() {
+        _materialYouNotice.value = null
+    }
     fun toggleRawCoverArt(enabled: Boolean) = audioEngine.toggleRawCoverArt(enabled)
     fun toggleStreamLockdown(enabled: Boolean) = audioEngine.toggleStreamLockdown(enabled)
     fun toggleStreamLockdownMuteAlarms(muteAlarms: Boolean) = audioEngine.toggleStreamLockdownMuteAlarms(muteAlarms)
