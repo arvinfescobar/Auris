@@ -82,6 +82,97 @@ enum class LibraryCardStyle(val label: String) {
     TRANSPARENT("Transparent")
 }
 
+enum class LibraryArchetype(val label: String, val subtitle: String) {
+    EDITORIAL("Editorial", "Expressive hero spotlight & curated shelves"),
+    COMPACT("Compact", "High-density fast list & crisp spec chips"),
+    VISUAL("Visual", "Art-forward masonry cards & wide rails"),
+    MODULAR("Modular", "Segmented bento blocks & tonal sections"),
+    MINIMAL("Minimal", "Quiet Swiss spacing with clean typography"),
+    EXPRESSIVE("Expressive", "Bold pill ribbons & asymmetric showcases")
+}
+
+enum class LibraryDestination(val label: String) {
+    HOME("Home"),
+    TRACKS("Tracks"),
+    ALBUMS("Albums"),
+    ARTISTS("Artists"),
+    PLAYLISTS("Playlists"),
+    GENRES("Genres"),
+    FOLDERS("Folders"),
+    SEARCH("Search")
+}
+
+enum class LibraryHomeSectionType(val label: String) {
+    RECENTLY_PLAYED("Recently Played"),
+    FEATURED_DISCOVERY("Local Discovery"),
+    ALBUMS("Albums Showcase"),
+    ARTISTS("Artists Spotlight"),
+    PLAYLISTS("Playlists & Mixes"),
+    GENRES("Genres Explorer"),
+    FOLDERS("Storage Folders"),
+    HI_RES_MASTERS("Hi-Res Masters"),
+    TRACKS("Quick Tracks")
+}
+
+enum class LibrarySectionLayout(val label: String) {
+    HORIZONTAL_CAROUSEL("Carousel"),
+    HERO_CARD("Hero"),
+    COMPACT_ROW("Compact Row"),
+    TWO_COL_GRID("2-Col Grid"),
+    LIST_STACK("List")
+}
+
+enum class LibraryNavBarStyle(val label: String) {
+    FLOATING_CAPSULE("Floating Capsule"),
+    TOP_SEGMENTED("Top Segmented"),
+    SCROLLABLE_CHIPS("M3 Chips"),
+    BOTTOM_BAR("Bottom Bar"),
+    COLLAPSIBLE_DRAWER("Drawer Menu"),
+    VERTICAL_SIDE_RAIL("Side Rail")
+}
+
+enum class LibraryTypographyRole(val label: String) {
+    SCREEN_HEADER("Screen Header"),
+    SECTION_TITLES("Section Titles"),
+    ALBUM_TITLES("Album Titles"),
+    ARTIST_NAMES("Artist Names"),
+    TRACK_TITLES("Track Titles"),
+    SECONDARY_METADATA("Metadata Specs"),
+    BADGES_TAGS("Badges & Tags"),
+    NAV_LABELS("Nav Labels")
+}
+
+@Immutable
+data class LibraryHomeSectionConfig(
+    val type: LibraryHomeSectionType,
+    val visible: Boolean = true,
+    val layout: LibrarySectionLayout = LibrarySectionLayout.HORIZONTAL_CAROUSEL,
+    val maxItems: Int = 10
+)
+
+fun defaultLibraryHomeSections(): List<LibraryHomeSectionConfig> = listOf(
+    LibraryHomeSectionConfig(LibraryHomeSectionType.RECENTLY_PLAYED, true, LibrarySectionLayout.HORIZONTAL_CAROUSEL, 8),
+    LibraryHomeSectionConfig(LibraryHomeSectionType.FEATURED_DISCOVERY, true, LibrarySectionLayout.HERO_CARD, 6),
+    LibraryHomeSectionConfig(LibraryHomeSectionType.ALBUMS, true, LibrarySectionLayout.TWO_COL_GRID, 8),
+    LibraryHomeSectionConfig(LibraryHomeSectionType.ARTISTS, true, LibrarySectionLayout.HORIZONTAL_CAROUSEL, 10),
+    LibraryHomeSectionConfig(LibraryHomeSectionType.HI_RES_MASTERS, true, LibrarySectionLayout.COMPACT_ROW, 6),
+    LibraryHomeSectionConfig(LibraryHomeSectionType.GENRES, true, LibrarySectionLayout.HORIZONTAL_CAROUSEL, 10),
+    LibraryHomeSectionConfig(LibraryHomeSectionType.PLAYLISTS, true, LibrarySectionLayout.LIST_STACK, 8),
+    LibraryHomeSectionConfig(LibraryHomeSectionType.FOLDERS, false, LibrarySectionLayout.LIST_STACK, 6),
+    LibraryHomeSectionConfig(LibraryHomeSectionType.TRACKS, true, LibrarySectionLayout.LIST_STACK, 10)
+)
+
+fun defaultLibraryCategoryOrder(): List<LibraryDestination> = listOf(
+    LibraryDestination.HOME,
+    LibraryDestination.TRACKS,
+    LibraryDestination.ALBUMS,
+    LibraryDestination.ARTISTS,
+    LibraryDestination.PLAYLISTS,
+    LibraryDestination.GENRES,
+    LibraryDestination.FOLDERS,
+    LibraryDestination.SEARCH
+)
+
 enum class MaterialYouButtonStyle(val label: String) {
     FILLED("Filled"),
     TONAL("Tonal"),
@@ -174,7 +265,7 @@ enum class SplashBackgroundMode(val label: String) {
 }
 
 enum class AurisWidgetKind(val label: String, val description: String) {
-    STUDIO("Studio Deck", "Editorial expanded deck supporting 1080p HD cover art"),
+    STUDIO("Studio Deck", "Editorial expanded deck with device-aware adaptive artwork"),
     GLASS("Expanded Now Playing", "Full glass deck with album line, shuffle & repeat"),
     COMPACT("Compact Playback", "Low-profile horizontal control strip"),
     COVER("Album Artwork", "Edge-to-edge cover art widget with scrim overlay"),
@@ -191,6 +282,11 @@ enum class WidgetProgressStyle(val label: String) {
     ROUNDED("Rounded Bar"),
     HAIRLINE("Hairline"),
     HIDDEN("Hidden")
+}
+
+enum class WidgetArtworkFitMode(val label: String) {
+    CROP("Fill Square (Crop)"),
+    FIT("Fit Inside (No Crop)")
 }
 
 @Immutable
@@ -337,7 +433,20 @@ data class MaterialYouLibraryConfig(
     val showSortFilterControls: Boolean = true,
     val showAlphabetScroller: Boolean = true,
     val showLayoutSwitch: Boolean = true,
-    val showSectionHeadings: Boolean = true
+    val showSectionHeadings: Boolean = true,
+    val archetype: LibraryArchetype = LibraryArchetype.EDITORIAL,
+    val defaultDestination: LibraryDestination = LibraryDestination.HOME,
+    val navBarStyle: LibraryNavBarStyle = LibraryNavBarStyle.FLOATING_CAPSULE,
+    val categoryOrder: List<LibraryDestination> = defaultLibraryCategoryOrder(),
+    val homeSections: List<LibraryHomeSectionConfig> = defaultLibraryHomeSections(),
+    val useRealDynamicCoverTint: Boolean = true,
+    val enableEditorialHero: Boolean = true,
+    val heroCornerRadiusDp: Float = 28f,
+    val showPlayAllFab: Boolean = true,
+    val showQuickFilterChips: Boolean = true,
+    val showGenreChips: Boolean = true,
+    val showRecentSearches: Boolean = true,
+    val typographySpecs: Map<LibraryTypographyRole, TypographyAxisSpec> = emptyMap()
 )
 
 @Immutable
@@ -413,7 +522,8 @@ data class SingleWidgetConfig(
     val paddingDp: Float = 14f,
     val showAlbumInfo: Boolean = true,
     val showShuffleRepeat: Boolean = true,
-    val hd1080pArtwork: Boolean = true
+    val hd1080pArtwork: Boolean = true,
+    val artworkFitMode: WidgetArtworkFitMode = WidgetArtworkFitMode.CROP
 )
 
 @Immutable

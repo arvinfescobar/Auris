@@ -1,11 +1,17 @@
 package com.example.ui.screens.studio
 
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
 import com.example.ui.theme.materialyou.ArtworkShape
 import com.example.ui.theme.materialyou.ArtworkSurface
 import com.example.ui.theme.materialyou.LibraryCardStyle
@@ -132,9 +138,25 @@ fun StudioArtworkSection(
 @Composable
 fun StudioLayoutSection(
     config: MaterialYouLibraryConfig,
-    onChange: (MaterialYouLibraryConfig) -> Unit
+    onChange: (MaterialYouLibraryConfig) -> Unit,
+    onOpenLibraryStudio: () -> Unit = {}
 ) {
     val scheme = MaterialTheme.colorScheme
+
+    StudioSectionCard(
+        title = "10-Category Library Design Studio",
+        subtitle = "Customize Library Archetypes, Home Sections, Navigation, 8 Typography Roles & Templates"
+    ) {
+        Button(
+            onClick = onOpenLibraryStudio,
+            modifier = Modifier
+                .fillMaxWidth()
+                .minimumInteractiveComponentSize()
+                .testTag("studio_open_library_studio_button")
+        ) {
+            Text("Open Library Design Studio")
+        }
+    }
 
     StudioSectionCard(
         title = "Library Grid, Cards & Density",

@@ -266,6 +266,19 @@ AndeOpenResult AurisNativeDecoder::openFd(
         return res;
     }
 
+    // Safety guard: never pass raw big-endian FORM/AIFF/AIFC containers into MediaExtractor
+    // where vendor extractors can emit unswapped big-endian PCM (loud white noise).
+    {
+        uint8_t sig[12]{};
+        const ssize_t probeN = ::pread(fd, sig, sizeof(sig), static_cast<off_t>(std::max<int64_t>(0, offsetBytes)));
+        const bool isFormAiffSig = probeN >= 12 &&
+            std::memcmp(sig, "FORM", 4) == 0 &&
+            (std::memcmp(sig + 8, "AIFF", 4) == 0 || std::memcmp(sig + 8, "AIFC", 4) == 0);
+        if (isFormAiffSig || containsIgnoreCase(hint, "aif")) {
+            return res;
+        }
+    }
+
     // Not direct WAV/AIFF/ALAC — fall back to NDK MediaExtractor + AMediaCodec (FLAC, AAC, MP3, Opus, etc.)
     const int dupFd = ::dup(fd);
     if (dupFd < 0) return res;

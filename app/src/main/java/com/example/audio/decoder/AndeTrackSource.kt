@@ -276,19 +276,23 @@ class AndeTrackSource private constructor(
                 track.uri.endsWith(".aif", ignoreCase = true) ||
                 track.uri.endsWith(".aiff", ignoreCase = true) ||
                 track.uri.endsWith(".aifc", ignoreCase = true)
-            if (isAiffHint && track.filePath.isNotEmpty() && !track.filePath.startsWith("content://")) {
-                val aiffReader = DirectAiffPcmReader.openFile(File(track.filePath))
+            if (isAiffHint) {
+                val aiffReader = if (track.filePath.isNotEmpty() && !track.filePath.startsWith("content://")) {
+                    DirectAiffPcmReader.openFile(File(track.filePath))
+                } else if (afd != null) {
+                    DirectAiffPcmReader.openFileDescriptor(afd.fileDescriptor, offset, length)
+                } else if (pfd != null) {
+                    DirectAiffPcmReader.openFileDescriptor(pfd.fileDescriptor, offset, length)
+                } else null
                 if (aiffReader != null) {
-                    try { afd?.close() } catch (_: Throwable) {}
-                    try { pfd?.close() } catch (_: Throwable) {}
                     val hdr = aiffReader.header
                     val caps: AndeCapabilities = NativeDecodeEngine.queryCapabilities()
                     val src = AndeTrackSource(
                         nativeDecoder = null,
                         kotlinWavReader = null,
                         kotlinAiffReader = aiffReader,
-                        pfdToClose = null,
-                        afdToClose = null,
+                        pfdToClose = pfd,
+                        afdToClose = afd,
                         pathLabel = "ANDE Direct AIFF/PCM",
                         neonActive = caps.hasNeon,
                         initialSampleRate = hdr.sampleRate,

@@ -3618,7 +3618,7 @@ class AurisMediaDecoder(
                 frameBuffer.order(ByteOrder.LITTLE_ENDIAN).asFloatBuffer().get(fBuf, 0, count)
                 count
             }
-            Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && pcmEncoding == AudioFormat.ENCODING_PCM_32BIT -> {
+            pcmEncoding == 22 || (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && pcmEncoding == AudioFormat.ENCODING_PCM_32BIT) -> {
                 val count = frameSize / 4
                 if (fBuf.size < count) {
                     fBuf = FloatArray(count * 2)
@@ -3630,7 +3630,7 @@ class AurisMediaDecoder(
                 }
                 count
             }
-            pcmEncoding == AudioFormat.ENCODING_PCM_24BIT_PACKED || (frameSize % 3 == 0 && frameSize % 2 != 0) -> {
+            pcmEncoding == 21 || pcmEncoding == AudioFormat.ENCODING_PCM_24BIT_PACKED || (frameSize % 3 == 0 && frameSize % 2 != 0) -> {
                 val count = frameSize / 3
                 if (fBuf.size < count) {
                     fBuf = FloatArray(count * 2)
@@ -3876,7 +3876,7 @@ class AurisMediaDecoder(
                 }
                 outputBuffer.order(ByteOrder.LITTLE_ENDIAN).asFloatBuffer().get(floatsBuf, 0, totalSrcSamples)
             }
-            Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && srcEncoding == AudioFormat.ENCODING_PCM_32BIT -> {
+            srcEncoding == 22 || (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && srcEncoding == AudioFormat.ENCODING_PCM_32BIT) -> {
                 totalSrcSamples = byteCount / 4
                 if (floatsBuf.size < totalSrcSamples) {
                     floatsBuf = FloatArray(totalSrcSamples * 2)

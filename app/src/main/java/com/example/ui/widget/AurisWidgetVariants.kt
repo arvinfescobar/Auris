@@ -4,6 +4,7 @@ import android.appwidget.AppWidgetManager
 import android.appwidget.AppWidgetProvider
 import android.content.Context
 import android.content.Intent
+import android.os.Bundle
 
 class AurisCompactWidgetProvider : AppWidgetProvider() {
     override fun onUpdate(context: Context, appWidgetManager: AppWidgetManager, appWidgetIds: IntArray) {
@@ -12,6 +13,24 @@ class AurisCompactWidgetProvider : AppWidgetProvider() {
             context = context,
             appWidgetManager = appWidgetManager,
             appWidgetIds = appWidgetIds,
+            providerClass = AurisCompactWidgetProvider::class.java,
+            pendingResult = pending
+        )
+    }
+
+    override fun onAppWidgetOptionsChanged(
+        context: Context,
+        appWidgetManager: AppWidgetManager,
+        appWidgetId: Int,
+        newOptions: Bundle
+    ) {
+        super.onAppWidgetOptionsChanged(context, appWidgetManager, appWidgetId, newOptions)
+        val pending = try { goAsync() } catch (_: Throwable) { null }
+        AurisMusicWidgetProvider.handleWidgetOptionsChanged(
+            context = context,
+            appWidgetManager = appWidgetManager,
+            appWidgetId = appWidgetId,
+            newOptions = newOptions,
             providerClass = AurisCompactWidgetProvider::class.java,
             pendingResult = pending
         )
@@ -40,6 +59,24 @@ class AurisCoverWidgetProvider : AppWidgetProvider() {
         )
     }
 
+    override fun onAppWidgetOptionsChanged(
+        context: Context,
+        appWidgetManager: AppWidgetManager,
+        appWidgetId: Int,
+        newOptions: Bundle
+    ) {
+        super.onAppWidgetOptionsChanged(context, appWidgetManager, appWidgetId, newOptions)
+        val pending = try { goAsync() } catch (_: Throwable) { null }
+        AurisMusicWidgetProvider.handleWidgetOptionsChanged(
+            context = context,
+            appWidgetManager = appWidgetManager,
+            appWidgetId = appWidgetId,
+            newOptions = newOptions,
+            providerClass = AurisCoverWidgetProvider::class.java,
+            pendingResult = pending
+        )
+    }
+
     override fun onReceive(context: Context, intent: Intent) {
         super.onReceive(context, intent)
         val pending = try { goAsync() } catch (_: Throwable) { null }
@@ -63,6 +100,24 @@ class AurisFrostWidgetProvider : AppWidgetProvider() {
         )
     }
 
+    override fun onAppWidgetOptionsChanged(
+        context: Context,
+        appWidgetManager: AppWidgetManager,
+        appWidgetId: Int,
+        newOptions: Bundle
+    ) {
+        super.onAppWidgetOptionsChanged(context, appWidgetManager, appWidgetId, newOptions)
+        val pending = try { goAsync() } catch (_: Throwable) { null }
+        AurisMusicWidgetProvider.handleWidgetOptionsChanged(
+            context = context,
+            appWidgetManager = appWidgetManager,
+            appWidgetId = appWidgetId,
+            newOptions = newOptions,
+            providerClass = AurisFrostWidgetProvider::class.java,
+            pendingResult = pending
+        )
+    }
+
     override fun onReceive(context: Context, intent: Intent) {
         super.onReceive(context, intent)
         val pending = try { goAsync() } catch (_: Throwable) { null }
@@ -81,6 +136,24 @@ class AurisStudioWidgetProvider : AppWidgetProvider() {
             context = context,
             appWidgetManager = appWidgetManager,
             appWidgetIds = appWidgetIds,
+            providerClass = AurisStudioWidgetProvider::class.java,
+            pendingResult = pending
+        )
+    }
+
+    override fun onAppWidgetOptionsChanged(
+        context: Context,
+        appWidgetManager: AppWidgetManager,
+        appWidgetId: Int,
+        newOptions: Bundle
+    ) {
+        super.onAppWidgetOptionsChanged(context, appWidgetManager, appWidgetId, newOptions)
+        val pending = try { goAsync() } catch (_: Throwable) { null }
+        AurisMusicWidgetProvider.handleWidgetOptionsChanged(
+            context = context,
+            appWidgetManager = appWidgetManager,
+            appWidgetId = appWidgetId,
+            newOptions = newOptions,
             providerClass = AurisStudioWidgetProvider::class.java,
             pendingResult = pending
         )

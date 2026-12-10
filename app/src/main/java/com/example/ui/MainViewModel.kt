@@ -119,6 +119,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val _searchQuery = MutableStateFlow("")
     val searchQuery: StateFlow<String> = _searchQuery.asStateFlow()
 
+    private val _recentTrackIds = MutableStateFlow(loadRecentTrackIds())
+    val recentTrackIds: StateFlow<List<Long>> = _recentTrackIds.asStateFlow()
+
+    private val _recentSearchQueries = MutableStateFlow(loadRecentSearchQueries())
+    val recentSearchQueries: StateFlow<List<String>> = _recentSearchQueries.asStateFlow()
+
     // Hoisted Library Navigation & View State (survives detail navigation & bottom tab switching)
     private val _selectedLibraryCategory = MutableStateFlow(LibraryCategory.TRACKS)
     val selectedLibraryCategory: StateFlow<LibraryCategory> = _selectedLibraryCategory.asStateFlow()
@@ -698,13 +704,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
 
         // Analyze currently playing / selected track Dynamic Range asynchronously off playback thread
+        // and track genuinely played track IDs for Material You Library Recently Played.
         viewModelScope.launch {
             currentTrack.collect { track ->
-                if (track != null &&
-                    track.dynamicRangeScore == null &&
-                    track.dynamicRangeStatus == Track.DR_PENDING
-                ) {
-                    analyzeSingleTrackDynamicRangeAsync(track)
+                if (track != null) {
+                    recordRecentTrack(track.id)
+                    if (track.dynamicRangeScore == null &&
+                        track.dynamicRangeStatus == Track.DR_PENDING
+                    ) {
+                        analyzeSingleTrackDynamicRangeAsync(track)
+                    }
                 }
             }
         }
@@ -842,7 +851,53 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _searchQuery.value = query
     }
 
+    fun recordRecentTrack(trackId: Long) {
+        if (trackId <= 0L) return
+        val current = _recentTrackIds.value
+        if (current.firstOrNull() == trackId) return
+        val updated = (listOf(trackId) + current.filter { it != trackId }).take(40)
+        _recentTrackIds.value = updated
+        prefs.edit().putString("my_recent_track_ids", updated.joinToString(",")).apply()
+    }
+
+    fun recordSearchQuery(query: String) {
+        val trimmed = query.trim()
+        if (trimmed.length < 2) return
+        val updated = (listOf(trimmed) + _recentSearchQueries.value.filter { !it.equals(trimmed, ignoreCase = true) }).take(16)
+        _recentSearchQueries.value = updated
+        prefs.edit().putString("my_recent_search_queries", updated.joinToString("\u001E")).apply()
+    }
+
+    fun removeRecentSearchQuery(query: String) {
+        val updated = _recentSearchQueries.value.filter { it != query }
+        _recentSearchQueries.value = updated
+        prefs.edit().putString("my_recent_search_queries", updated.joinToString("\u001E")).apply()
+    }
+
+    fun clearRecentSearchQueries() {
+        _recentSearchQueries.value = emptyList()
+        prefs.edit().remove("my_recent_search_queries").apply()
+    }
+
+    private fun loadRecentTrackIds(): List<Long> =
+        prefs.getString("my_recent_track_ids", null)
+            ?.split(',')
+            ?.mapNotNull { it.trim().toLongOrNull() }
+            ?.distinct()
+            ?.take(40)
+            ?: emptyList()
+
+    private fun loadRecentSearchQueries(): List<String> =
+        prefs.getString("my_recent_search_queries", null)
+            ?.split('\u001E')
+            ?.map { it.trim() }
+            ?.filter { it.isNotEmpty() }
+            ?.distinct()
+            ?.take(16)
+            ?: emptyList()
+
     fun playTrackList(tracks: List<Track>, startIndex: Int) {
+        tracks.getOrNull(startIndex)?.let { recordRecentTrack(it.id) }
         audioEngine.playTrackList(tracks, startIndex)
         _currentTab.value = ScreenTab.NOW_PLAYING
     }

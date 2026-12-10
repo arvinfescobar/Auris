@@ -293,6 +293,7 @@ void unpcBlock(
                 }
             }
         } else if (err < 0) {
+            const int32_t roundPad = (denShift > 0) ? ((1 << denShift) - 1) : 0;
             for (int32_t j = numCoefs - 1; j >= 0; --j) {
                 const int32_t diff = top - out[i - 1u - static_cast<uint32_t>(j)];
                 const int32_t sgn = (diff > 0) ? 1 : ((diff < 0) ? -1 : 0);
@@ -300,7 +301,7 @@ void unpcBlock(
                 if (diff != 0) {
                     const int32_t absDiff = diff * sgn;
                     const int32_t step = numCoefs - j;
-                    err += (absDiff >> denShift) * step;
+                    err += ((absDiff + roundPad) >> denShift) * step;
                     if (err >= 0) break;
                 }
             }
@@ -904,12 +905,51 @@ bool AurisAlacDecoder::parseCafContainer() {
             }
             hasDesc = true;
         } else if (isFourCc(chunkHdr, "kuki") && chunkSize >= 24) {
-            const size_t toRead = static_cast<size_t>(std::min<int64_t>(64, chunkSize));
+            const size_t toRead = static_cast<size_t>(std::min<int64_t>(512, chunkSize));
             std::vector<uint8_t> kuki(toRead);
             if (!readExactAt(payloadOff, kuki.data(), toRead)) return false;
-            if (toRead >= 28u && parseSpecificConfig(kuki.data() + 4u, toRead - 4u, config_)) {
-                hasConfig = true;
-            } else if (parseSpecificConfig(kuki.data(), toRead, config_)) {
+            auto parseCafKuki = [&](const uint8_t* data, size_t len) -> bool {
+                // 1. Try scanning nested CoreAudio magic cookie atoms (frma/alac/terminator)
+                size_t off = 0u;
+                while (off + 8u <= len) {
+                    const uint32_t atomSz = readBe32(data + off);
+                    if (atomSz >= 8u && off + atomSz <= len) {
+                        if (isFourCc(data + off + 4u, "alac")) {
+                            const uint8_t* p = data + off + 8u;
+                            const size_t pLen = atomSz - 8u;
+                            if (pLen >= 28u && parseSpecificConfig(p + 4u, pLen - 4u, config_)) {
+                                return true;
+                            }
+                            if (pLen >= 24u && parseSpecificConfig(p, pLen, config_)) {
+                                return true;
+                            }
+                        }
+                        off += atomSz;
+                    } else {
+                        break;
+                    }
+                }
+                // 2. Fallback: raw ALACSpecificConfig or +4 version/flags header
+                if (len >= 28u && parseSpecificConfig(data + 4u, len - 4u, config_)) {
+                    return true;
+                }
+                if (parseSpecificConfig(data, len, config_)) {
+                    return true;
+                }
+                // 3. Fallback: scan for 'alac' marker followed by 4-byte flags + 24-byte specific config
+                for (size_t i = 0u; i + 32u <= len; ++i) {
+                    if (isFourCc(data + i, "alac")) {
+                        if (i + 32u <= len && parseSpecificConfig(data + i + 8u, len - (i + 8u), config_)) {
+                            return true;
+                        }
+                        if (i + 28u <= len && parseSpecificConfig(data + i + 4u, len - (i + 4u), config_)) {
+                            return true;
+                        }
+                    }
+                }
+                return false;
+            };
+            if (parseCafKuki(kuki.data(), toRead)) {
                 hasConfig = true;
             }
         } else if (isFourCc(chunkHdr, "pakt") && chunkSize >= 24) {
@@ -932,6 +972,7 @@ bool AurisAlacDecoder::parseCafContainer() {
         std::vector<uint8_t> pakt(static_cast<size_t>(paktSize));
         if (!readExactAt(paktOffset, pakt.data(), pakt.size())) return false;
         paktNumPackets = readBe64(pakt.data());
+        const int64_t paktValidFrames = static_cast<int64_t>(readBe64(pakt.data() + 8));
         if (paktNumPackets == 0u || paktNumPackets > kMaxAlacSamples) return false;
         packets_.reserve(static_cast<size_t>(paktNumPackets));
 
@@ -948,14 +989,21 @@ bool AurisAlacDecoder::parseCafContainer() {
                 : static_cast<uint32_t>(readBerU64(pakt.data(), pakt.size(), cur, ok));
             if (!ok || pktBytes == 0u || pktBytes > kMaxAlacPacketBytes) return false;
             if (fileOff + static_cast<int64_t>(pktBytes) > dataPayloadOffset + dataPayloadSize) return false;
+            const int32_t framesThisPkt = static_cast<int32_t>(pktFrames > 0u ? pktFrames : config_.frameLength);
             packets_.push_back({
                 fileOff,
                 static_cast<int32_t>(pktBytes),
                 frameCursor,
-                static_cast<int32_t>(pktFrames > 0u ? pktFrames : config_.frameLength)
+                framesThisPkt
             });
             fileOff += static_cast<int64_t>(pktBytes);
-            frameCursor += (pktFrames > 0u ? pktFrames : config_.frameLength);
+            frameCursor += framesThisPkt;
+        }
+        if (paktValidFrames > 0 && !packets_.empty() && paktValidFrames < frameCursor) {
+            const int64_t diff = frameCursor - paktValidFrames;
+            if (diff > 0 && diff < packets_.back().frameCount) {
+                packets_.back().frameCount -= static_cast<int32_t>(diff);
+            }
         }
     } else if (descBytesPerPacket > 0u && descFramesPerPacket > 0u) {
         const int64_t count = dataPayloadSize / static_cast<int64_t>(descBytesPerPacket);
@@ -1045,8 +1093,8 @@ bool AurisAlacDecoder::decodePacket(
         if (tag == 0u /* ID_SCE */ || tag == 3u /* ID_LFE */) {
             if (nextChannelOut >= maxChannels) return false;
             (void)bits.readBits(4u); // elementInstanceTag
-            const uint32_t unused = bits.readBits(12u);
-            if (bits.overflow() || unused != 0u) return false;
+            bits.skipBits(12u);       // unused/reserved
+            if (bits.overflow()) return false;
 
             const uint32_t hasSize = bits.readBit();
             const uint32_t bytesShifted = bits.readBits(2u);
@@ -1064,6 +1112,7 @@ bool AurisAlacDecoder::decodePacket(
 
             int32_t* dst = channelSamples_[nextChannelOut].data();
             if (escapeFlag == 0u) {
+                (void)bits.readBits(16u); // mixBits(8) + mixRes(8) present in SCE/LFE bitstream
                 const uint32_t mode = bits.readBits(4u);
                 const int32_t denShift = static_cast<int32_t>(bits.readBits(4u));
                 const uint32_t pbFactor = bits.readBits(3u);
@@ -1114,8 +1163,8 @@ bool AurisAlacDecoder::decodePacket(
         } else if (tag == 1u /* ID_CPE */) {
             if (nextChannelOut + 2u > maxChannels) return false;
             (void)bits.readBits(4u); // elementInstanceTag
-            const uint32_t unused = bits.readBits(12u);
-            if (bits.overflow() || unused != 0u) return false;
+            bits.skipBits(12u);       // unused/reserved
+            if (bits.overflow()) return false;
 
             const uint32_t hasSize = bits.readBit();
             const uint32_t bytesShifted = bits.readBits(2u);

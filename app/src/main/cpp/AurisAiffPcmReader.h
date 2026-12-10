@@ -12,10 +12,11 @@ struct AiffStreamInfo {
     bool isCompressedContainer = false; // AIFC vs AIFF
     int32_t sampleRate = 0;
     int32_t channelCount = 0;
-    int32_t sourceBitsPerSample = 0;    // 8, 16, 24, 32, 64
-    int32_t outputBitsPerSample = 0;    // 16, 24, 32 (8-bit signed promoted to 16-bit LE)
+    int32_t sourceBitsPerSample = 0;    // 8, 16, 20, 24, 32, 64
+    int32_t outputBitsPerSample = 0;    // 16, 24, 32 (8-bit promoted to 16-bit LE)
     bool isFloat = false;               // fl32 / fl64 converted to LE 32-bit IEEE float
     bool isSourceLittleEndian = false;  // AIFC 'sowt' compression
+    bool isUnsigned8Bit = false;        // AIFC 'raw ' unsigned 8-bit PCM
     int32_t sourceBlockAlign = 0;
     int32_t outputBlockAlign = 0;
     int64_t dataOffsetBytes = 0;

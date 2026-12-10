@@ -23,7 +23,8 @@ data class DirectAiffHeader(
     val dataOffsetBytes: Long,
     val totalFrames: Long,
     val durationUs: Long,
-    val androidEncoding: Int
+    val androidEncoding: Int,
+    val isUnsigned8Bit: Boolean = false
 ) {
     val bitsPerSample: Int get() = sourceBitsPerSample
     val blockAlign: Int get() = sourceBlockAlign
@@ -129,11 +130,20 @@ class DirectAiffPcmReader private constructor(
         } else {
             when (header.sourceBitsPerSample) {
                 8 -> {
-                    for (i in 0 until totalSamples) {
-                        val s16 = scratch[i].toInt() * 256
-                        val d = i * 2
-                        dst[d + 0] = (s16 and 0xFF).toByte()
-                        dst[d + 1] = ((s16 ushr 8) and 0xFF).toByte()
+                    if (header.isUnsigned8Bit) {
+                        for (i in 0 until totalSamples) {
+                            val s16 = ((scratch[i].toInt() and 0xFF) - 128) * 256
+                            val d = i * 2
+                            dst[d + 0] = (s16 and 0xFF).toByte()
+                            dst[d + 1] = ((s16 ushr 8) and 0xFF).toByte()
+                        }
+                    } else {
+                        for (i in 0 until totalSamples) {
+                            val s16 = scratch[i].toInt() * 256
+                            val d = i * 2
+                            dst[d + 0] = (s16 and 0xFF).toByte()
+                            dst[d + 1] = ((s16 ushr 8) and 0xFF).toByte()
+                        }
                     }
                 }
                 16 -> {
@@ -143,7 +153,7 @@ class DirectAiffPcmReader private constructor(
                         dst[s + 1] = scratch[s + 0]
                     }
                 }
-                24 -> {
+                20, 24 -> {
                     for (i in 0 until totalSamples) {
                         val s = i * 3
                         dst[s + 0] = scratch[s + 2]
@@ -206,6 +216,31 @@ class DirectAiffPcmReader private constructor(
             }
         }
 
+        fun openFileDescriptor(
+            fd: java.io.FileDescriptor,
+            baseOffset: Long = 0L,
+            declaredLength: Long = -1L
+        ): DirectAiffPcmReader? {
+            val fis = FileInputStream(fd)
+            val channel = fis.channel
+            return try {
+                val fileSize = channel.size()
+                val safeBase = baseOffset.coerceAtLeast(0L)
+                val avail = (fileSize - safeBase).coerceAtLeast(0L)
+                val safeLen = if (declaredLength > 0L && declaredLength <= avail) declaredLength else avail
+                val hdr = parseHeader(channel, safeBase, safeLen)
+                if (hdr == null) {
+                    fis.close()
+                    null
+                } else {
+                    DirectAiffPcmReader(channel, fis, safeBase, hdr)
+                }
+            } catch (_: Throwable) {
+                try { fis.close() } catch (_: Throwable) {}
+                null
+            }
+        }
+
         fun parseHeaderFromBytes(bytes: ByteArray): DirectAiffHeader? {
             if (bytes.size < 46) return null
             return parseHeaderFromReader(bytes.size.toLong()) { offset, dst ->
@@ -240,8 +275,25 @@ class DirectAiffPcmReader private constructor(
             crossinline readAt: (offset: Long, dst: ByteArray) -> Boolean
         ): DirectAiffHeader? {
             if (totalBytes < 46L) return null
+            val probe = ByteArray(12)
+            if (!readAt(0L, probe)) return null
+
+            var formOffset = 0L
+            if (probe[0] == 'I'.code.toByte() && probe[1] == 'D'.code.toByte() && probe[2] == '3'.code.toByte() &&
+                (probe[6].toInt() and 0x80) == 0 && (probe[7].toInt() and 0x80) == 0 &&
+                (probe[8].toInt() and 0x80) == 0 && (probe[9].toInt() and 0x80) == 0
+            ) {
+                val id3Size = (((probe[6].toInt() and 0x7F) shl 21) or
+                    ((probe[7].toInt() and 0x7F) shl 14) or
+                    ((probe[8].toInt() and 0x7F) shl 7) or
+                    (probe[9].toInt() and 0x7F)).toLong()
+                val footer = if ((probe[5].toInt() and 0x10) != 0) 10L else 0L
+                formOffset = 10L + id3Size + footer
+                if (formOffset + 46L > totalBytes) return null
+            }
+
             val form = ByteArray(12)
-            if (!readAt(0L, form)) return null
+            if (!readAt(formOffset, form)) return null
 
             if (form[0] != 'F'.code.toByte() || form[1] != 'O'.code.toByte() ||
                 form[2] != 'R'.code.toByte() || form[3] != 'M'.code.toByte()
@@ -251,7 +303,6 @@ class DirectAiffPcmReader private constructor(
             val isAifc = formType == "AIFC"
             if (!isAiff && !isAifc) return null
 
-            var offset = 12L
             val chunkHdr = ByteArray(8)
             var foundComm = false
             var foundSsnd = false
@@ -261,77 +312,110 @@ class DirectAiffPcmReader private constructor(
             var sampleRate = 0
             var isFloat = false
             var isLe = false
+            var isUnsigned8 = false
             var ssndDataOffset = 0L
             var ssndDataBytes = 0L
 
-            while (offset + 8L <= totalBytes) {
-                if (!readAt(offset, chunkHdr)) break
-                val id = String(chunkHdr, 0, 4, Charsets.US_ASCII)
-                val chunkSize = beU32(chunkHdr, 4)
-                val payloadOffset = offset + 8L
+            for (padOdd in booleanArrayOf(true, false)) {
+                var offset = formOffset + 12L
+                foundComm = false
+                foundSsnd = false
+                channels = 0
+                commFrames = 0L
+                sampleSize = 0
+                sampleRate = 0
+                isFloat = false
+                isLe = false
+                isUnsigned8 = false
+                ssndDataOffset = 0L
+                ssndDataBytes = 0L
 
-                when (id) {
-                    "COMM" -> {
-                        if (chunkSize < 18L || payloadOffset + 18L > totalBytes) return null
-                        val commLen = min(chunkSize, 32L).toInt()
-                        val comm = ByteArray(commLen)
-                        if (!readAt(payloadOffset, comm)) return null
-                        channels = be16Signed(comm, 0)
-                        commFrames = beU32(comm, 2)
-                        sampleSize = be16Signed(comm, 6)
-                        sampleRate = decodeIeee80SampleRate(comm, 8)
-                        if (channels !in 1..8 || sampleRate !in 8000..768000) return null
+                while (offset + 8L <= totalBytes) {
+                    if (!readAt(offset, chunkHdr)) break
+                    val id = String(chunkHdr, 0, 4, Charsets.US_ASCII)
+                    val chunkSize = beU32(chunkHdr, 4)
+                    val payloadOffset = offset + 8L
 
-                        if (isAifc && commLen >= 22) {
-                            when (String(comm, 18, 4, Charsets.US_ASCII)) {
-                                "NONE", "twos" -> {
-                                    isFloat = false
-                                    isLe = false
+                    when (id) {
+                        "COMM" -> {
+                            if (chunkSize < 18L || payloadOffset + 18L > totalBytes) {
+                                foundComm = false
+                                break
+                            }
+                            val commLen = min(chunkSize, 32L).toInt()
+                            val comm = ByteArray(commLen)
+                            if (!readAt(payloadOffset, comm)) return null
+                            channels = be16Signed(comm, 0)
+                            commFrames = beU32(comm, 2)
+                            sampleSize = be16Signed(comm, 6)
+                            sampleRate = decodeIeee80SampleRate(comm, 8)
+                            if (channels !in 1..8 || sampleRate !in 8000..768000) return null
+
+                            if (isAifc && commLen >= 22) {
+                                when (String(comm, 18, 4, Charsets.US_ASCII)) {
+                                    "NONE", "twos", "lpcm", "in16", "IN16", "in24", "IN24", "in32", "IN32" -> {
+                                        isFloat = false
+                                        isLe = false
+                                    }
+                                    "sowt" -> {
+                                        isFloat = false
+                                        isLe = true
+                                    }
+                                    "raw " -> {
+                                        if (sampleSize != 8) return null
+                                        isFloat = false
+                                        isLe = false
+                                        isUnsigned8 = true
+                                    }
+                                    "fl32", "FL32", "fl64", "FL64" -> {
+                                        isFloat = true
+                                        isLe = false
+                                    }
+                                    else -> return null
                                 }
-                                "sowt" -> {
-                                    isFloat = false
-                                    isLe = true
-                                }
-                                "fl32", "FL32", "fl64", "FL64" -> {
-                                    isFloat = true
-                                    isLe = false
-                                }
-                                else -> return null
+                            }
+                            if (isFloat) {
+                                if (sampleSize != 32 && sampleSize != 64) return null
+                            } else {
+                                if (sampleSize != 8 && sampleSize != 16 && sampleSize != 20 &&
+                                    sampleSize != 24 && sampleSize != 32
+                                ) return null
+                            }
+                            foundComm = true
+                        }
+                        "SSND" -> {
+                            if (chunkSize < 8L || payloadOffset + 8L > totalBytes) {
+                                foundSsnd = false
+                                break
+                            }
+                            val ssndHdr = ByteArray(8)
+                            if (!readAt(payloadOffset, ssndHdr)) return null
+                            val ssndOffset = beU32(ssndHdr, 0)
+                            val audioStart = payloadOffset + 8L + ssndOffset
+                            if (audioStart <= totalBytes) {
+                                val avail = totalBytes - audioStart
+                                val declared = if (chunkSize > 8L + ssndOffset) (chunkSize - 8L - ssndOffset) else avail
+                                ssndDataOffset = audioStart
+                                ssndDataBytes = min(declared, avail)
+                                foundSsnd = true
                             }
                         }
-                        if (isFloat) {
-                            if (sampleSize != 32 && sampleSize != 64) return null
-                        } else {
-                            if (sampleSize != 8 && sampleSize != 16 && sampleSize != 24 && sampleSize != 32) return null
-                        }
-                        foundComm = true
                     }
-                    "SSND" -> {
-                        if (chunkSize < 8L || payloadOffset + 8L > totalBytes) return null
-                        val ssndHdr = ByteArray(8)
-                        if (!readAt(payloadOffset, ssndHdr)) return null
-                        val ssndOffset = beU32(ssndHdr, 0)
-                        val audioStart = payloadOffset + 8L + ssndOffset
-                        if (audioStart <= totalBytes && chunkSize >= 8L + ssndOffset) {
-                            val declared = chunkSize - 8L - ssndOffset
-                            val avail = totalBytes - audioStart
-                            ssndDataOffset = audioStart
-                            ssndDataBytes = min(declared, avail)
-                            foundSsnd = true
-                        }
-                    }
+
+                    if (foundComm && foundSsnd) break
+                    val padded = if (padOdd) (chunkSize + (chunkSize and 1L)) else chunkSize
+                    val next = payloadOffset + padded
+                    if (next <= offset) break
+                    offset = next
                 }
 
                 if (foundComm && foundSsnd) break
-                val padded = chunkSize + (chunkSize and 1L)
-                val next = payloadOffset + padded
-                if (next <= offset) break
-                offset = next
             }
 
             if (!foundComm || !foundSsnd) return null
-            val outBits = if (isFloat) 32 else if (sampleSize == 8) 16 else sampleSize
-            val srcAlign = channels * (sampleSize / 8)
+            val srcBytesPerSample = if (sampleSize == 20) 3 else (sampleSize / 8)
+            val outBits = if (isFloat) 32 else if (sampleSize == 8) 16 else if (sampleSize == 20) 24 else sampleSize
+            val srcAlign = channels * srcBytesPerSample
             val outAlign = channels * (outBits / 8)
             if (srcAlign <= 0 || outAlign <= 0 || ssndDataBytes < srcAlign) return null
 
@@ -366,7 +450,8 @@ class DirectAiffPcmReader private constructor(
                 dataOffsetBytes = ssndDataOffset,
                 totalFrames = frames,
                 durationUs = durationUs,
-                androidEncoding = encoding
+                androidEncoding = encoding,
+                isUnsigned8Bit = isUnsigned8
             )
         }
 

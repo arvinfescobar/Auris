@@ -119,8 +119,23 @@ bool AurisAiffPcmReader::openFd(int fd, int64_t baseOffsetBytes, int64_t declare
 
 bool AurisAiffPcmReader::parseIffHeader(int64_t totalReadableBytes) {
     if (totalReadableBytes < 46) return false;
+
+    int64_t formOffset = 0;
+    uint8_t probe[12]{};
+    if (!preadExact(0, probe, 12)) return false;
+    if (std::memcmp(probe, "ID3", 3) == 0 && (probe[6] < 0x80 && probe[7] < 0x80 && probe[8] < 0x80 && probe[9] < 0x80)) {
+        const int64_t id3Payload =
+            (static_cast<int64_t>(probe[6] & 0x7Fu) << 21) |
+            (static_cast<int64_t>(probe[7] & 0x7Fu) << 14) |
+            (static_cast<int64_t>(probe[8] & 0x7Fu) << 7) |
+            static_cast<int64_t>(probe[9] & 0x7Fu);
+        const int64_t footer = (probe[5] & 0x10u) ? 10 : 0;
+        formOffset = 10 + id3Payload + footer;
+        if (formOffset + 46 > totalReadableBytes) return false;
+    }
+
     uint8_t formHdr[12]{};
-    if (!preadExact(0, formHdr, 12)) return false;
+    if (!preadExact(formOffset, formHdr, 12)) return false;
 
     if (std::memcmp(formHdr, "FORM", 4) != 0) return false;
     const bool isAiff = std::memcmp(formHdr + 8, "AIFF", 4) == 0;
@@ -128,99 +143,124 @@ bool AurisAiffPcmReader::parseIffHeader(int64_t totalReadableBytes) {
     if (!isAiff && !isAifc) return false;
 
     AiffStreamInfo parsed{};
-    parsed.isCompressedContainer = isAifc;
-
-    bool foundComm = false;
-    bool foundSsnd = false;
     uint32_t commFrames = 0;
     int64_t ssndDataOffset = 0;
     int64_t ssndDataBytes = 0;
 
-    int64_t offset = 12;
-    while (offset + 8 <= totalReadableBytes) {
-        uint8_t chunkHdr[8]{};
-        if (!preadExact(offset, chunkHdr, 8)) break;
-        const uint32_t chunkSize32 = readBe32(chunkHdr + 4);
-        const int64_t payloadOffset = offset + 8;
+    auto scanChunks = [&](bool padOddChunks) -> bool {
+        parsed = AiffStreamInfo{};
+        parsed.isCompressedContainer = isAifc;
+        commFrames = 0;
+        ssndDataOffset = 0;
+        ssndDataBytes = 0;
+        bool foundComm = false;
+        bool foundSsnd = false;
 
-        if (std::memcmp(chunkHdr, "COMM", 4) == 0) {
-            if (chunkSize32 < 18 || payloadOffset + 18 > totalReadableBytes) return false;
-            const size_t readLen = std::min<size_t>(chunkSize32, 32u);
-            uint8_t comm[32]{};
-            if (!preadExact(payloadOffset, comm, readLen)) return false;
+        int64_t offset = formOffset + 12;
+        while (offset + 8 <= totalReadableBytes) {
+            uint8_t chunkHdr[8]{};
+            if (!preadExact(offset, chunkHdr, 8)) break;
+            const uint32_t chunkSize32 = readBe32(chunkHdr + 4);
+            const int64_t payloadOffset = offset + 8;
 
-            const int16_t channels = static_cast<int16_t>(readBe16(comm + 0));
-            commFrames = readBe32(comm + 2);
-            const int16_t sampleSize = static_cast<int16_t>(readBe16(comm + 6));
-            const int32_t sampleRate = decodeIeee80SampleRate(comm + 8);
-            if (channels < 1 || channels > 8 || sampleRate < 8000 || sampleRate > 768000) {
-                return false;
-            }
+            if (std::memcmp(chunkHdr, "COMM", 4) == 0) {
+                if (chunkSize32 < 18 || payloadOffset + 18 > totalReadableBytes) return false;
+                const size_t readLen = std::min<size_t>(chunkSize32, 32u);
+                uint8_t comm[32]{};
+                if (!preadExact(payloadOffset, comm, readLen)) return false;
 
-            bool isFloat = false;
-            bool isLe = false;
-            if (isAifc && readLen >= 22) {
-                const uint8_t* comp = comm + 18;
-                if (std::memcmp(comp, "NONE", 4) == 0 || std::memcmp(comp, "twos", 4) == 0) {
-                    isFloat = false;
-                    isLe = false;
-                } else if (std::memcmp(comp, "sowt", 4) == 0) {
-                    isFloat = false;
-                    isLe = true;
-                } else if (std::memcmp(comp, "fl32", 4) == 0 || std::memcmp(comp, "FL32", 4) == 0) {
-                    isFloat = true;
-                    isLe = false;
-                } else if (std::memcmp(comp, "fl64", 4) == 0 || std::memcmp(comp, "FL64", 4) == 0) {
-                    isFloat = true;
-                    isLe = false;
+                const int16_t channels = static_cast<int16_t>(readBe16(comm + 0));
+                commFrames = readBe32(comm + 2);
+                const int16_t sampleSize = static_cast<int16_t>(readBe16(comm + 6));
+                const int32_t sampleRate = decodeIeee80SampleRate(comm + 8);
+                if (channels < 1 || channels > 8 || sampleRate < 8000 || sampleRate > 768000) {
+                    return false;
+                }
+
+                bool isFloat = false;
+                bool isLe = false;
+                bool isUnsigned8 = false;
+                if (isAifc && readLen >= 22) {
+                    const uint8_t* comp = comm + 18;
+                    if (std::memcmp(comp, "NONE", 4) == 0 ||
+                        std::memcmp(comp, "twos", 4) == 0 ||
+                        std::memcmp(comp, "lpcm", 4) == 0 ||
+                        std::memcmp(comp, "in16", 4) == 0 || std::memcmp(comp, "IN16", 4) == 0 ||
+                        std::memcmp(comp, "in24", 4) == 0 || std::memcmp(comp, "IN24", 4) == 0 ||
+                        std::memcmp(comp, "in32", 4) == 0 || std::memcmp(comp, "IN32", 4) == 0) {
+                        isFloat = false;
+                        isLe = false;
+                    } else if (std::memcmp(comp, "sowt", 4) == 0) {
+                        isFloat = false;
+                        isLe = true;
+                    } else if (std::memcmp(comp, "raw ", 4) == 0) {
+                        if (sampleSize != 8) return false;
+                        isFloat = false;
+                        isLe = false;
+                        isUnsigned8 = true;
+                    } else if (std::memcmp(comp, "fl32", 4) == 0 || std::memcmp(comp, "FL32", 4) == 0 ||
+                               std::memcmp(comp, "fl64", 4) == 0 || std::memcmp(comp, "FL64", 4) == 0) {
+                        isFloat = true;
+                        isLe = false;
+                    } else {
+                        return false;
+                    }
+                }
+
+                if (isFloat) {
+                    if (sampleSize != 32 && sampleSize != 64) return false;
                 } else {
-                    return false;
+                    if (sampleSize != 8 && sampleSize != 16 && sampleSize != 20 &&
+                        sampleSize != 24 && sampleSize != 32) {
+                        return false;
+                    }
+                }
+
+                const int32_t srcBytesPerSample = (sampleSize == 20) ? 3 : (sampleSize / 8);
+                const int32_t outBits = isFloat ? 32 : (sampleSize == 8 ? 16 : (sampleSize == 20 ? 24 : sampleSize));
+                parsed.sampleRate = sampleRate;
+                parsed.channelCount = channels;
+                parsed.sourceBitsPerSample = sampleSize;
+                parsed.outputBitsPerSample = outBits;
+                parsed.isFloat = isFloat;
+                parsed.isSourceLittleEndian = isLe;
+                parsed.isUnsigned8Bit = isUnsigned8;
+                parsed.sourceBlockAlign = channels * srcBytesPerSample;
+                parsed.outputBlockAlign = channels * (outBits / 8);
+                foundComm = true;
+            } else if (std::memcmp(chunkHdr, "SSND", 4) == 0) {
+                if (chunkSize32 < 8 || payloadOffset + 8 > totalReadableBytes) return false;
+                uint8_t ssndHdr[8]{};
+                if (!preadExact(payloadOffset, ssndHdr, 8)) return false;
+                const uint32_t ssndOffset = readBe32(ssndHdr + 0);
+                const int64_t audioStart = payloadOffset + 8 + static_cast<int64_t>(ssndOffset);
+                if (audioStart <= totalReadableBytes) {
+                    const int64_t availBytes = totalReadableBytes - audioStart;
+                    const int64_t declaredAudioBytes = (chunkSize32 > 8u + ssndOffset)
+                        ? (static_cast<int64_t>(chunkSize32) - 8 - static_cast<int64_t>(ssndOffset))
+                        : availBytes;
+                    ssndDataOffset = audioStart;
+                    ssndDataBytes = std::min(declaredAudioBytes, availBytes);
+                    foundSsnd = true;
                 }
             }
 
-            if (isFloat) {
-                if (sampleSize != 32 && sampleSize != 64) return false;
-            } else {
-                if (sampleSize != 8 && sampleSize != 16 && sampleSize != 24 && sampleSize != 32) {
-                    return false;
-                }
-            }
+            if (foundComm && foundSsnd) return true;
 
-            const int32_t outBits = isFloat ? 32 : (sampleSize == 8 ? 16 : sampleSize);
-            parsed.sampleRate = sampleRate;
-            parsed.channelCount = channels;
-            parsed.sourceBitsPerSample = sampleSize;
-            parsed.outputBitsPerSample = outBits;
-            parsed.isFloat = isFloat;
-            parsed.isSourceLittleEndian = isLe;
-            parsed.sourceBlockAlign = channels * (sampleSize / 8);
-            parsed.outputBlockAlign = channels * (outBits / 8);
-            foundComm = true;
-        } else if (std::memcmp(chunkHdr, "SSND", 4) == 0) {
-            if (chunkSize32 < 8 || payloadOffset + 8 > totalReadableBytes) return false;
-            uint8_t ssndHdr[8]{};
-            if (!preadExact(payloadOffset, ssndHdr, 8)) return false;
-            const uint32_t ssndOffset = readBe32(ssndHdr + 0);
-            const int64_t audioStart = payloadOffset + 8 + static_cast<int64_t>(ssndOffset);
-            if (audioStart <= totalReadableBytes && static_cast<int64_t>(chunkSize32) >= 8 + static_cast<int64_t>(ssndOffset)) {
-                const int64_t declaredAudioBytes = static_cast<int64_t>(chunkSize32) - 8 - static_cast<int64_t>(ssndOffset);
-                const int64_t availBytes = totalReadableBytes - audioStart;
-                ssndDataOffset = audioStart;
-                ssndDataBytes = std::min(declaredAudioBytes, availBytes);
-                foundSsnd = true;
-            }
+            int64_t advance = static_cast<int64_t>(chunkSize32);
+            if (padOddChunks && (advance & 1LL)) advance += 1LL;
+            const int64_t nextOffset = payloadOffset + advance;
+            if (nextOffset <= offset) break;
+            offset = nextOffset;
         }
+        return foundComm && foundSsnd;
+    };
 
-        if (foundComm && foundSsnd) break;
-
-        int64_t advance = static_cast<int64_t>(chunkSize32);
-        if (advance & 1LL) advance += 1LL;
-        const int64_t nextOffset = payloadOffset + advance;
-        if (nextOffset <= offset) break;
-        offset = nextOffset;
+    if (!scanChunks(true) && !scanChunks(false)) {
+        return false;
     }
 
-    if (!foundComm || !foundSsnd || parsed.sourceBlockAlign <= 0 || ssndDataBytes < parsed.sourceBlockAlign) {
+    if (parsed.sourceBlockAlign <= 0 || ssndDataBytes < parsed.sourceBlockAlign) {
         return false;
     }
 
@@ -351,10 +391,18 @@ int32_t AurisAiffPcmReader::readFrames(uint8_t* dst, size_t maxBytes, int64_t* o
     } else {
         switch (info_.sourceBitsPerSample) {
             case 8: {
-                for (size_t i = 0; i < totalSamples; ++i) {
-                    const int16_t s16 = static_cast<int16_t>(static_cast<int8_t>(src[i])) * 256;
-                    dst[i * 2 + 0] = static_cast<uint8_t>(s16 & 0xFF);
-                    dst[i * 2 + 1] = static_cast<uint8_t>((s16 >> 8) & 0xFF);
+                if (info_.isUnsigned8Bit) {
+                    for (size_t i = 0; i < totalSamples; ++i) {
+                        const int16_t s16 = static_cast<int16_t>(static_cast<int32_t>(src[i]) - 128) * 256;
+                        dst[i * 2 + 0] = static_cast<uint8_t>(s16 & 0xFF);
+                        dst[i * 2 + 1] = static_cast<uint8_t>((s16 >> 8) & 0xFF);
+                    }
+                } else {
+                    for (size_t i = 0; i < totalSamples; ++i) {
+                        const int16_t s16 = static_cast<int16_t>(static_cast<int8_t>(src[i])) * 256;
+                        dst[i * 2 + 0] = static_cast<uint8_t>(s16 & 0xFF);
+                        dst[i * 2 + 1] = static_cast<uint8_t>((s16 >> 8) & 0xFF);
+                    }
                 }
                 break;
             }
@@ -367,6 +415,7 @@ int32_t AurisAiffPcmReader::readFrames(uint8_t* dst, size_t maxBytes, int64_t* o
                 }
                 break;
             }
+            case 20:
             case 24: {
                 for (size_t i = 0; i < totalSamples; ++i) {
                     const uint8_t* s = src + i * 3;

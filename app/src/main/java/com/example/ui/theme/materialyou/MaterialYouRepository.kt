@@ -393,7 +393,13 @@ class MaterialYouRepository(context: Context) {
                 itemSpacingDp = c.library.itemSpacingDp.coerceIn(2f, 18f),
                 cardPaddingDp = c.library.cardPaddingDp.coerceIn(6f, 20f),
                 cardCornerRadiusDp = c.library.cardCornerRadiusDp.coerceIn(4f, 28f),
-                cardElevationDp = c.library.cardElevationDp.coerceIn(0f, 16f)
+                cardElevationDp = c.library.cardElevationDp.coerceIn(0f, 16f),
+                heroCornerRadiusDp = c.library.heroCornerRadiusDp.coerceIn(8f, 36f),
+                categoryOrder = c.library.categoryOrder.distinct().ifEmpty { defaultLibraryCategoryOrder() },
+                homeSections = c.library.homeSections.distinctBy { it.type }.map { s ->
+                    s.copy(maxItems = s.maxItems.coerceIn(2, 24))
+                }.ifEmpty { defaultLibraryHomeSections() },
+                typographySpecs = c.library.typographySpecs.mapValues { (_, v) -> sanitizeAxis(v) }
             ),
             components = c.components.copy(
                 buttonCornerRadiusDp = c.components.buttonCornerRadiusDp.coerceIn(4f, 32f),
@@ -486,6 +492,32 @@ class MaterialYouRepository(context: Context) {
                 put("showAlphabetScroller", c.library.showAlphabetScroller)
                 put("showLayoutSwitch", c.library.showLayoutSwitch)
                 put("showSectionHeadings", c.library.showSectionHeadings)
+                put("archetype", c.library.archetype.name)
+                put("defaultDestination", c.library.defaultDestination.name)
+                put("navBarStyle", c.library.navBarStyle.name)
+                put("categoryOrder", JSONArray().apply { c.library.categoryOrder.forEach { put(it.name) } })
+                put("homeSections", JSONArray().apply {
+                    c.library.homeSections.forEach { s ->
+                        put(JSONObject().apply {
+                            put("type", s.type.name)
+                            put("visible", s.visible)
+                            put("layout", s.layout.name)
+                            put("maxItems", s.maxItems)
+                        })
+                    }
+                })
+                put("useRealDynamicCoverTint", c.library.useRealDynamicCoverTint)
+                put("enableEditorialHero", c.library.enableEditorialHero)
+                put("heroCornerRadiusDp", c.library.heroCornerRadiusDp.toDouble())
+                put("showPlayAllFab", c.library.showPlayAllFab)
+                put("showQuickFilterChips", c.library.showQuickFilterChips)
+                put("showGenreChips", c.library.showGenreChips)
+                put("showRecentSearches", c.library.showRecentSearches)
+                put("typographySpecs", JSONObject().apply {
+                    c.library.typographySpecs.forEach { (role, spec) ->
+                        put(role.name, serializeAxis(spec))
+                    }
+                })
             })
             put("components", JSONObject().apply {
                 put("buttonStyle", c.components.buttonStyle.name)
@@ -587,6 +619,7 @@ class MaterialYouRepository(context: Context) {
             put("showAlbumInfo", w.showAlbumInfo)
             put("showShuffleRepeat", w.showShuffleRepeat)
             put("hd1080pArtwork", w.hd1080pArtwork)
+            put("artworkFitMode", w.artworkFitMode.name)
         }
 
         private fun deserializeConfig(obj: JSONObject): MaterialYouConfig {
@@ -673,7 +706,60 @@ class MaterialYouRepository(context: Context) {
                 showSortFilterControls = lObj.optBoolean("showSortFilterControls", d.library.showSortFilterControls),
                 showAlphabetScroller = lObj.optBoolean("showAlphabetScroller", d.library.showAlphabetScroller),
                 showLayoutSwitch = lObj.optBoolean("showLayoutSwitch", d.library.showLayoutSwitch),
-                showSectionHeadings = lObj.optBoolean("showSectionHeadings", d.library.showSectionHeadings)
+                showSectionHeadings = lObj.optBoolean("showSectionHeadings", d.library.showSectionHeadings),
+                archetype = parseEnum(lObj.optString("archetype", ""), d.library.archetype),
+                defaultDestination = parseEnum(lObj.optString("defaultDestination", ""), d.library.defaultDestination),
+                navBarStyle = parseEnum(lObj.optString("navBarStyle", ""), d.library.navBarStyle),
+                categoryOrder = run {
+                    val arr = lObj.optJSONArray("categoryOrder")
+                    if (arr == null || arr.length() == 0) {
+                        d.library.categoryOrder
+                    } else {
+                        val parsed = (0 until arr.length()).mapNotNull { i ->
+                            LibraryDestination.entries.firstOrNull { it.name == arr.optString(i) }
+                        }.distinct()
+                        val missing = LibraryDestination.entries.filterNot { parsed.contains(it) }
+                        (parsed + missing).ifEmpty { d.library.categoryOrder }
+                    }
+                },
+                homeSections = run {
+                    val arr = lObj.optJSONArray("homeSections")
+                    if (arr == null || arr.length() == 0) {
+                        d.library.homeSections
+                    } else {
+                        val parsed = (0 until arr.length()).mapNotNull { i ->
+                            val sObj = arr.optJSONObject(i) ?: return@mapNotNull null
+                            val type = LibraryHomeSectionType.entries.firstOrNull { it.name == sObj.optString("type") }
+                                ?: return@mapNotNull null
+                            LibraryHomeSectionConfig(
+                                type = type,
+                                visible = sObj.optBoolean("visible", true),
+                                layout = parseEnum(sObj.optString("layout", ""), LibrarySectionLayout.HORIZONTAL_CAROUSEL),
+                                maxItems = sObj.optInt("maxItems", 10).coerceIn(2, 24)
+                            )
+                        }.distinctBy { it.type }
+                        val missing = d.library.homeSections.filterNot { def -> parsed.any { it.type == def.type } }
+                        (parsed + missing).ifEmpty { d.library.homeSections }
+                    }
+                },
+                useRealDynamicCoverTint = lObj.optBoolean("useRealDynamicCoverTint", d.library.useRealDynamicCoverTint),
+                enableEditorialHero = lObj.optBoolean("enableEditorialHero", d.library.enableEditorialHero),
+                heroCornerRadiusDp = lObj.optDouble("heroCornerRadiusDp", d.library.heroCornerRadiusDp.toDouble()).toFloat(),
+                showPlayAllFab = lObj.optBoolean("showPlayAllFab", d.library.showPlayAllFab),
+                showQuickFilterChips = lObj.optBoolean("showQuickFilterChips", d.library.showQuickFilterChips),
+                showGenreChips = lObj.optBoolean("showGenreChips", d.library.showGenreChips),
+                showRecentSearches = lObj.optBoolean("showRecentSearches", d.library.showRecentSearches),
+                typographySpecs = run {
+                    val tsObj = lObj.optJSONObject("typographySpecs") ?: return@run emptyMap()
+                    val map = LinkedHashMap<LibraryTypographyRole, TypographyAxisSpec>()
+                    LibraryTypographyRole.entries.forEach { role ->
+                        val specObj = tsObj.optJSONObject(role.name)
+                        if (specObj != null) {
+                            map[role] = deserializeAxis(specObj, TypographyAxisSpec())
+                        }
+                    }
+                    map
+                }
             ) else d.library
 
             val components = if (compObj != null) d.components.copy(
@@ -802,7 +888,8 @@ class MaterialYouRepository(context: Context) {
                 paddingDp = obj.optDouble("paddingDp", def.paddingDp.toDouble()).toFloat().coerceIn(6f, 24f),
                 showAlbumInfo = obj.optBoolean("showAlbumInfo", def.showAlbumInfo),
                 showShuffleRepeat = obj.optBoolean("showShuffleRepeat", def.showShuffleRepeat),
-                hd1080pArtwork = obj.optBoolean("hd1080pArtwork", def.hd1080pArtwork)
+                hd1080pArtwork = obj.optBoolean("hd1080pArtwork", def.hd1080pArtwork),
+                artworkFitMode = parseEnum(obj.optString("artworkFitMode", ""), def.artworkFitMode)
             )
         }
 

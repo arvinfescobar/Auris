@@ -132,6 +132,7 @@ import com.example.ui.theme.materialyou.TypographyRole
 import com.example.ui.theme.materialyou.materialYouLibraryCard
 import com.example.ui.theme.materialyou.toComposeShape
 import com.example.ui.theme.materialyou.toContentScale
+import com.example.ui.screens.librarymy.MaterialYouLibraryExperience
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.launch
 import java.io.File
@@ -228,6 +229,11 @@ fun LibraryScreen(
     onPlayTrackList: (List<Track>, Int) -> Unit,
     onScanClick: () -> Unit = {},
     rawArtworkEnabled: Boolean = false,
+    recentTrackIds: List<Long> = emptyList(),
+    recentSearchQueries: List<String> = emptyList(),
+    onRecordSearchQuery: (String) -> Unit = {},
+    onClearSearchHistory: () -> Unit = {},
+    onOpenLibraryStudio: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val palette = AurisColors
@@ -699,7 +705,48 @@ fun LibraryScreen(
         }
     }
 
-    // MAIN LIBRARY CATEGORIES VIEW
+    if (my.isActive) {
+        MaterialYouLibraryExperience(
+            tracks = tracks,
+            smartAlbums = smartAlbums,
+            folders = folders,
+            playlists = playlists,
+            recentTrackIds = recentTrackIds,
+            recentSearchQueries = recentSearchQueries,
+            currentTrack = currentTrack,
+            isPlaying = isPlaying,
+            rawArtworkEnabled = rawArtworkEnabled,
+            searchQuery = searchQuery,
+            sortOption = sortOption,
+            isSortAscending = isSortAscending,
+            libraryFilter = libraryFilter,
+            categoryGridLayouts = categoryGridLayouts,
+            getCategoryListState = getCategoryListState,
+            getCategoryGridState = getCategoryGridState,
+            onSearchChange = onSearchChange,
+            onRecordSearchQuery = onRecordSearchQuery,
+            onClearSearchHistory = onClearSearchHistory,
+            onSortOptionChange = onSortOptionChange,
+            onToggleSortDirection = onToggleSortDirection,
+            onLibraryFilterChange = onLibraryFilterChange,
+            onToggleCategoryLayout = onToggleCategoryLayout,
+            onPushDetail = onPushDetail,
+            onToggleFormatFilterClick = { showFormatFilterSheet = true },
+            onToggleFolderVisibility = onToggleFolderVisibility,
+            onTrackClick = onTrackClick,
+            onPlayTrackList = onPlayTrackList,
+            onPlayNext = onPlayNext,
+            onAddToQueue = onAddToQueue,
+            onCreatePlaylistClick = { showCreatePlaylistDialog = true },
+            onDeletePlaylist = onDeletePlaylist,
+            onScanClick = onScanClick,
+            onOpenLibraryStudio = onOpenLibraryStudio,
+            modifier = modifier
+        )
+        return
+    }
+
+    // MAIN LIBRARY CATEGORIES VIEW (Obsidian Dark & Misty White preserved unchanged)
     val cardGlassSurface = palette.elevatedSurface.copy(alpha = if (palette.isDark) 0.68f else 0.72f)
     val itemSpacing = libCfg?.itemSpacingDp?.coerceIn(2f, 18f)?.dp ?: 8.dp
     BoxWithConstraints(

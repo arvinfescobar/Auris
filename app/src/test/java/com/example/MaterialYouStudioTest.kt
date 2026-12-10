@@ -371,8 +371,8 @@ class MaterialYouStudioTest {
     }
 
     @Test
-    fun `widget generates 1080p fileprovider artwork uri alongside bounded 288px fallback and app icon switches aliases`() {
-        val tempDir = File(context.cacheDir, "my_widget_hd_test").apply {
+    fun `widget uses adaptive device-aware artwork resolution without upscaling or forcing 1080p and switches app icon aliases`() {
+        val tempDir = File(context.cacheDir, "my_widget_adaptive_test").apply {
             deleteRecursively()
             mkdirs()
         }
@@ -386,11 +386,12 @@ class MaterialYouStudioTest {
             }
             largeBmp.recycle()
             val coverFile = File(tempDir, "cover.png").apply { writeBytes(bytes) }
+            val originalBytesCopy = coverFile.readBytes()
             val trackFile = File(tempDir, "master.flac").apply { writeBytes(byteArrayOf(1, 2, 3)) }
 
             AurisMusicWidgetProvider.updatePlaybackState(
                 context = context,
-                title = "Studio Master 1080p",
+                title = "Studio Master Adaptive",
                 artist = "Auris Ensemble",
                 album = "Reference Sessions",
                 isPlaying = true,
@@ -401,29 +402,105 @@ class MaterialYouStudioTest {
                 repeatMode = PlaybackRepeatMode.REPEAT_ALL,
                 trackUri = trackFile.toURI().toString(),
                 trackFilePath = trackFile.absolutePath,
-                trackSignatureHash = "hd_1080_sig"
+                trackSignatureHash = "adaptive_sig"
             )
             AurisMusicWidgetProvider.flushPendingArtworkJobsForTest()
 
             val boundedBmp = AurisMusicWidgetProvider.getLastDecodedArtworkBitmapForTest()
             assertNotNull(boundedBmp)
             assertTrue(boundedBmp!!.width <= 288 && boundedBmp.height <= 288)
+            assertEquals(boundedBmp.width, boundedBmp.height)
 
-            val hdUri = AurisMusicWidgetProvider.getLastHdArtworkUriForTest()
-            assertNotNull("Expected 1080p FileProvider URI for Studio widget", hdUri)
-            val stream = context.contentResolver.openInputStream(hdUri!!)
+            val studioGeom = AurisMusicWidgetProvider.resolveGeometryForKindForTest(
+                context = context,
+                kind = com.example.ui.theme.materialyou.AurisWidgetKind.STUDIO
+            )
+            val compactGeom = AurisMusicWidgetProvider.resolveGeometryForKindForTest(
+                context = context,
+                kind = com.example.ui.theme.materialyou.AurisWidgetKind.COMPACT
+            )
+            assertTrue(
+                "Studio widget resolution (${studioGeom.targetResolutionPx}) should exceed Compact pill (${compactGeom.targetResolutionPx})",
+                studioGeom.targetResolutionPx > compactGeom.targetResolutionPx
+            )
+            assertTrue(
+                "Default device geometry must adapt rather than forcing 1080p when screen/widget is smaller",
+                studioGeom.targetResolutionPx <= 1080
+            )
+
+            // Larger resized widget options increase target resolution proportionally
+            val enlargedOpts = android.os.Bundle().apply {
+                putInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH, 340)
+                putInt(AppWidgetManager.OPTION_APPWIDGET_MAX_WIDTH, 380)
+                putInt(AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT, 340)
+                putInt(AppWidgetManager.OPTION_APPWIDGET_MAX_HEIGHT, 380)
+            }
+            val smallOpts = android.os.Bundle().apply {
+                putInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH, 180)
+                putInt(AppWidgetManager.OPTION_APPWIDGET_MAX_WIDTH, 200)
+                putInt(AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT, 160)
+                putInt(AppWidgetManager.OPTION_APPWIDGET_MAX_HEIGHT, 180)
+            }
+            val enlargedGeom = AurisMusicWidgetProvider.resolveGeometryForKindForTest(
+                context = context,
+                kind = com.example.ui.theme.materialyou.AurisWidgetKind.STUDIO,
+                options = enlargedOpts
+            )
+            val compactStudioGeom = AurisMusicWidgetProvider.resolveGeometryForKindForTest(
+                context = context,
+                kind = com.example.ui.theme.materialyou.AurisWidgetKind.STUDIO,
+                options = smallOpts
+            )
+            assertTrue(enlargedGeom.targetResolutionPx > compactStudioGeom.targetResolutionPx)
+
+            val adaptiveUri = AurisMusicWidgetProvider.getLastHdArtworkUriForTest()
+            assertNotNull("Expected adaptive FileProvider URI for widget", adaptiveUri)
+            val stream = context.contentResolver.openInputStream(adaptiveUri!!)
             assertNotNull(stream)
-            val decodedHd = BitmapFactory.decodeStream(stream)
+            val decodedAdaptive = BitmapFactory.decodeStream(stream)
             stream?.close()
-            assertNotNull(decodedHd)
-            assertEquals(1080, decodedHd!!.width)
-            assertEquals(1080, decodedHd.height)
-            decodedHd.recycle()
+            assertNotNull(decodedAdaptive)
+            assertEquals("Widget cover output must stay 1:1 square", decodedAdaptive!!.width, decodedAdaptive.height)
+            assertTrue(decodedAdaptive.width <= 1080)
+            decodedAdaptive.recycle()
 
-            // Refresh helper triggers without error even when AppWidgetManager has no active host widgets
+            // Original media library artwork must remain byte-for-byte untouched
+            assertTrue(coverFile.readBytes().contentEquals(originalBytesCopy))
+
+            // Small original artwork (96x96) must NEVER be upscaled past its native dimensions
+            val smallBmp = Bitmap.createBitmap(96, 64, Bitmap.Config.ARGB_8888).apply {
+                eraseColor(AndroidColor.rgb(180, 70, 90))
+            }
+            val smallFile = File(tempDir, "small_wide.png")
+            smallFile.outputStream().use { smallBmp.compress(Bitmap.CompressFormat.PNG, 100, it) }
+            smallBmp.recycle()
+
+            AurisMusicWidgetProvider.updatePlaybackState(
+                context = context,
+                title = "Small Wide Track",
+                artist = "Auris Ensemble",
+                album = "Pocket EP",
+                isPlaying = false,
+                artworkDrawable = null,
+                artworkUri = smallFile.absolutePath,
+                trackUri = trackFile.toURI().toString(),
+                trackFilePath = trackFile.absolutePath,
+                trackSignatureHash = "small_wide_sig"
+            )
+            AurisMusicWidgetProvider.flushPendingArtworkJobsForTest()
+            val smallUri = AurisMusicWidgetProvider.getLastHdArtworkUriForTest()
+            assertNotNull(smallUri)
+            val smallDecoded = context.contentResolver.openInputStream(smallUri!!)?.use { BitmapFactory.decodeStream(it) }
+            assertNotNull(smallDecoded)
+            assertEquals(smallDecoded!!.width, smallDecoded.height)
+            assertTrue("Must not upscale small cover art (${smallDecoded.width}px)", smallDecoded.width <= 96)
+            smallDecoded.recycle()
+
+            // Resize notification & refresh trigger work cleanly
             AurisMusicWidgetProvider.refreshAllWidgets(context)
             val mgr = AppWidgetManager.getInstance(context)
             AurisMusicWidgetProvider().onUpdate(context, mgr, intArrayOf(42))
+            AurisMusicWidgetProvider().onAppWidgetOptionsChanged(context, mgr, 42, enlargedOpts)
             AurisMusicWidgetProvider.flushPendingArtworkJobsForTest()
 
             // Switch App Icon variant and verify component enabled state

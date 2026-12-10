@@ -71,6 +71,7 @@ import com.example.ui.screens.LibraryScreen
 import com.example.ui.screens.NowPlayingScreen
 import com.example.ui.screens.SettingsScreen
 import com.example.ui.screens.studio.MaterialYouStudioSheet
+import com.example.ui.screens.studio.library.MaterialYouLibraryStudioSheet
 import com.example.ui.theme.AurisTheme
 import com.example.ui.theme.materialyou.resolveMaterialYouIsDark
 import com.example.ui.theme.rememberAnimatedNoirBrush
@@ -383,6 +384,8 @@ fun MainAppScreen(
     val materialYouProfiles by viewModel.materialYouProfiles.collectAsStateWithLifecycle()
     val activeMaterialYouProfileId by viewModel.activeMaterialYouProfileId.collectAsStateWithLifecycle()
     val materialYouNotice by viewModel.materialYouNotice.collectAsStateWithLifecycle()
+    val recentTrackIds by viewModel.recentTrackIds.collectAsStateWithLifecycle()
+    val recentSearchQueries by viewModel.recentSearchQueries.collectAsStateWithLifecycle()
 
     var showHeaderSignalPathSheet by remember { mutableStateOf(false) }
     var showDeviceCapabilitiesSheet by remember { mutableStateOf(false) }
@@ -391,6 +394,7 @@ fun MainAppScreen(
     var showUsbAudioSheet by remember { mutableStateOf(false) }
     var showScanDialog by remember { mutableStateOf(false) }
     var showMaterialYouStudio by rememberSaveable { mutableStateOf(false) }
+    var showMaterialYouLibraryStudio by rememberSaveable { mutableStateOf(false) }
 
     val snackbarHostState = remember { SnackbarHostState() }
     val animatedNoirBrush = rememberAnimatedNoirBrush()
@@ -529,7 +533,7 @@ fun MainAppScreen(
     }
 
     // Android Hardware Back button handling (yields to Studio / fullscreen lyrics overlay when open)
-    BackHandler(enabled = !showMaterialYouStudio && currentTab != ScreenTab.LIBRARY && !(currentTab == ScreenTab.NOW_PLAYING && isLyricsVisible)) {
+    BackHandler(enabled = !showMaterialYouStudio && !showMaterialYouLibraryStudio && currentTab != ScreenTab.LIBRARY && !(currentTab == ScreenTab.NOW_PLAYING && isLyricsVisible)) {
         viewModel.selectTab(ScreenTab.LIBRARY)
     }
 
@@ -845,10 +849,14 @@ fun MainAppScreen(
                         onReorderPlaylist = { pId, list -> viewModel.reorderPlaylistTracks(pId, list) },
                         getTracksForPlaylist = { viewModel.getTracksForPlaylist(it) },
                         onPlayTrackList = { list, idx ->
-                            viewModel.audioEngine.playTrackList(list, idx)
-                            viewModel.selectTab(ScreenTab.NOW_PLAYING)
+                            viewModel.playTrackList(list, idx)
                         },
-                        onScanClick = { showScanDialog = true }
+                        onScanClick = { showScanDialog = true },
+                        recentTrackIds = recentTrackIds,
+                        recentSearchQueries = recentSearchQueries,
+                        onRecordSearchQuery = { viewModel.recordSearchQuery(it) },
+                        onClearSearchHistory = { viewModel.clearRecentSearchQueries() },
+                        onOpenLibraryStudio = { showMaterialYouLibraryStudio = true }
                     )
                 }
 
@@ -997,7 +1005,21 @@ fun MainAppScreen(
                 onImportJson = { viewModel.importMaterialYouJson(it) },
                 onSelectAppIcon = { viewModel.selectAppIconVariant(it) },
                 onRefreshWidgets = { viewModel.refreshHomeWidgets() },
+                onOpenLibraryStudio = { showMaterialYouLibraryStudio = true },
                 onDismiss = { showMaterialYouStudio = false }
+            )
+        }
+
+        AnimatedVisibility(
+            visible = showMaterialYouLibraryStudio,
+            enter = slideInVertically(initialOffsetY = { it / 6 }) + fadeIn(),
+            exit = slideOutVertically(targetOffsetY = { it / 6 }) + fadeOut()
+        ) {
+            MaterialYouLibraryStudioSheet(
+                activeConfig = materialYouConfig,
+                sampleTracks = displayedTracks,
+                onConfigChange = { viewModel.updateMaterialYouConfig(it) },
+                onDismiss = { showMaterialYouLibraryStudio = false }
             )
         }
     }

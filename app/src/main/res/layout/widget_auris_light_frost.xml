@@ -18,6 +18,7 @@
         android:orientation="horizontal">
 
         <FrameLayout
+            android:id="@+id/widget_album_art_frame"
             android:layout_width="64dp"
             android:layout_height="64dp"
             android:background="@drawable/bg_widget_art_frame_light"

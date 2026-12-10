@@ -166,6 +166,48 @@ data class MaterialYouRuntime(
         )
     }
 
+    fun libraryAxisSpecFor(role: LibraryTypographyRole): TypographyAxisSpec {
+        config.library.typographySpecs[role]?.let { return it }
+        return when (role) {
+            LibraryTypographyRole.SCREEN_HEADER -> config.typography.specFor(TypographyRole.HEADINGS).copy(sizeMultiplier = 1.08f)
+            LibraryTypographyRole.SECTION_TITLES -> config.typography.specFor(TypographyRole.HEADINGS)
+            LibraryTypographyRole.ALBUM_TITLES -> config.typography.specFor(TypographyRole.ALBUM_NAMES)
+            LibraryTypographyRole.ARTIST_NAMES -> config.typography.specFor(TypographyRole.ARTIST_NAMES)
+            LibraryTypographyRole.TRACK_TITLES -> config.typography.specFor(TypographyRole.TRACK_TITLES)
+            LibraryTypographyRole.SECONDARY_METADATA -> config.typography.specFor(TypographyRole.METADATA)
+            LibraryTypographyRole.BADGES_TAGS -> config.typography.specFor(TypographyRole.METADATA).copy(weight = 650f, roundness = 60f)
+            LibraryTypographyRole.NAV_LABELS -> config.typography.specFor(TypographyRole.CONTROLS)
+        }
+    }
+
+    fun libraryFontFamilyFor(role: LibraryTypographyRole): FontFamily {
+        if (!isActive) return PlusJakartaSans
+        return VariableFontCache.getOrBuild(libraryAxisSpecFor(role))
+    }
+
+    fun libraryRoleStyle(
+        role: LibraryTypographyRole,
+        baseSizeSp: Float,
+        baseLetterSpacingSp: Float? = null
+    ): TextStyle {
+        if (!isActive) {
+            return TextStyle(
+                fontFamily = PlusJakartaSans,
+                fontSize = baseSizeSp.sp,
+                letterSpacing = baseLetterSpacingSp?.sp ?: TextUnit.Unspecified
+            )
+        }
+        val spec = libraryAxisSpecFor(role)
+        val scaledSize = (baseSizeSp * spec.sizeMultiplier).coerceIn(8f, 44f)
+        return TextStyle(
+            fontFamily = VariableFontCache.getOrBuild(spec),
+            fontSize = scaledSize.sp,
+            lineHeight = (scaledSize * spec.lineHeightMultiplier).sp,
+            letterSpacing = ((baseLetterSpacingSp ?: 0f) + spec.letterSpacingSp).sp,
+            fontWeight = weightFromAxis(spec.weight)
+        )
+    }
+
     fun artworkShape(surface: ArtworkSurface): Shape {
         val style = config.artwork.forSurface(surface)
         return when (style.shape) {

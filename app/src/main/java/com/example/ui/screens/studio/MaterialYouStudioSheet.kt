@@ -101,6 +101,7 @@ fun MaterialYouStudioSheet(
     onImportJson: (String) -> ProfileImportResult,
     onSelectAppIcon: (AppIconVariant) -> Unit,
     onRefreshWidgets: () -> Unit,
+    onOpenLibraryStudio: () -> Unit = {},
     onDismiss: () -> Unit
 ) {
     BackHandler(onBack = onDismiss)
@@ -412,7 +413,8 @@ fun MaterialYouStudioSheet(
                         StudioTab.LAYOUT -> {
                             StudioLayoutSection(
                                 config = draftConfig.library,
-                                onChange = { commitDraft(draftConfig.copy(library = it)) }
+                                onChange = { commitDraft(draftConfig.copy(library = it)) },
+                                onOpenLibraryStudio = onOpenLibraryStudio
                             )
                         }
                         StudioTab.APP_ICON -> {

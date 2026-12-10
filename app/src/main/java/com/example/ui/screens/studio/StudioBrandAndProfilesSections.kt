@@ -65,6 +65,7 @@ import com.example.ui.theme.materialyou.SplashAlignment
 import com.example.ui.theme.materialyou.SplashBackgroundMode
 import com.example.ui.theme.materialyou.SplashLogoStyle
 import com.example.ui.theme.materialyou.TypographyRole
+import com.example.ui.theme.materialyou.WidgetArtworkFitMode
 import com.example.ui.theme.materialyou.WidgetButtonStyle
 import com.example.ui.theme.materialyou.WidgetProgressStyle
 import kotlin.math.roundToInt
@@ -226,7 +227,7 @@ fun StudioWidgetsSection(
     val wCfg = config.forKind(selectedKind)
 
     StudioSectionCard(
-        title = "Home-Screen Widgets & 1080p Cover Art",
+        title = "Home-Screen Widgets & Adaptive Cover Art",
         subtitle = selectedKind.description,
         onResetSection = { onChange(MaterialYouWidgetsConfig()) },
         resetTestTag = "studio_reset_widgets"
@@ -242,13 +243,42 @@ fun StudioWidgetsSection(
         )
 
         StudioToggleRow(
-            title = "Crisp 1080p Cover Art Rendering",
-            subtitle = "Serves 1080×1080 lossless-scaled FileProvider URI for crisp launcher artwork",
+            title = "Adaptive High-Detail Cover Art",
+            subtitle = "Scales artwork resolution to match widget size & display density without upscaling",
             checked = wCfg.hd1080pArtwork,
             onCheckedChange = { checked ->
                 onChange(config.updateKind(selectedKind) { it.copy(hd1080pArtwork = checked) })
             },
             testTag = "widget_hd_1080p_switch"
+        )
+
+        StudioChoiceChips(
+            label = "Artwork Image Fitting",
+            items = WidgetArtworkFitMode.entries,
+            selected = wCfg.artworkFitMode,
+            itemLabel = { it.label },
+            onSelect = { fit -> onChange(config.updateKind(selectedKind) { it.copy(artworkFitMode = fit) }) },
+            tagPrefix = "widget_fit_mode"
+        )
+
+        StudioToggleRow(
+            title = "Circular Artwork Mask",
+            subtitle = "Render 1:1 widget cover art as a smooth circle",
+            checked = wCfg.artworkCircle,
+            onCheckedChange = { checked ->
+                onChange(config.updateKind(selectedKind) { it.copy(artworkCircle = checked) })
+            },
+            testTag = "widget_artwork_circle_switch"
+        )
+
+        StudioLabeledSlider(
+            label = "Artwork Corner Radius",
+            value = wCfg.artworkCornerRadiusDp,
+            valueRange = 0f..28f,
+            valueText = "${wCfg.artworkCornerRadiusDp.roundToInt()}dp",
+            onValueChange = { v ->
+                onChange(config.updateKind(selectedKind) { it.copy(artworkCornerRadiusDp = v) })
+            }
         )
 
         StudioToggleRow(

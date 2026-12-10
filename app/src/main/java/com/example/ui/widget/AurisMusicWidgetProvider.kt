@@ -9,9 +9,9 @@ import android.content.Context
 import android.content.Intent
 import android.content.res.Configuration
 import android.graphics.Bitmap
-import android.graphics.BitmapFactory
 import android.net.Uri
 import android.os.Build
+import android.os.Bundle
 import android.util.TypedValue
 import android.view.View
 import android.widget.RemoteViews
@@ -19,7 +19,6 @@ import androidx.annotation.VisibleForTesting
 import androidx.compose.material3.dynamicDarkColorScheme
 import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.ui.graphics.toArgb
-import androidx.core.content.FileProvider
 import com.example.MainActivity
 import com.example.R
 import com.example.audio.engine.AppThemeMode
@@ -27,7 +26,6 @@ import com.example.audio.engine.EnginePreferencesStore
 import com.example.audio.engine.PlaybackRepeatMode
 import com.example.audio.service.AudioEngineHolder
 import com.example.audio.service.AurisPlaybackService
-import com.example.data.art.ArtworkManager
 import com.example.data.model.Track
 import com.example.ui.theme.materialyou.AurisWidgetKind
 import com.example.ui.theme.materialyou.MaterialYouConfig
@@ -35,8 +33,7 @@ import com.example.ui.theme.materialyou.MaterialYouRepository
 import com.example.ui.theme.materialyou.SingleWidgetConfig
 import com.example.ui.theme.materialyou.WidgetProgressStyle
 import com.example.ui.theme.materialyou.buildMaterialYouColorScheme
-import java.io.File
-import java.io.FileOutputStream
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 
@@ -58,6 +55,24 @@ class AurisMusicWidgetProvider : AppWidgetProvider() {
         handleWidgetUpdate(context, appWidgetManager, appWidgetIds, AurisMusicWidgetProvider::class.java, pending)
     }
 
+    override fun onAppWidgetOptionsChanged(
+        context: Context,
+        appWidgetManager: AppWidgetManager,
+        appWidgetId: Int,
+        newOptions: Bundle
+    ) {
+        super.onAppWidgetOptionsChanged(context, appWidgetManager, appWidgetId, newOptions)
+        val pending = try { goAsync() } catch (_: Throwable) { null }
+        handleWidgetOptionsChanged(
+            context = context,
+            appWidgetManager = appWidgetManager,
+            appWidgetId = appWidgetId,
+            newOptions = newOptions,
+            providerClass = AurisMusicWidgetProvider::class.java,
+            pendingResult = pending
+        )
+    }
+
     override fun onReceive(context: Context, intent: Intent) {
         super.onReceive(context, intent)
         val pending = try { goAsync() } catch (_: Throwable) { null }
@@ -74,7 +89,7 @@ class AurisMusicWidgetProvider : AppWidgetProvider() {
         private const val COLOR_ICON_DARK_THEME = 0xFFF3F5F8.toInt()
         private const val COLOR_ICON_LIGHT_THEME = 0xFF0F172A.toInt()
 
-        private val WIDGET_VARIANTS: List<WidgetVariantSpec> = listOf(
+        internal val WIDGET_VARIANTS: List<WidgetVariantSpec> = listOf(
             WidgetVariantSpec(
                 kind = AurisWidgetKind.GLASS,
                 providerClass = AurisMusicWidgetProvider::class.java,
@@ -145,15 +160,13 @@ class AurisMusicWidgetProvider : AppWidgetProvider() {
         private const val KEY_IS_SHUFFLE = "is_shuffle"
         private const val KEY_REPEAT_MODE = "repeat_mode"
 
-        private const val WIDGET_MAX_ARTWORK_PX = 288
-        private const val STUDIO_HD_ARTWORK_PX = 1080
-        private const val WIDGET_MAX_IPC_BYTES = 262_144 // 256 KB Binder IPC cap
-        private const val WIDGET_ART_DIR = "widget_art"
-
         private val stateLock = Any()
         private val artExecutor = Executors.newSingleThreadExecutor { r ->
             Thread(r, "AurisWidgetArtwork").apply { isDaemon = true }
         }
+
+        private val resolvedArtworkTiers = ConcurrentHashMap<String, ResolvedWidgetArtwork>()
+        private val pendingTierKeys = ConcurrentHashMap.newKeySet<String>()
 
         @Volatile private var hasHydratedFromPrefs: Boolean = false
         @Volatile private var lastTrackTitle: String = IDLE_TITLE
@@ -163,6 +176,7 @@ class AurisMusicWidgetProvider : AppWidgetProvider() {
         @Volatile private var lastArtworkRes: Int = R.drawable.auris_splash_logo
         @Volatile private var lastArtworkBitmap: Bitmap? = null
         @Volatile private var lastHdArtworkUri: Uri? = null
+        @Volatile private var lastAdaptiveResolutionPx: Int = 0
         @Volatile private var lastProgressPct: Int = 0
         @Volatile private var lastIsShuffle: Boolean = false
         @Volatile private var lastRepeatMode: PlaybackRepeatMode = PlaybackRepeatMode.REPEAT_OFF
@@ -186,43 +200,31 @@ class AurisMusicWidgetProvider : AppWidgetProvider() {
             val artworkUri: String?,
             val trackUri: String?,
             val trackFilePath: String?,
-            val trackSignatureHash: String?
+            val trackSignatureHash: String?,
+            val geometries: List<WidgetArtworkGeometry> = emptyList()
         )
 
         @Volatile
         private var pendingDecodeRequest: ArtDecodeRequest? = null
 
+        private fun tierCacheKey(artKey: String, geometry: WidgetArtworkGeometry): String =
+            "$artKey|${geometry.targetResolutionPx}|${geometry.styleSignature}"
+
         fun refreshAllWidgets(context: Context) {
             val appCtx = context.applicationContext ?: context
-            val decodeJobKey = synchronized(stateLock) {
+            val myConfig = loadMaterialYouConfigIfActive(appCtx)
+            val activeGeometries = collectActiveGeometries(appCtx, myConfig)
+            val decodeJob = synchronized(stateLock) {
                 hydrateFromPrefsIfNeededLocked(appCtx)
-                val targetKey = currentTargetArtKey
-                val needsDecode = targetKey.isNotEmpty() &&
-                    (lastDecodedArtKey != targetKey ||
-                        lastArtworkBitmap == null ||
-                        lastArtworkBitmap?.isRecycled == true ||
-                        lastHdArtworkUri == null) &&
-                    pendingDecodeArtKey != targetKey
-                if (needsDecode) {
-                    pendingDecodeArtKey = targetKey
-                    ArtDecodeRequest(
-                        artKey = targetKey,
-                        title = lastTrackTitle,
-                        artist = lastTrackArtist,
-                        album = lastTrackAlbum,
-                        artworkDrawable = lastArtworkDrawable,
-                        artworkUri = lastArtworkUri,
-                        trackUri = lastTrackUri,
-                        trackFilePath = lastTrackFilePath,
-                        trackSignatureHash = lastTrackSignatureHash
-                    ).also { pendingDecodeRequest = it }
-                } else {
-                    null
-                }
+                buildDecodeRequestIfNeededLocked(
+                    appCtx = appCtx,
+                    geometries = activeGeometries,
+                    forceWhenMissingTier = true
+                )
             }
             pushAllWidgets(appCtx)
-            if (decodeJobKey != null) {
-                scheduleArtworkDecode(appCtx, decodeJobKey)
+            if (decodeJob != null) {
+                scheduleArtworkDecode(appCtx, decodeJob)
             }
         }
 
@@ -235,22 +237,51 @@ class AurisMusicWidgetProvider : AppWidgetProvider() {
         ) {
             val appCtx = context.applicationContext ?: context
             val spec = WIDGET_VARIANTS.firstOrNull { it.providerClass == providerClass } ?: WIDGET_VARIANTS.first()
-            val decodeJobKey = prepareWidgetStateForReceiver(appCtx)
+            val myConfig = loadMaterialYouConfigIfActive(appCtx)
+            val widgetCfg = myConfig?.widgets?.forKind(spec.kind)
+            val geometries = appWidgetIds.map { id ->
+                val opts = try { appWidgetManager.getAppWidgetOptions(id) } catch (_: Throwable) { null }
+                WidgetArtworkResolver.resolveGeometry(appCtx, spec, opts, widgetCfg)
+            }.ifEmpty {
+                listOf(WidgetArtworkResolver.resolveGeometry(appCtx, spec, null, widgetCfg))
+            }
+
+            val decodeJob = prepareWidgetStateForReceiver(appCtx, geometries)
             for (appWidgetId in appWidgetIds) {
                 updateAppWidgetForSpec(appCtx, appWidgetManager, appWidgetId, spec)
             }
-            if (decodeJobKey != null) {
-                scheduleArtworkDecode(appCtx, decodeJobKey) {
-                    try {
-                        pendingResult?.finish()
-                    } catch (_: Throwable) {
-                    }
+            if (decodeJob != null) {
+                scheduleArtworkDecode(appCtx, decodeJob) {
+                    finishPending(pendingResult)
                 }
             } else {
-                try {
-                    pendingResult?.finish()
-                } catch (_: Throwable) {
+                finishPending(pendingResult)
+            }
+        }
+
+        internal fun handleWidgetOptionsChanged(
+            context: Context,
+            appWidgetManager: AppWidgetManager,
+            appWidgetId: Int,
+            newOptions: Bundle,
+            providerClass: Class<out AppWidgetProvider>,
+            pendingResult: BroadcastReceiver.PendingResult? = null
+        ) {
+            val appCtx = context.applicationContext ?: context
+            val spec = WIDGET_VARIANTS.firstOrNull { it.providerClass == providerClass } ?: WIDGET_VARIANTS.first()
+            val myConfig = loadMaterialYouConfigIfActive(appCtx)
+            val widgetCfg = myConfig?.widgets?.forKind(spec.kind)
+            val resizedGeometry = WidgetArtworkResolver.resolveGeometry(appCtx, spec, newOptions, widgetCfg)
+
+            val decodeJob = prepareWidgetStateForReceiver(appCtx, listOf(resizedGeometry))
+            updateAppWidgetForSpec(appCtx, appWidgetManager, appWidgetId, spec, explicitOptions = newOptions)
+
+            if (decodeJob != null) {
+                scheduleArtworkDecode(appCtx, decodeJob) {
+                    finishPending(pendingResult)
                 }
+            } else {
+                finishPending(pendingResult)
             }
         }
 
@@ -261,28 +292,90 @@ class AurisMusicWidgetProvider : AppWidgetProvider() {
         ) {
             val appCtx = context.applicationContext ?: context
             val spec = WIDGET_VARIANTS.firstOrNull { it.providerClass == providerClass } ?: WIDGET_VARIANTS.first()
-            val decodeJobKey = prepareWidgetStateForReceiver(appCtx)
-            try {
-                val appWidgetManager = AppWidgetManager.getInstance(appCtx)
-                val ids = appWidgetManager.getAppWidgetIds(ComponentName(appCtx, providerClass))
+            val myConfig = loadMaterialYouConfigIfActive(appCtx)
+            val widgetCfg = myConfig?.widgets?.forKind(spec.kind)
+            val appWidgetManager = try { AppWidgetManager.getInstance(appCtx) } catch (_: Throwable) { null }
+            val ids = try {
+                appWidgetManager?.getAppWidgetIds(ComponentName(appCtx, providerClass)) ?: IntArray(0)
+            } catch (_: Throwable) {
+                IntArray(0)
+            }
+            val geometries = ids.map { id ->
+                val opts = try { appWidgetManager?.getAppWidgetOptions(id) } catch (_: Throwable) { null }
+                WidgetArtworkResolver.resolveGeometry(appCtx, spec, opts, widgetCfg)
+            }.ifEmpty {
+                listOf(WidgetArtworkResolver.resolveGeometry(appCtx, spec, null, widgetCfg))
+            }
+
+            val decodeJob = prepareWidgetStateForReceiver(appCtx, geometries)
+            if (appWidgetManager != null) {
                 for (id in ids) {
                     updateAppWidgetForSpec(appCtx, appWidgetManager, id, spec)
                 }
-            } catch (_: Throwable) {
             }
-            if (decodeJobKey != null) {
-                scheduleArtworkDecode(appCtx, decodeJobKey) {
-                    try {
-                        pendingResult?.finish()
-                    } catch (_: Throwable) {
-                    }
+            if (decodeJob != null) {
+                scheduleArtworkDecode(appCtx, decodeJob) {
+                    finishPending(pendingResult)
                 }
             } else {
-                try {
-                    pendingResult?.finish()
-                } catch (_: Throwable) {
-                }
+                finishPending(pendingResult)
             }
+        }
+
+        private fun finishPending(pendingResult: BroadcastReceiver.PendingResult?) {
+            try {
+                pendingResult?.finish()
+            } catch (_: Throwable) {
+            }
+        }
+
+        private fun loadMaterialYouConfigIfActive(context: Context): MaterialYouConfig? {
+            val isMaterialYou = try {
+                EnginePreferencesStore(context).loadSettings().themeMode == AppThemeMode.MATERIAL_YOU
+            } catch (_: Throwable) {
+                false
+            }
+            return if (isMaterialYou) {
+                try { MaterialYouRepository.loadActiveConfigSnapshot(context) } catch (_: Throwable) { null }
+            } else {
+                null
+            }
+        }
+
+        private fun collectActiveGeometries(
+            context: Context,
+            myConfig: MaterialYouConfig?
+        ): List<WidgetArtworkGeometry> {
+            val geometries = mutableListOf<WidgetArtworkGeometry>()
+            try {
+                val mgr = AppWidgetManager.getInstance(context)
+                for (spec in WIDGET_VARIANTS) {
+                    val widgetCfg = myConfig?.widgets?.forKind(spec.kind)
+                    val ids = mgr.getAppWidgetIds(ComponentName(context, spec.providerClass))
+                    for (id in ids) {
+                        val opts = try { mgr.getAppWidgetOptions(id) } catch (_: Throwable) { null }
+                        geometries += WidgetArtworkResolver.resolveGeometry(context, spec, opts, widgetCfg)
+                    }
+                }
+            } catch (_: Throwable) {
+            }
+            if (geometries.isEmpty()) {
+                val studioSpec = WIDGET_VARIANTS.first { it.kind == AurisWidgetKind.STUDIO }
+                val glassSpec = WIDGET_VARIANTS.first { it.kind == AurisWidgetKind.GLASS }
+                geometries += WidgetArtworkResolver.resolveGeometry(
+                    context,
+                    studioSpec,
+                    null,
+                    myConfig?.widgets?.forKind(AurisWidgetKind.STUDIO)
+                )
+                geometries += WidgetArtworkResolver.resolveGeometry(
+                    context,
+                    glassSpec,
+                    null,
+                    myConfig?.widgets?.forKind(AurisWidgetKind.GLASS)
+                )
+            }
+            return geometries.distinctBy { "${it.targetResolutionPx}|${it.styleSignature}" }
         }
 
         private fun computeArtKey(
@@ -364,6 +457,52 @@ class AurisMusicWidgetProvider : AppWidgetProvider() {
             }
         }
 
+        private fun buildDecodeRequestIfNeededLocked(
+            appCtx: Context,
+            geometries: List<WidgetArtworkGeometry>,
+            forceWhenMissingTier: Boolean = false
+        ): ArtDecodeRequest? {
+            val targetKey = currentTargetArtKey
+            if (targetKey.isEmpty()) return null
+
+            val effectiveGeoms = geometries.ifEmpty {
+                collectActiveGeometries(appCtx, loadMaterialYouConfigIfActive(appCtx))
+            }
+            val missingGeoms = effectiveGeoms.filter { geom ->
+                val tk = tierCacheKey(targetKey, geom)
+                !resolvedArtworkTiers.containsKey(tk) && !pendingTierKeys.contains(tk)
+            }
+
+            val needsPrimary = (lastDecodedArtKey != targetKey ||
+                lastArtworkBitmap == null ||
+                lastArtworkBitmap?.isRecycled == true ||
+                lastHdArtworkUri == null) && pendingDecodeArtKey != targetKey
+
+            if (!needsPrimary && (!forceWhenMissingTier || missingGeoms.isEmpty())) {
+                if (missingGeoms.isEmpty()) return null
+            }
+            if (missingGeoms.isEmpty() && !needsPrimary) return null
+
+            val geomsToSchedule = missingGeoms.ifEmpty { effectiveGeoms }
+            pendingDecodeArtKey = targetKey
+            geomsToSchedule.forEach { pendingTierKeys.add(tierCacheKey(targetKey, it)) }
+
+            val req = ArtDecodeRequest(
+                artKey = targetKey,
+                title = lastTrackTitle,
+                artist = lastTrackArtist,
+                album = lastTrackAlbum,
+                artworkDrawable = lastArtworkDrawable,
+                artworkUri = lastArtworkUri,
+                trackUri = lastTrackUri,
+                trackFilePath = lastTrackFilePath,
+                trackSignatureHash = lastTrackSignatureHash,
+                geometries = geomsToSchedule
+            )
+            pendingDecodeRequest = req
+            return req
+        }
+
         private fun applyStateAndPrepareArtworkLocked(
             context: Context,
             title: String?,
@@ -378,7 +517,8 @@ class AurisMusicWidgetProvider : AppWidgetProvider() {
             positionMs: Long,
             durationMs: Long,
             isShuffle: Boolean,
-            repeatMode: PlaybackRepeatMode
+            repeatMode: PlaybackRepeatMode,
+            geometries: List<WidgetArtworkGeometry>
         ): ArtDecodeRequest? {
             hasHydratedFromPrefs = true
             lastTrackTitle = title?.takeIf { it.isNotBlank() } ?: IDLE_TITLE
@@ -411,9 +551,12 @@ class AurisMusicWidgetProvider : AppWidgetProvider() {
             currentTargetArtKey = newArtKey
 
             if (newArtKey != prevTargetKey || newArtKey != lastDecodedArtKey) {
-                // Immediately drop stale bitmap & URI from previous track so it never flashes or persists
+                // Immediately drop stale bitmap, URI, and adaptive tiers from previous track
                 lastArtworkBitmap = null
                 lastHdArtworkUri = null
+                lastAdaptiveResolutionPx = 0
+                resolvedArtworkTiers.clear()
+                pendingTierKeys.clear()
             }
 
             persistStateLocked(context)
@@ -425,17 +568,26 @@ class AurisMusicWidgetProvider : AppWidgetProvider() {
                 return null
             }
 
+            val missingGeoms = geometries.filter { geom ->
+                val tk = tierCacheKey(newArtKey, geom)
+                !resolvedArtworkTiers.containsKey(tk) && !pendingTierKeys.contains(tk)
+            }
             val cachedValid = lastDecodedArtKey == newArtKey &&
-                lastArtworkBitmap?.let { !it.isRecycled && it.width > 0 && it.height > 0 } == true
-            if (cachedValid || (lastDecodedArtKey == newArtKey && lastArtworkBitmap == null && pendingDecodeArtKey != newArtKey)) {
+                lastArtworkBitmap?.let { !it.isRecycled && it.width > 0 && it.height > 0 } == true &&
+                missingGeoms.isEmpty()
+
+            if (cachedValid || (lastDecodedArtKey == newArtKey && lastArtworkBitmap == null && pendingDecodeArtKey != newArtKey && missingGeoms.isEmpty())) {
                 return null
             }
 
-            if (pendingDecodeArtKey == newArtKey) {
+            if (pendingDecodeArtKey == newArtKey && missingGeoms.isEmpty()) {
                 return null
             }
 
+            val geomsToSchedule = missingGeoms.ifEmpty { geometries }
             pendingDecodeArtKey = newArtKey
+            geomsToSchedule.forEach { pendingTierKeys.add(tierCacheKey(newArtKey, it)) }
+
             val req = ArtDecodeRequest(
                 artKey = newArtKey,
                 title = lastTrackTitle,
@@ -445,13 +597,17 @@ class AurisMusicWidgetProvider : AppWidgetProvider() {
                 artworkUri = artworkUri,
                 trackUri = trackUri,
                 trackFilePath = trackFilePath,
-                trackSignatureHash = trackSignatureHash
+                trackSignatureHash = trackSignatureHash,
+                geometries = geomsToSchedule
             )
             pendingDecodeRequest = req
             return req
         }
 
-        private fun prepareWidgetStateForReceiver(context: Context): ArtDecodeRequest? {
+        private fun prepareWidgetStateForReceiver(
+            context: Context,
+            geometries: List<WidgetArtworkGeometry>
+        ): ArtDecodeRequest? {
             return synchronized(stateLock) {
                 hydrateFromPrefsIfNeededLocked(context)
                 val engine = AudioEngineHolder.instance
@@ -473,31 +629,16 @@ class AurisMusicWidgetProvider : AppWidgetProvider() {
                         positionMs = pos,
                         durationMs = dur,
                         isShuffle = engine.isShuffle.value,
-                        repeatMode = engine.repeatMode.value
+                        repeatMode = engine.repeatMode.value,
+                        geometries = geometries
                     )
                 }
 
-                // Engine is inactive (e.g. cold boot / process restart): decode persisted artwork if needed
-                val targetKey = currentTargetArtKey
-                val needsDecode = targetKey.isNotEmpty() &&
-                    (lastDecodedArtKey != targetKey || lastArtworkBitmap == null || lastArtworkBitmap?.isRecycled == true) &&
-                    pendingDecodeArtKey != targetKey
-                if (needsDecode) {
-                    pendingDecodeArtKey = targetKey
-                    ArtDecodeRequest(
-                        artKey = targetKey,
-                        title = lastTrackTitle,
-                        artist = lastTrackArtist,
-                        album = lastTrackAlbum,
-                        artworkDrawable = lastArtworkDrawable,
-                        artworkUri = lastArtworkUri,
-                        trackUri = lastTrackUri,
-                        trackFilePath = lastTrackFilePath,
-                        trackSignatureHash = lastTrackSignatureHash
-                    ).also { pendingDecodeRequest = it }
-                } else {
-                    null
-                }
+                buildDecodeRequestIfNeededLocked(
+                    appCtx = context,
+                    geometries = geometries,
+                    forceWhenMissingTier = true
+                )
             }
         }
 
@@ -533,31 +674,58 @@ class AurisMusicWidgetProvider : AppWidgetProvider() {
                         null
                     }
 
-                    val decoded = downsampleWidgetBitmapSafe(
-                        context = appCtx,
-                        artworkUri = request.artworkUri,
-                        artworkDrawable = request.artworkDrawable,
-                        trackFallback = trackFallback
-                    )
+                    val targetGeoms = request.geometries.ifEmpty {
+                        collectActiveGeometries(appCtx, loadMaterialYouConfigIfActive(appCtx))
+                    }
 
-                    val hdUri = generate1080pArtworkFileUri(
-                        context = appCtx,
-                        artKey = request.artKey,
-                        artworkUri = request.artworkUri,
-                        artworkDrawable = request.artworkDrawable,
-                        trackFallback = trackFallback
-                    )
+                    val newlyResolved = LinkedHashMap<String, ResolvedWidgetArtwork>()
+                    var primaryResolved: ResolvedWidgetArtwork? = null
+
+                    for (geom in targetGeoms) {
+                        val tk = tierCacheKey(request.artKey, geom)
+                        val rendered = WidgetArtworkResolver.renderAdaptiveArtwork(
+                            context = appCtx,
+                            artKey = request.artKey,
+                            artworkUri = request.artworkUri,
+                            artworkDrawable = request.artworkDrawable,
+                            trackFallback = trackFallback,
+                            geometry = geom
+                        )
+                        if (rendered != null) {
+                            newlyResolved[tk] = rendered
+                            if (primaryResolved == null ||
+                                rendered.actualWidthPx > primaryResolved.actualWidthPx
+                            ) {
+                                primaryResolved = rendered
+                            }
+                        }
+                    }
 
                     var shouldPush = false
                     synchronized(stateLock) {
+                        targetGeoms.forEach { pendingTierKeys.remove(tierCacheKey(request.artKey, it)) }
                         if (pendingDecodeArtKey == request.artKey) {
                             pendingDecodeArtKey = ""
                         }
                         if (currentTargetArtKey == request.artKey) {
                             lastDecodedArtKey = request.artKey
-                            lastArtworkBitmap = decoded
-                            lastHdArtworkUri = hdUri
-                            shouldPush = true
+                            newlyResolved.forEach { (k, v) -> resolvedArtworkTiers[k] = v }
+                            if (primaryResolved != null) {
+                                lastArtworkBitmap = primaryResolved.inlineBitmap ?: lastArtworkBitmap
+                                lastHdArtworkUri = primaryResolved.uri ?: lastHdArtworkUri
+                                lastAdaptiveResolutionPx = maxOf(
+                                    lastAdaptiveResolutionPx,
+                                    primaryResolved.actualWidthPx
+                                )
+                            }
+                            shouldPush = newlyResolved.isNotEmpty()
+                        } else {
+                            newlyResolved.values.forEach { res ->
+                                val bmp = res.inlineBitmap
+                                if (bmp != null && !bmp.isRecycled) {
+                                    try { bmp.recycle() } catch (_: Throwable) {}
+                                }
+                            }
                         }
                     }
                     if (shouldPush) {
@@ -565,6 +733,7 @@ class AurisMusicWidgetProvider : AppWidgetProvider() {
                     }
                 } catch (_: Throwable) {
                     synchronized(stateLock) {
+                        request.geometries.forEach { pendingTierKeys.remove(tierCacheKey(request.artKey, it)) }
                         if (pendingDecodeArtKey == request.artKey) {
                             pendingDecodeArtKey = ""
                         }
@@ -572,103 +741,6 @@ class AurisMusicWidgetProvider : AppWidgetProvider() {
                 } finally {
                     onFinished?.invoke()
                 }
-            }
-        }
-
-        private fun generate1080pArtworkFileUri(
-            context: Context,
-            artKey: String,
-            artworkUri: String?,
-            artworkDrawable: String?,
-            trackFallback: Track?
-        ): Uri? {
-            return try {
-                val hdBitmapRaw = if (!artworkUri.isNullOrBlank() || trackFallback != null) {
-                    ArtworkManager.loadSampledBitmapBlocking(
-                        context = context,
-                        source = artworkUri,
-                        targetWidth = STUDIO_HD_ARTWORK_PX,
-                        targetHeight = STUDIO_HD_ARTWORK_PX,
-                        trackFallback = trackFallback
-                    )
-                } else {
-                    null
-                } ?: decodeBoundedDrawableBitmap(
-                    context = context,
-                    artworkDrawable = artworkDrawable,
-                    maxPx = STUDIO_HD_ARTWORK_PX,
-                    config = Bitmap.Config.ARGB_8888
-                ) ?: return null
-
-                val cameFromCache = !artworkUri.isNullOrBlank() || trackFallback != null
-                val squareScaled = scaleSquareTo1080IfNeeded(hdBitmapRaw)
-                val isNewScaled = squareScaled !== hdBitmapRaw
-
-                val dir = File(context.filesDir, WIDGET_ART_DIR).apply { mkdirs() }
-                val safeHash = artKey.hashCode().toUInt().toString(16)
-                val targetFile = File(dir, "cover_$safeHash.jpg")
-
-                // Delete stale cover files so storage stays tiny
-                dir.listFiles()?.forEach { f ->
-                    if (f.name != targetFile.name && f.name.startsWith("cover_")) {
-                        try { f.delete() } catch (_: Throwable) {}
-                    }
-                }
-
-                FileOutputStream(targetFile).use { out ->
-                    squareScaled.compress(Bitmap.CompressFormat.JPEG, 94, out)
-                }
-                if (isNewScaled || !cameFromCache) {
-                    try {
-                        if (!squareScaled.isRecycled) squareScaled.recycle()
-                    } catch (_: Throwable) {}
-                }
-
-                val contentUri = FileProvider.getUriForFile(
-                    context,
-                    "${context.packageName}.fileprovider",
-                    targetFile
-                )
-                grantLauncherReadPermission(context, contentUri)
-                contentUri
-            } catch (_: Throwable) {
-                null
-            }
-        }
-
-        private fun scaleSquareTo1080IfNeeded(src: Bitmap): Bitmap {
-            val w = src.width.coerceAtLeast(1)
-            val h = src.height.coerceAtLeast(1)
-            if (w == STUDIO_HD_ARTWORK_PX && h == STUDIO_HD_ARTWORK_PX) return src
-            val ratio = minOf(
-                STUDIO_HD_ARTWORK_PX.toFloat() / w,
-                STUDIO_HD_ARTWORK_PX.toFloat() / h
-            )
-            // Preserve aspect ratio cleanly while capping max dimension at 1080px,
-            // or upscale low-res embedded art cleanly with bilinear filtering up to 1080px
-            val dstW = (w * ratio).toInt().coerceIn(1, STUDIO_HD_ARTWORK_PX)
-            val dstH = (h * ratio).toInt().coerceIn(1, STUDIO_HD_ARTWORK_PX)
-            return Bitmap.createScaledBitmap(src, dstW, dstH, true)
-        }
-
-        private fun grantLauncherReadPermission(context: Context, uri: Uri) {
-            try {
-                val homeIntent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME)
-                val resolved = context.packageManager.queryIntentActivities(homeIntent, 0)
-                val packages = LinkedHashSet<String>()
-                for (info in resolved) {
-                    val pkg = info.activityInfo?.packageName
-                    if (!pkg.isNullOrBlank()) packages.add(pkg)
-                }
-                packages.add("com.android.systemui")
-                packages.add("com.google.android.apps.nexuslauncher")
-                for (pkg in packages) {
-                    try {
-                        context.grantUriPermission(pkg, uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                    } catch (_: Throwable) {
-                    }
-                }
-            } catch (_: Throwable) {
             }
         }
 
@@ -718,6 +790,9 @@ class AurisMusicWidgetProvider : AppWidgetProvider() {
             trackSignatureHash: String? = null
         ) {
             val appCtx = context.applicationContext ?: context
+            val myConfig = loadMaterialYouConfigIfActive(appCtx)
+            val activeGeometries = collectActiveGeometries(appCtx, myConfig)
+
             val decodeRequest = synchronized(stateLock) {
                 applyStateAndPrepareArtworkLocked(
                     context = appCtx,
@@ -733,7 +808,8 @@ class AurisMusicWidgetProvider : AppWidgetProvider() {
                     positionMs = positionMs,
                     durationMs = durationMs,
                     isShuffle = isShuffle,
-                    repeatMode = repeatMode
+                    repeatMode = repeatMode,
+                    geometries = activeGeometries
                 )
             }
 
@@ -752,9 +828,21 @@ class AurisMusicWidgetProvider : AppWidgetProvider() {
             context: Context,
             appWidgetManager: AppWidgetManager,
             appWidgetId: Int,
-            spec: WidgetVariantSpec
+            spec: WidgetVariantSpec,
+            explicitOptions: Bundle? = null
         ) {
             val views = RemoteViews(context.packageName, spec.layoutResId)
+
+            val myConfig = loadMaterialYouConfigIfActive(context)
+            val isMaterialYou = myConfig != null
+            val widgetCfg: SingleWidgetConfig? = myConfig?.widgets?.forKind(spec.kind)
+
+            val options = explicitOptions ?: try {
+                appWidgetManager.getAppWidgetOptions(appWidgetId)
+            } catch (_: Throwable) {
+                null
+            }
+            val geometry = WidgetArtworkResolver.resolveGeometry(context, spec, options, widgetCfg)
 
             val title: String
             val artist: String
@@ -764,8 +852,10 @@ class AurisMusicWidgetProvider : AppWidgetProvider() {
             val isShuffle: Boolean
             val repeatMode: PlaybackRepeatMode
             val artBitmap: Bitmap?
-            val hdArtUri: Uri?
+            val adaptiveUri: Uri?
             val artRes: Int
+
+            var missingTierDecodeRequest: ArtDecodeRequest? = null
 
             synchronized(stateLock) {
                 hydrateFromPrefsIfNeededLocked(context)
@@ -776,23 +866,48 @@ class AurisMusicWidgetProvider : AppWidgetProvider() {
                 isPlaying = lastIsPlaying
                 isShuffle = lastIsShuffle
                 repeatMode = lastRepeatMode
-                val bmp = lastArtworkBitmap
-                artBitmap = if (bmp != null && !bmp.isRecycled && bmp.width > 0 && bmp.height > 0) bmp else null
-                hdArtUri = lastHdArtworkUri
                 artRes = lastArtworkRes
+
+                val artKey = currentTargetArtKey
+                val exactTier = if (artKey.isNotEmpty()) {
+                    resolvedArtworkTiers[tierCacheKey(artKey, geometry)]
+                } else {
+                    null
+                }
+                val fallbackTier = if (exactTier == null && artKey.isNotEmpty()) {
+                    resolvedArtworkTiers.values.firstOrNull {
+                        it.geometry.kind == spec.kind
+                    } ?: resolvedArtworkTiers.values.firstOrNull()
+                } else {
+                    null
+                }
+                val chosenTier = exactTier ?: fallbackTier
+
+                val candidateBmp = chosenTier?.inlineBitmap ?: lastArtworkBitmap
+                artBitmap = if (candidateBmp != null && !candidateBmp.isRecycled &&
+                    candidateBmp.width > 0 && candidateBmp.height > 0
+                ) {
+                    candidateBmp
+                } else {
+                    null
+                }
+                adaptiveUri = chosenTier?.uri ?: lastHdArtworkUri
+
+                if (exactTier == null && artKey.isNotEmpty()) {
+                    val tk = tierCacheKey(artKey, geometry)
+                    if (!pendingTierKeys.contains(tk)) {
+                        missingTierDecodeRequest = buildDecodeRequestIfNeededLocked(
+                            appCtx = context,
+                            geometries = listOf(geometry),
+                            forceWhenMissingTier = true
+                        )
+                    }
+                }
             }
 
-            val isMaterialYou = try {
-                EnginePreferencesStore(context).loadSettings().themeMode == AppThemeMode.MATERIAL_YOU
-            } catch (_: Throwable) {
-                false
+            if (missingTierDecodeRequest != null) {
+                scheduleArtworkDecode(context, missingTierDecodeRequest!!)
             }
-            val myConfig: MaterialYouConfig? = if (isMaterialYou) {
-                try { MaterialYouRepository.loadActiveConfigSnapshot(context) } catch (_: Throwable) { null }
-            } else {
-                null
-            }
-            val widgetCfg: SingleWidgetConfig? = myConfig?.widgets?.forKind(spec.kind)
 
             views.setTextViewText(R.id.widget_track_title, title)
             views.setTextViewText(R.id.widget_track_artist, artist)
@@ -897,6 +1012,29 @@ class AurisMusicWidgetProvider : AppWidgetProvider() {
                 }
             }
 
+            // Apply adaptive dynamic 1:1 artwork dimensions & rounded corners cleanly (no overlap!)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && spec.kind != AurisWidgetKind.COVER) {
+                try {
+                    views.setViewLayoutWidth(
+                        R.id.widget_album_art_frame,
+                        geometry.artSideDp,
+                        TypedValue.COMPLEX_UNIT_DIP
+                    )
+                    views.setViewLayoutHeight(
+                        R.id.widget_album_art_frame,
+                        geometry.artSideDp,
+                        TypedValue.COMPLEX_UNIT_DIP
+                    )
+                    val radiusDp = if (geometry.isCircle) geometry.artSideDp / 2f else geometry.cornerRadiusDp
+                    views.setViewOutlinePreferredRadius(
+                        R.id.widget_album_art_frame,
+                        radiusDp,
+                        TypedValue.COMPLEX_UNIT_DIP
+                    )
+                } catch (_: Throwable) {
+                }
+            }
+
             views.setImageViewResource(
                 R.id.widget_btn_play_pause,
                 if (isPlaying) R.drawable.ic_widget_pause else R.drawable.ic_widget_play
@@ -959,9 +1097,11 @@ class AurisMusicWidgetProvider : AppWidgetProvider() {
                 )
             }
 
-            val preferHdUri = widgetCfg?.hd1080pArtwork ?: (spec.kind == AurisWidgetKind.STUDIO || spec.kind == AurisWidgetKind.COVER)
-            if (preferHdUri && hdArtUri != null) {
-                views.setImageViewUri(R.id.widget_album_art, hdArtUri)
+            val useUriForAdaptiveDetail = adaptiveUri != null &&
+                ((widgetCfg?.hd1080pArtwork ?: true) ||
+                    geometry.targetResolutionPx > WidgetArtworkResolver.WIDGET_FALLBACK_MAX_PX)
+            if (useUriForAdaptiveDetail && adaptiveUri != null) {
+                views.setImageViewUri(R.id.widget_album_art, adaptiveUri)
             } else if (artBitmap != null) {
                 views.setImageViewBitmap(R.id.widget_album_art, artBitmap)
             } else {
@@ -1051,103 +1191,15 @@ class AurisMusicWidgetProvider : AppWidgetProvider() {
             }
         }
 
-        private fun downsampleWidgetBitmapSafe(
+        @VisibleForTesting
+        internal fun resolveGeometryForKindForTest(
             context: Context,
-            artworkUri: String?,
-            artworkDrawable: String?,
-            trackFallback: Track?
-        ): Bitmap? {
-            return try {
-                // Never recycle a Bitmap returned from ArtworkManager.loadSampledBitmapBlocking because it may live in ArtworkManager.memoryCache
-                val decodedFromManager = if (!artworkUri.isNullOrBlank() || trackFallback != null) {
-                    ArtworkManager.loadSampledBitmapBlocking(
-                        context = context,
-                        source = artworkUri,
-                        targetWidth = WIDGET_MAX_ARTWORK_PX,
-                        targetHeight = WIDGET_MAX_ARTWORK_PX,
-                        trackFallback = trackFallback
-                    )
-                } else {
-                    null
-                }
-
-                val candidate = decodedFromManager ?: decodeBoundedDrawableBitmap(context, artworkDrawable) ?: return null
-                val cameFromCache = decodedFromManager === candidate
-
-                var ownScaledBitmap: Bitmap? = null
-                val sized = if (candidate.width > WIDGET_MAX_ARTWORK_PX || candidate.height > WIDGET_MAX_ARTWORK_PX) {
-                    val ratio = minOf(
-                        WIDGET_MAX_ARTWORK_PX.toFloat() / candidate.width.coerceAtLeast(1),
-                        WIDGET_MAX_ARTWORK_PX.toFloat() / candidate.height.coerceAtLeast(1)
-                    )
-                    val w = (candidate.width * ratio).toInt().coerceIn(1, WIDGET_MAX_ARTWORK_PX)
-                    val h = (candidate.height * ratio).toInt().coerceIn(1, WIDGET_MAX_ARTWORK_PX)
-                    val s = Bitmap.createScaledBitmap(candidate, w, h, true)
-                    if (s !== candidate) {
-                        ownScaledBitmap = s
-                        if (!cameFromCache) {
-                            candidate.recycle()
-                        }
-                    }
-                    s
-                } else {
-                    candidate
-                }
-
-                val compact = if (sized.config != Bitmap.Config.RGB_565) {
-                    val converted = sized.copy(Bitmap.Config.RGB_565, false)
-                    if (converted != null) {
-                        if (converted !== sized && (ownScaledBitmap === sized || !cameFromCache)) {
-                            sized.recycle()
-                        }
-                        converted
-                    } else {
-                        sized
-                    }
-                } else {
-                    sized
-                }
-
-                if (compact.allocationByteCount > WIDGET_MAX_IPC_BYTES) {
-                    if (!cameFromCache || compact !== decodedFromManager) {
-                        compact.recycle()
-                    }
-                    null
-                } else {
-                    compact
-                }
-            } catch (_: Throwable) {
-                null
-            }
-        }
-
-        private fun decodeBoundedDrawableBitmap(
-            context: Context,
-            artworkDrawable: String?,
-            maxPx: Int = WIDGET_MAX_ARTWORK_PX,
-            config: Bitmap.Config = Bitmap.Config.RGB_565
-        ): Bitmap? {
-            if (artworkDrawable.isNullOrBlank()) return null
-            val resId = context.resources.getIdentifier(artworkDrawable, "drawable", context.packageName)
-            if (resId == 0) return null
-            return try {
-                val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-                BitmapFactory.decodeResource(context.resources, resId, bounds)
-                var sample = 1
-                while ((bounds.outWidth / (sample * 2)) >= maxPx &&
-                    (bounds.outHeight / (sample * 2)) >= maxPx
-                ) {
-                    sample *= 2
-                }
-                val opts = BitmapFactory.Options().apply {
-                    inSampleSize = sample
-                    inPreferredConfig = config
-                }
-                val bmp = BitmapFactory.decodeResource(context.resources, resId, opts)
-                if (ArtworkManager.validateBitmap(bmp)) bmp else null
-            } catch (_: Throwable) {
-                null
-            }
+            kind: AurisWidgetKind,
+            options: Bundle? = null,
+            cfg: SingleWidgetConfig? = null
+        ): WidgetArtworkGeometry {
+            val spec = WIDGET_VARIANTS.first { it.kind == kind }
+            return WidgetArtworkResolver.resolveGeometry(context, spec, options, cfg)
         }
 
         @VisibleForTesting
@@ -1169,6 +1221,7 @@ class AurisMusicWidgetProvider : AppWidgetProvider() {
                 lastArtworkRes = R.drawable.auris_splash_logo
                 lastArtworkBitmap = null
                 lastHdArtworkUri = null
+                lastAdaptiveResolutionPx = 0
                 lastProgressPct = 0
                 lastIsShuffle = false
                 lastRepeatMode = PlaybackRepeatMode.REPEAT_OFF
@@ -1181,6 +1234,8 @@ class AurisMusicWidgetProvider : AppWidgetProvider() {
                 lastDecodedArtKey = ""
                 pendingDecodeArtKey = ""
                 pendingDecodeRequest = null
+                resolvedArtworkTiers.clear()
+                pendingTierKeys.clear()
             }
         }
 
@@ -1189,6 +1244,9 @@ class AurisMusicWidgetProvider : AppWidgetProvider() {
 
         @VisibleForTesting
         fun getLastHdArtworkUriForTest(): Uri? = synchronized(stateLock) { lastHdArtworkUri }
+
+        @VisibleForTesting
+        fun getLastAdaptiveResolutionPxForTest(): Int = synchronized(stateLock) { lastAdaptiveResolutionPx }
 
         @VisibleForTesting
         fun getLastTrackTitleForTest(): String = synchronized(stateLock) { lastTrackTitle }
