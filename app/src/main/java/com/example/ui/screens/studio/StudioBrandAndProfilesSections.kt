@@ -243,8 +243,8 @@ fun StudioWidgetsSection(
         )
 
         StudioToggleRow(
-            title = "Adaptive High-Detail Cover Art",
-            subtitle = "Scales artwork resolution to match widget size & display density without upscaling",
+            title = "Adaptive True-Color Cover Art",
+            subtitle = "Adapts 32-bit uncompressed artwork resolution to widget size without upscaling",
             checked = wCfg.hd1080pArtwork,
             onCheckedChange = { checked ->
                 onChange(config.updateKind(selectedKind) { it.copy(hd1080pArtwork = checked) })

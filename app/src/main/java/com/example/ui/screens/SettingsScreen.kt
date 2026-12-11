@@ -101,6 +101,8 @@ import com.example.audio.engine.ShakeSensitivity
 import com.example.audio.engine.SignalPathInfo
 import com.example.audio.engine.StreamLockdownStatus
 import com.example.audio.engine.TransferEngineMode
+import com.example.audio.usb.GenericDriverConnectionStatus
+import com.example.audio.usb.GenericDriverDiagnostics
 import com.example.data.art.RawArtworkCapabilityReport
 import com.example.ui.components.aurisGlassPanel
 import com.example.ui.theme.AurisColors
@@ -132,6 +134,9 @@ fun SettingsScreen(
     isUsbAudioConnected: Boolean = false,
     usbDeviceName: String? = null,
     usbBitPerfectStatusLabel: String = "USB DISCONNECTED",
+    genericDriverDiagnostics: GenericDriverDiagnostics = GenericDriverDiagnostics(),
+    onRequestUsbGenericPermission: () -> Unit = {},
+    onToggleGenericUsbHardwareVolume: (Boolean) -> Unit = {},
     onOpenUsbAudioSheet: () -> Unit = {},
     activeRouteSummary: String = "Inspect Hardware, HAL, USB, BT & Bypass Audit",
     onOpenDeviceCapabilities: () -> Unit = {},
@@ -630,7 +635,7 @@ fun SettingsScreen(
             }
         }
 
-        // Section: Output Engine & Transfer Engine
+        // Section: 5 Audio Transports & Transfer Engine
         SettingsSection(
             title = "AUDIO TRANSPORT & TRANSFER ENGINE",
             resetLabel = "Reset Transfer",
@@ -639,7 +644,7 @@ fun SettingsScreen(
         ) {
             OutputEngineOption(
                 title = "AAudio MMAP Exclusive",
-                description = "Direct hardware DMA ring buffer. Completely bypasses Android AudioFlinger and mixer threads.",
+                description = "1. Direct hardware DMA ring buffer. Completely bypasses Android AudioFlinger and mixer threads.",
                 isSelected = settings.outputEngine == OutputEngineType.AAUDIO_MMAP_EXCLUSIVE,
                 badge = "RECOMMENDED",
                 onClick = { onOutputEngineChange(OutputEngineType.AAUDIO_MMAP_EXCLUSIVE) },
@@ -650,12 +655,207 @@ fun SettingsScreen(
 
             OutputEngineOption(
                 title = "AudioTrack Direct Offload",
-                description = "Native hardware offload with kernel power savings and sample rate switching.",
+                description = "2. Native hardware offload with kernel power savings and sample rate switching.",
                 isSelected = settings.outputEngine == OutputEngineType.AUDIOTRACK_DIRECT,
                 badge = "OFFLOAD",
                 onClick = { onOutputEngineChange(OutputEngineType.AUDIOTRACK_DIRECT) },
                 testTag = "engine_audiotrack"
             )
+
+            HorizontalDivider(color = palette.glassBorder)
+
+            OutputEngineOption(
+                title = "Bluetooth Connection",
+                description = if (isBluetoothActive) {
+                    "3. Active Bluetooth A2DP sink (${bluetoothDeviceName ?: "Connected"}). Tap to inspect negotiated codec (LDAC, aptX, AAC, SBC)."
+                } else {
+                    "3. Wireless Bluetooth A2DP transport, negotiated codec inspection, and auto-reconnect."
+                },
+                isSelected = settings.outputEngine == OutputEngineType.BLUETOOTH_A2DP || isBluetoothActive,
+                badge = if (isBluetoothActive) "BLUETOOTH" else "WIRELESS",
+                onClick = {
+                    onOutputEngineChange(OutputEngineType.BLUETOOTH_A2DP)
+                    onOpenBluetoothSheet()
+                },
+                testTag = "engine_bluetooth"
+            )
+
+            HorizontalDivider(color = palette.glassBorder)
+
+            OutputEngineOption(
+                title = "USB DAC Audio (Android 14+ Native)",
+                description = if (isUsbAudioConnected && settings.outputEngine != OutputEngineType.USB_GENERIC_LIBUSB) {
+                    "4. First-priority Android 14+ AudioMixerAttributes BIT_PERFECT on ${usbDeviceName ?: "External DAC"} ($usbBitPerfectStatusLabel). Tap to inspect."
+                } else {
+                    "4. First-priority Android 14+ native AudioMixerAttributes BIT_PERFECT transport for supported USB-C DACs. Tap to inspect."
+                },
+                isSelected = settings.outputEngine == OutputEngineType.USB_DAC_NATIVE,
+                badge = usbBitPerfectStatusLabel,
+                onClick = {
+                    onOutputEngineChange(OutputEngineType.USB_DAC_NATIVE)
+                    onOpenUsbAudioSheet()
+                },
+                testTag = "engine_usb_dac"
+            )
+
+            HorizontalDivider(color = palette.glassBorder)
+
+            val isGenericSelected = settings.outputEngine == OutputEngineType.USB_GENERIC_LIBUSB
+            val genericBadge = when {
+                genericDriverDiagnostics.status == GenericDriverConnectionStatus.STREAMING_BIT_PERFECT -> "LIVE BIT-PERFECT"
+                genericDriverDiagnostics.status == GenericDriverConnectionStatus.STREAMING_WITH_DSP -> "LIVE + DSP"
+                genericDriverDiagnostics.status == GenericDriverConnectionStatus.PERMISSION_REQUIRED ||
+                    genericDriverDiagnostics.status == GenericDriverConnectionStatus.PERMISSION_DENIED -> "PERMISSION"
+                genericDriverDiagnostics.status == GenericDriverConnectionStatus.OPEN_ERROR -> "USB ERROR"
+                genericDriverDiagnostics.isKtMicroChipDetected -> "KT02H20 • UAC"
+                genericDriverDiagnostics.isUsbDacAttached -> genericDriverDiagnostics.uacVersionLabel
+                else -> "LIBUSB 32/384K"
+            }
+            val genericDescription = when {
+                isGenericSelected && genericDriverDiagnostics.isUsbDacAttached ->
+                    "5. ${genericDriverDiagnostics.deviceName} (${genericDriverDiagnostics.vidPidFormatted}) — ${genericDriverDiagnostics.statusMessage}"
+                else ->
+                    "5. Userspace libusb UAC1/UAC2/UAC3 driver up to 32-bit / 384 kHz. Completely bypasses Android AudioMixer (ideal when phone lacks native USB bit-perfect or uses KT02H20)."
+            }
+            OutputEngineOption(
+                title = "Generic Driver (libusb Bit-Perfect)",
+                description = genericDescription,
+                isSelected = isGenericSelected,
+                badge = genericBadge,
+                onClick = { onOutputEngineChange(OutputEngineType.USB_GENERIC_LIBUSB) },
+                testTag = "engine_usb_generic_libusb"
+            )
+
+            if (isGenericSelected || genericDriverDiagnostics.isUsbDacAttached) {
+                val genericAccent = when (genericDriverDiagnostics.status) {
+                    GenericDriverConnectionStatus.STREAMING_BIT_PERFECT,
+                    GenericDriverConnectionStatus.READY -> palette.bitPerfectEmerald
+                    GenericDriverConnectionStatus.STREAMING_WITH_DSP -> palette.electricCyan
+                    GenericDriverConnectionStatus.PERMISSION_REQUIRED,
+                    GenericDriverConnectionStatus.PERMISSION_DENIED -> palette.tubeAmber
+                    GenericDriverConnectionStatus.OPEN_ERROR -> palette.errorRed
+                    GenericDriverConnectionStatus.NO_USB_DAC -> palette.textTertiary
+                }
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .aurisGlassPanel(
+                            shape = RoundedCornerShape(14.dp),
+                            tintColor = genericAccent,
+                            tintAlpha = if (palette.isDark) 0.14f else 0.12f,
+                            accentColor = genericAccent,
+                            borderColor = genericAccent.copy(alpha = 0.42f),
+                            borderWidth = 0.8.dp
+                        )
+                        .padding(12.dp)
+                ) {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = genericDriverDiagnostics.status.label,
+                                color = genericAccent,
+                                fontSize = 11.5.sp,
+                                fontWeight = FontWeight.Bold,
+                                fontFamily = PlusJakartaSans,
+                                modifier = Modifier.weight(1f)
+                            )
+                            if (genericDriverDiagnostics.isKtMicroChipDetected) {
+                                Box(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(100.dp))
+                                        .background(palette.electricCyan.copy(alpha = 0.18f))
+                                        .padding(horizontal = 8.dp, vertical = 2.dp)
+                                ) {
+                                    Text(
+                                        text = "KT02H20 Quirk",
+                                        color = palette.electricCyan,
+                                        fontSize = 9.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        fontFamily = PlusJakartaSans
+                                    )
+                                }
+                            }
+                        }
+
+                        Text(
+                            text = genericDriverDiagnostics.statusMessage,
+                            color = palette.textSecondary,
+                            fontSize = 11.sp,
+                            lineHeight = 15.sp,
+                            fontFamily = PlusJakartaSans
+                        )
+
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            if (genericDriverDiagnostics.isUsbDacAttached && !genericDriverDiagnostics.hasUsbPermission) {
+                                Box(
+                                    modifier = Modifier
+                                        .heightIn(min = 48.dp)
+                                        .aurisGlassPanel(
+                                            shape = RoundedCornerShape(12.dp),
+                                            tintColor = palette.tubeAmber,
+                                            tintAlpha = 0.22f,
+                                            accentColor = palette.tubeAmber,
+                                            borderColor = palette.tubeAmber.copy(alpha = 0.65f)
+                                        )
+                                        .clickable { onRequestUsbGenericPermission() }
+                                        .padding(horizontal = 12.dp, vertical = 8.dp)
+                                        .testTag("settings_grant_usb_permission"),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(
+                                        text = "Grant USB Permission",
+                                        color = palette.tubeAmber,
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        fontFamily = PlusJakartaSans
+                                    )
+                                }
+                            }
+
+                            Box(
+                                modifier = Modifier
+                                    .heightIn(min = 48.dp)
+                                    .aurisGlassPanel(
+                                        shape = RoundedCornerShape(12.dp),
+                                        tintColor = palette.electricCyan,
+                                        tintAlpha = 0.16f,
+                                        borderColor = palette.electricCyan.copy(alpha = 0.45f)
+                                    )
+                                    .clickable { onOpenUsbAudioSheet() }
+                                    .padding(horizontal = 12.dp, vertical = 8.dp)
+                                    .testTag("settings_open_usb_trace_button"),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = "Inspect UAC & Trace Log",
+                                    color = palette.electricCyan,
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    fontFamily = PlusJakartaSans
+                                )
+                            }
+                        }
+
+                        if (isGenericSelected) {
+                            HorizontalDivider(color = palette.glassBorder)
+                            SettingToggleRow(
+                                icon = Icons.AutoMirrored.Outlined.VolumeUp,
+                                title = "USB Feature Unit Hardware Volume",
+                                checked = settings.isGenericUsbHardwareVolumeEnabled,
+                                onCheckedChange = onToggleGenericUsbHardwareVolume,
+                                testTag = "toggle_generic_usb_hw_volume"
+                            )
+                        }
+                    }
+                }
+            }
 
             HorizontalDivider(color = palette.glassBorder)
 
@@ -742,32 +942,6 @@ fun SettingsScreen(
                     }
                 }
             }
-
-            HorizontalDivider(color = palette.glassBorder)
-
-            OutputEngineOption(
-                title = "Bluetooth Connection",
-                description = if (isBluetoothActive) "Active Bluetooth A2DP audio sink (${bluetoothDeviceName ?: "Connected"}). Tap to configure." else "Manage Bluetooth devices, real negotiated codec (LDAC, aptX, AAC, SBC), and auto-reconnect.",
-                isSelected = isBluetoothActive,
-                badge = if (isBluetoothActive) "BLUETOOTH" else "WIRELESS",
-                onClick = onOpenBluetoothSheet,
-                testTag = "engine_bluetooth"
-            )
-
-            HorizontalDivider(color = palette.glassBorder)
-
-            OutputEngineOption(
-                title = "USB DAC Audio",
-                description = if (isUsbAudioConnected) {
-                    "Connected USB DAC (${usbDeviceName ?: "External DAC"}) • Status: $usbBitPerfectStatusLabel. Tap to inspect AudioMixerAttributes & caps."
-                } else {
-                    "Inspect external USB-C DAC capabilities, Android 14+ AudioMixerAttributes BIT_PERFECT status, and hardware volume."
-                },
-                isSelected = isUsbAudioConnected,
-                badge = usbBitPerfectStatusLabel,
-                onClick = onOpenUsbAudioSheet,
-                testTag = "engine_usb_dac"
-            )
         }
 
         // Section: Auris Stream Lockdown (Priority DND & Playback Protection)

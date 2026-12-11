@@ -9,6 +9,7 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.content.pm.ServiceInfo
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.media.AudioManager
@@ -18,6 +19,7 @@ import android.media.session.PlaybackState
 import android.os.Build
 import android.os.IBinder
 import android.os.PowerManager
+import android.os.SystemClock
 import android.util.Log
 import com.example.MainActivity
 import com.example.R
@@ -32,11 +34,14 @@ class AurisPlaybackService : Service() {
     private var mediaSession: MediaSession? = null
     private var wakeLock: PowerManager.WakeLock? = null
     private var becomingNoisyReceiver: BroadcastReceiver? = null
+    private var lastWakeLockAcquireMs: Long = 0L
+    @Volatile
+    private var isForegroundActive: Boolean = false
 
     override fun onCreate() {
         super.onCreate()
         activeServiceInstance = this
-        createNotificationChannel()
+        ensureNotificationChannel(this)
         setupWakeLock()
         applyWakeLockForState(currentLifecycleStateCache)
         setupBecomingNoisyReceiver()
@@ -52,10 +57,23 @@ class AurisPlaybackService : Service() {
             transportBadge = currentBadgeCache,
             lifecycleState = currentLifecycleStateCache
         )
+        startForegroundTyped(initialNotification)
+    }
+
+    private fun startForegroundTyped(notification: Notification) {
         try {
-            startForeground(NOTIFICATION_ID, initialNotification)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                startForeground(
+                    NOTIFICATION_ID,
+                    notification,
+                    ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK
+                )
+            } else {
+                startForeground(NOTIFICATION_ID, notification)
+            }
+            isForegroundActive = true
         } catch (e: Exception) {
-            Log.e("AurisPlaybackService", "Error starting foreground service in onCreate", e)
+            Log.e("AurisPlaybackService", "Error starting foreground service", e)
         }
     }
 
@@ -70,8 +88,13 @@ class AurisPlaybackService : Service() {
         becomingNoisyReceiver = object : BroadcastReceiver() {
             override fun onReceive(context: Context?, intent: Intent?) {
                 if (intent?.action == AudioManager.ACTION_AUDIO_BECOMING_NOISY) {
+                    val engine = AudioEngineHolder.instance
+                    if (engine?.shouldIgnoreBecomingNoisyBroadcast() == true) {
+                        Log.d("AurisPlaybackService", "Ignoring kernel-detach BECOMING_NOISY while Generic USB DAC remains attached")
+                        return
+                    }
                     Log.d("AurisPlaybackService", "Audio becoming noisy (headset unplugged / BT disconnected) -> Auto-pausing")
-                    AudioEngineHolder.instance?.pause()
+                    engine?.pause()
                 }
             }
         }
@@ -92,6 +115,7 @@ class AurisPlaybackService : Service() {
                 ACTION_STOP -> {
                     AudioEngineHolder.instance?.pause()
                     releaseWakeLock()
+                    isForegroundActive = false
                     stopForeground(STOP_FOREGROUND_REMOVE)
                     stopSelf()
                 }
@@ -109,9 +133,7 @@ class AurisPlaybackService : Service() {
             transportBadge = currentBadgeCache,
             lifecycleState = currentLifecycleStateCache
         )
-        try {
-            startForeground(NOTIFICATION_ID, notification)
-        } catch (_: Exception) {}
+        startForegroundTyped(notification)
 
         val shouldStaySticky = AudioEngineHolder.instance?.isPlaying?.value == true ||
             currentLifecycleStateCache.isWakeLockRequired
@@ -144,6 +166,7 @@ class AurisPlaybackService : Service() {
                 override fun onStop() {
                     AudioEngineHolder.instance?.pause()
                     releaseWakeLock()
+                    isForegroundActive = false
                     stopForeground(STOP_FOREGROUND_REMOVE)
                     stopSelf()
                 }
@@ -151,21 +174,6 @@ class AurisPlaybackService : Service() {
             isActive = true
         }
         activeMediaSession = mediaSession
-    }
-
-    private fun createNotificationChannel() {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            val name = "Auris Master Playback"
-            val descriptionText = "Auris Audiophile Media Playback and Notification Controls"
-            val importance = NotificationManager.IMPORTANCE_LOW
-            val channel = NotificationChannel(CHANNEL_ID, name, importance).apply {
-                description = descriptionText
-                setShowBadge(false)
-                lockscreenVisibility = Notification.VISIBILITY_PUBLIC
-            }
-            val notificationManager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-            notificationManager.createNotificationChannel(channel)
-        }
     }
 
     private fun applyWakeLockForState(state: PlaybackLifecycleState) {
@@ -178,8 +186,11 @@ class AurisPlaybackService : Service() {
 
     private fun acquireWakeLock() {
         try {
-            if (wakeLock?.isHeld == false) {
-                wakeLock?.acquire(6 * 3600 * 1000L) // Safe 6-hour max hold
+            val now = SystemClock.elapsedRealtime()
+            val held = wakeLock?.isHeld == true
+            if (!held || (now - lastWakeLockAcquireMs) > 30 * 60 * 1000L) {
+                wakeLock?.acquire(6 * 3600 * 1000L) // Safe 6-hour renewable hold
+                lastWakeLockAcquireMs = now
             }
         } catch (_: Exception) {}
     }
@@ -189,12 +200,14 @@ class AurisPlaybackService : Service() {
             if (wakeLock?.isHeld == true) {
                 wakeLock?.release()
             }
+            lastWakeLockAcquireMs = 0L
         } catch (_: Exception) {}
     }
 
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onDestroy() {
+        isForegroundActive = false
         if (activeServiceInstance === this) {
             activeServiceInstance = null
         }
@@ -232,6 +245,25 @@ class AurisPlaybackService : Service() {
         private var currentIsShuffleCache: Boolean = false
         private var currentRepeatModeCache: PlaybackRepeatMode = PlaybackRepeatMode.REPEAT_OFF
 
+        private fun ensureNotificationChannel(context: Context) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                val notificationManager =
+                    context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+                if (notificationManager.getNotificationChannel(CHANNEL_ID) == null) {
+                    val channel = NotificationChannel(
+                        CHANNEL_ID,
+                        "Auris Master Playback",
+                        NotificationManager.IMPORTANCE_LOW
+                    ).apply {
+                        description = "Auris Audiophile Media Playback and Notification Controls"
+                        setShowBadge(false)
+                        lockscreenVisibility = Notification.VISIBILITY_PUBLIC
+                    }
+                    notificationManager.createNotificationChannel(channel)
+                }
+            }
+        }
+
         fun updateNotification(
             context: Context,
             track: Track?,
@@ -243,6 +275,7 @@ class AurisPlaybackService : Service() {
             repeatMode: PlaybackRepeatMode = currentRepeatModeCache,
             lifecycleState: PlaybackLifecycleState = if (isPlaying) PlaybackLifecycleState.PLAYING else PlaybackLifecycleState.PAUSED
         ) {
+            ensureNotificationChannel(context)
             currentTrackCache = track
             currentIsPlayingCache = isPlaying
             currentPositionMsCache = positionMs
@@ -252,19 +285,23 @@ class AurisPlaybackService : Service() {
             currentIsShuffleCache = isShuffle
             currentRepeatModeCache = repeatMode
 
-            activeServiceInstance?.applyWakeLockForState(lifecycleState)
+            val svc = activeServiceInstance
+            svc?.applyWakeLockForState(lifecycleState)
 
             if (track == null) return
 
-            // Ensure service is running
-            val serviceIntent = Intent(context, AurisPlaybackService::class.java)
-            try {
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                    context.startForegroundService(serviceIntent)
-                } else {
-                    context.startService(serviceIntent)
-                }
-            } catch (_: Exception) {}
+            // Start the foreground service only when it is not already active in foreground;
+            // avoids background startForegroundService() calls during screen-off progress ticks.
+            if (svc == null || !svc.isForegroundActive) {
+                val serviceIntent = Intent(context, AurisPlaybackService::class.java)
+                try {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                        context.startForegroundService(serviceIntent)
+                    } else {
+                        context.startService(serviceIntent)
+                    }
+                } catch (_: Exception) {}
+            }
 
             val notification = buildNotification(
                 context = context,

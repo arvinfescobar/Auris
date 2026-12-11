@@ -9,7 +9,6 @@ import android.content.Context
 import android.content.Intent
 import android.content.res.Configuration
 import android.graphics.Bitmap
-import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.util.TypedValue
@@ -75,8 +74,16 @@ class AurisMusicWidgetProvider : AppWidgetProvider() {
 
     override fun onReceive(context: Context, intent: Intent) {
         super.onReceive(context, intent)
-        val pending = try { goAsync() } catch (_: Throwable) { null }
-        handleWidgetReceive(context, AurisMusicWidgetProvider::class.java, pending)
+        val action = intent.action
+        if (action != AppWidgetManager.ACTION_APPWIDGET_UPDATE &&
+            action != AppWidgetManager.ACTION_APPWIDGET_OPTIONS_CHANGED &&
+            action != AppWidgetManager.ACTION_APPWIDGET_DELETED &&
+            action != AppWidgetManager.ACTION_APPWIDGET_ENABLED &&
+            action != AppWidgetManager.ACTION_APPWIDGET_DISABLED
+        ) {
+            val pending = try { goAsync() } catch (_: Throwable) { null }
+            handleWidgetReceive(context, AurisMusicWidgetProvider::class.java, pending)
+        }
     }
 
     companion object {
@@ -175,7 +182,6 @@ class AurisMusicWidgetProvider : AppWidgetProvider() {
         @Volatile private var lastIsPlaying: Boolean = false
         @Volatile private var lastArtworkRes: Int = R.drawable.auris_splash_logo
         @Volatile private var lastArtworkBitmap: Bitmap? = null
-        @Volatile private var lastHdArtworkUri: Uri? = null
         @Volatile private var lastAdaptiveResolutionPx: Int = 0
         @Volatile private var lastProgressPct: Int = 0
         @Volatile private var lastIsShuffle: Boolean = false
@@ -475,8 +481,7 @@ class AurisMusicWidgetProvider : AppWidgetProvider() {
 
             val needsPrimary = (lastDecodedArtKey != targetKey ||
                 lastArtworkBitmap == null ||
-                lastArtworkBitmap?.isRecycled == true ||
-                lastHdArtworkUri == null) && pendingDecodeArtKey != targetKey
+                lastArtworkBitmap?.isRecycled == true) && pendingDecodeArtKey != targetKey
 
             if (!needsPrimary && (!forceWhenMissingTier || missingGeoms.isEmpty())) {
                 if (missingGeoms.isEmpty()) return null
@@ -551,9 +556,8 @@ class AurisMusicWidgetProvider : AppWidgetProvider() {
             currentTargetArtKey = newArtKey
 
             if (newArtKey != prevTargetKey || newArtKey != lastDecodedArtKey) {
-                // Immediately drop stale bitmap, URI, and adaptive tiers from previous track
+                // Immediately drop stale bitmap and adaptive tiers from previous track
                 lastArtworkBitmap = null
-                lastHdArtworkUri = null
                 lastAdaptiveResolutionPx = 0
                 resolvedArtworkTiers.clear()
                 pendingTierKeys.clear()
@@ -711,8 +715,7 @@ class AurisMusicWidgetProvider : AppWidgetProvider() {
                             lastDecodedArtKey = request.artKey
                             newlyResolved.forEach { (k, v) -> resolvedArtworkTiers[k] = v }
                             if (primaryResolved != null) {
-                                lastArtworkBitmap = primaryResolved.inlineBitmap ?: lastArtworkBitmap
-                                lastHdArtworkUri = primaryResolved.uri ?: lastHdArtworkUri
+                                lastArtworkBitmap = primaryResolved.inlineBitmap
                                 lastAdaptiveResolutionPx = maxOf(
                                     lastAdaptiveResolutionPx,
                                     primaryResolved.actualWidthPx
@@ -722,7 +725,7 @@ class AurisMusicWidgetProvider : AppWidgetProvider() {
                         } else {
                             newlyResolved.values.forEach { res ->
                                 val bmp = res.inlineBitmap
-                                if (bmp != null && !bmp.isRecycled) {
+                                if (!bmp.isRecycled) {
                                     try { bmp.recycle() } catch (_: Throwable) {}
                                 }
                             }
@@ -852,7 +855,6 @@ class AurisMusicWidgetProvider : AppWidgetProvider() {
             val isShuffle: Boolean
             val repeatMode: PlaybackRepeatMode
             val artBitmap: Bitmap?
-            val adaptiveUri: Uri?
             val artRes: Int
 
             var missingTierDecodeRequest: ArtDecodeRequest? = null
@@ -891,7 +893,6 @@ class AurisMusicWidgetProvider : AppWidgetProvider() {
                 } else {
                     null
                 }
-                adaptiveUri = chosenTier?.uri ?: lastHdArtworkUri
 
                 if (exactTier == null && artKey.isNotEmpty()) {
                     val tk = tierCacheKey(artKey, geometry)
@@ -1012,24 +1013,13 @@ class AurisMusicWidgetProvider : AppWidgetProvider() {
                 }
             }
 
-            // Apply adaptive dynamic 1:1 artwork dimensions & rounded corners cleanly (no overlap!)
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && spec.kind != AurisWidgetKind.COVER) {
+            // For circular artwork masks in Material You, clear rectangular frame background
+            if (spec.kind != AurisWidgetKind.COVER && geometry.isCircle) {
                 try {
-                    views.setViewLayoutWidth(
+                    views.setInt(
                         R.id.widget_album_art_frame,
-                        geometry.artSideDp,
-                        TypedValue.COMPLEX_UNIT_DIP
-                    )
-                    views.setViewLayoutHeight(
-                        R.id.widget_album_art_frame,
-                        geometry.artSideDp,
-                        TypedValue.COMPLEX_UNIT_DIP
-                    )
-                    val radiusDp = if (geometry.isCircle) geometry.artSideDp / 2f else geometry.cornerRadiusDp
-                    views.setViewOutlinePreferredRadius(
-                        R.id.widget_album_art_frame,
-                        radiusDp,
-                        TypedValue.COMPLEX_UNIT_DIP
+                        "setBackgroundColor",
+                        android.graphics.Color.TRANSPARENT
                     )
                 } catch (_: Throwable) {
                 }
@@ -1097,12 +1087,7 @@ class AurisMusicWidgetProvider : AppWidgetProvider() {
                 )
             }
 
-            val useUriForAdaptiveDetail = adaptiveUri != null &&
-                ((widgetCfg?.hd1080pArtwork ?: true) ||
-                    geometry.targetResolutionPx > WidgetArtworkResolver.WIDGET_FALLBACK_MAX_PX)
-            if (useUriForAdaptiveDetail && adaptiveUri != null) {
-                views.setImageViewUri(R.id.widget_album_art, adaptiveUri)
-            } else if (artBitmap != null) {
+            if (artBitmap != null) {
                 views.setImageViewBitmap(R.id.widget_album_art, artBitmap)
             } else {
                 views.setImageViewResource(R.id.widget_album_art, artRes)
@@ -1122,7 +1107,7 @@ class AurisMusicWidgetProvider : AppWidgetProvider() {
             val playPauseIntent = Intent(context, AurisPlaybackService::class.java).apply {
                 action = AurisPlaybackService.ACTION_TOGGLE
             }
-            val playPausePendingIntent = PendingIntent.getService(
+            val playPausePendingIntent = PendingIntent.getForegroundService(
                 context,
                 1,
                 playPauseIntent,
@@ -1133,7 +1118,7 @@ class AurisMusicWidgetProvider : AppWidgetProvider() {
             val nextIntent = Intent(context, AurisPlaybackService::class.java).apply {
                 action = AurisPlaybackService.ACTION_NEXT
             }
-            val nextPendingIntent = PendingIntent.getService(
+            val nextPendingIntent = PendingIntent.getForegroundService(
                 context,
                 2,
                 nextIntent,
@@ -1144,7 +1129,7 @@ class AurisMusicWidgetProvider : AppWidgetProvider() {
             val prevIntent = Intent(context, AurisPlaybackService::class.java).apply {
                 action = AurisPlaybackService.ACTION_PREV
             }
-            val prevPendingIntent = PendingIntent.getService(
+            val prevPendingIntent = PendingIntent.getForegroundService(
                 context,
                 3,
                 prevIntent,
@@ -1156,7 +1141,7 @@ class AurisMusicWidgetProvider : AppWidgetProvider() {
                 val shuffleIntent = Intent(context, AurisPlaybackService::class.java).apply {
                     action = AurisPlaybackService.ACTION_SHUFFLE
                 }
-                val shufflePendingIntent = PendingIntent.getService(
+                val shufflePendingIntent = PendingIntent.getForegroundService(
                     context,
                     4,
                     shuffleIntent,
@@ -1167,7 +1152,7 @@ class AurisMusicWidgetProvider : AppWidgetProvider() {
                 val repeatIntent = Intent(context, AurisPlaybackService::class.java).apply {
                     action = AurisPlaybackService.ACTION_REPEAT
                 }
-                val repeatPendingIntent = PendingIntent.getService(
+                val repeatPendingIntent = PendingIntent.getForegroundService(
                     context,
                     5,
                     repeatIntent,
@@ -1179,14 +1164,30 @@ class AurisMusicWidgetProvider : AppWidgetProvider() {
             try {
                 appWidgetManager.updateAppWidget(appWidgetId, views)
             } catch (_: Throwable) {
-                try {
-                    synchronized(stateLock) {
-                        lastArtworkBitmap = null
-                        lastHdArtworkUri = null
+                var pushedSmaller = false
+                if (artBitmap != null && !artBitmap.isRecycled && artBitmap.width > 192) {
+                    var stepDown: Bitmap? = null
+                    try {
+                        stepDown = Bitmap.createScaledBitmap(artBitmap, 192, 192, true)
+                        views.setImageViewBitmap(R.id.widget_album_art, stepDown)
+                        appWidgetManager.updateAppWidget(appWidgetId, views)
+                        pushedSmaller = true
+                    } catch (_: Throwable) {
+                    } finally {
+                        if (stepDown != null && stepDown !== artBitmap && !stepDown.isRecycled) {
+                            try { stepDown.recycle() } catch (_: Throwable) {}
+                        }
                     }
-                    views.setImageViewResource(R.id.widget_album_art, artRes)
-                    appWidgetManager.updateAppWidget(appWidgetId, views)
-                } catch (_: Throwable) {
+                }
+                if (!pushedSmaller) {
+                    try {
+                        synchronized(stateLock) {
+                            lastArtworkBitmap = null
+                        }
+                        views.setImageViewResource(R.id.widget_album_art, artRes)
+                        appWidgetManager.updateAppWidget(appWidgetId, views)
+                    } catch (_: Throwable) {
+                    }
                 }
             }
         }
@@ -1220,7 +1221,6 @@ class AurisMusicWidgetProvider : AppWidgetProvider() {
                 lastIsPlaying = false
                 lastArtworkRes = R.drawable.auris_splash_logo
                 lastArtworkBitmap = null
-                lastHdArtworkUri = null
                 lastAdaptiveResolutionPx = 0
                 lastProgressPct = 0
                 lastIsShuffle = false
@@ -1241,9 +1241,6 @@ class AurisMusicWidgetProvider : AppWidgetProvider() {
 
         @VisibleForTesting
         fun getLastDecodedArtworkBitmapForTest(): Bitmap? = synchronized(stateLock) { lastArtworkBitmap }
-
-        @VisibleForTesting
-        fun getLastHdArtworkUriForTest(): Uri? = synchronized(stateLock) { lastHdArtworkUri }
 
         @VisibleForTesting
         fun getLastAdaptiveResolutionPxForTest(): Int = synchronized(stateLock) { lastAdaptiveResolutionPx }

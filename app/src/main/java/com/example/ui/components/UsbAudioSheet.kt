@@ -27,9 +27,12 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Usb
 import androidx.compose.material.icons.filled.UsbOff
@@ -39,14 +42,22 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -54,6 +65,8 @@ import androidx.compose.ui.unit.sp
 import com.example.audio.capabilities.UsbBitPerfectVerdict
 import com.example.audio.capabilities.UsbCapabilityDiagnostics
 import com.example.audio.engine.AudioEngineDiagnostics
+import com.example.audio.usb.GenericDriverConnectionStatus
+import com.example.audio.usb.GenericDriverDiagnostics
 import com.example.audio.usb.UsbAudioDeviceInfo
 import com.example.audio.usb.UsbBitPerfectStatus
 import com.example.ui.theme.AurisColors
@@ -69,16 +82,27 @@ fun UsbAudioSheet(
     isBitPerfectSettingEnabled: Boolean = true,
     onToggleBitPerfect: (Boolean) -> Unit = {},
     onRestoreUnityVolume: () -> Unit = {},
+    genericDiagnostics: GenericDriverDiagnostics = GenericDriverDiagnostics(),
+    isGenericDriverSelected: Boolean = false,
+    isGenericUsbHardwareVolumeEnabled: Boolean = false,
+    onToggleGenericHardwareVolume: (Boolean) -> Unit = {},
+    onRequestUsbPermission: () -> Unit = {},
+    onClearGenericDiagnosticLog: () -> Unit = {},
     onRefresh: () -> Unit,
     onDismiss: () -> Unit
 ) {
     val palette = AurisColors
+    val clipboardManager = LocalClipboardManager.current
+    var logCopied by remember { mutableStateOf(false) }
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val statusColor = when (usbDeviceInfo.bitPerfectStatus) {
-        UsbBitPerfectStatus.USB_BIT_PERFECT -> palette.bitPerfectEmerald
-        UsbBitPerfectStatus.USB_BIT_PERFECT_FALLBACK -> palette.tubeAmber
-        UsbBitPerfectStatus.USB_BIT_PERFECT_UNAVAILABLE -> palette.errorRed
+        UsbBitPerfectStatus.USB_BIT_PERFECT,
+        UsbBitPerfectStatus.USB_GENERIC_BIT_PERFECT -> palette.bitPerfectEmerald
+        UsbBitPerfectStatus.USB_GENERIC_DSP,
         UsbBitPerfectStatus.USB_STANDARD -> palette.electricCyan
+        UsbBitPerfectStatus.USB_BIT_PERFECT_FALLBACK,
+        UsbBitPerfectStatus.USB_GENERIC_PERMISSION_NEEDED -> palette.tubeAmber
+        UsbBitPerfectStatus.USB_BIT_PERFECT_UNAVAILABLE -> palette.errorRed
         UsbBitPerfectStatus.USB_DISCONNECTED -> palette.textDisabled
     }
 
@@ -678,6 +702,241 @@ fun UsbAudioSheet(
                                         fontFamily = PlusJakartaSans
                                     )
                                 }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Generic Driver (libusb UAC1 / UAC2 / UAC3) Control & Trace Log
+            if (isGenericDriverSelected ||
+                genericDiagnostics.isUsbDacAttached ||
+                genericDiagnostics.diagnosticTraceLog.isNotBlank()
+            ) {
+                val genericColor = when (genericDiagnostics.status) {
+                    GenericDriverConnectionStatus.STREAMING_BIT_PERFECT,
+                    GenericDriverConnectionStatus.READY -> palette.bitPerfectEmerald
+                    GenericDriverConnectionStatus.STREAMING_WITH_DSP -> palette.electricCyan
+                    GenericDriverConnectionStatus.PERMISSION_REQUIRED,
+                    GenericDriverConnectionStatus.PERMISSION_DENIED -> palette.tubeAmber
+                    GenericDriverConnectionStatus.OPEN_ERROR -> palette.errorRed
+                    GenericDriverConnectionStatus.NO_USB_DAC -> palette.textSecondary
+                }
+
+                Text(
+                    text = "GENERIC DRIVER (LIBUSB UAC 1 / 2 / 3) & TRACE LOG",
+                    color = palette.electricCyan,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Bold,
+                    fontFamily = PlusJakartaSans,
+                    letterSpacing = 1.sp
+                )
+
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .aurisGlassPanel(
+                            shape = RoundedCornerShape(16.dp),
+                            accentColor = genericColor,
+                            borderColor = genericColor.copy(alpha = 0.45f)
+                        )
+                        .padding(14.dp)
+                ) {
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        UsbInfoRow(
+                            label = "Generic Driver Status",
+                            value = genericDiagnostics.status.label,
+                            highlight = true,
+                            highlightColor = genericColor
+                        )
+                        HorizontalDivider(color = palette.glassBorder)
+                        UsbInfoRow(
+                            label = "USB Device / Chipset",
+                            value = buildString {
+                                append(genericDiagnostics.deviceName)
+                                if (genericDiagnostics.vidPidFormatted != "—") {
+                                    append(" (${genericDiagnostics.vidPidFormatted})")
+                                }
+                                if (genericDiagnostics.isKtMicroChipDetected) {
+                                    append(" • KT02H20 Quirk Active")
+                                }
+                            }
+                        )
+                        HorizontalDivider(color = palette.glassBorder)
+                        UsbInfoRow(
+                            label = "USB Audio Class & Speed",
+                            value = "${genericDiagnostics.uacVersionLabel} • ${genericDiagnostics.usbSpeedLabel}"
+                        )
+                        if (genericDiagnostics.isStreaming || genericDiagnostics.activeSampleRateHz > 0) {
+                            HorizontalDivider(color = palette.glassBorder)
+                            UsbInfoRow(
+                                label = "Active UAC Endpoint",
+                                value = "Alt ${genericDiagnostics.activeAltSetting} • ${genericDiagnostics.activeSampleRateHz} Hz • ${genericDiagnostics.activeBitResolution}-bit (${genericDiagnostics.activeSubslotBytes}B subslot) • ${genericDiagnostics.activeChannels}ch"
+                            )
+                            HorizontalDivider(color = palette.glassBorder)
+                            UsbInfoRow(
+                                label = "Isochronous Clock & URBs",
+                                value = "${if (genericDiagnostics.isAsyncFeedbackActive) "Async Feedback" else "Adaptive/Sync"} • ${genericDiagnostics.isoCompleted} ok / ${genericDiagnostics.isoErrors} err / ${genericDiagnostics.underrunCount} xruns • ~${genericDiagnostics.estimatedLatencyMs} ms"
+                            )
+                        }
+
+                        if (genericDiagnostics.isUsbDacAttached && !genericDiagnostics.hasUsbPermission) {
+                            HorizontalDivider(color = palette.glassBorder)
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 48.dp)
+                                    .aurisGlassPanel(
+                                        shape = RoundedCornerShape(12.dp),
+                                        tintColor = palette.tubeAmber,
+                                        tintAlpha = 0.22f,
+                                        accentColor = palette.tubeAmber,
+                                        borderColor = palette.tubeAmber.copy(alpha = 0.65f)
+                                    )
+                                    .clickable { onRequestUsbPermission() }
+                                    .padding(horizontal = 14.dp, vertical = 10.dp)
+                                    .testTag("usb_grant_permission_button"),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = "Grant USB Host Permission",
+                                    color = palette.tubeAmber,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    fontFamily = PlusJakartaSans
+                                )
+                            }
+                        }
+
+                        HorizontalDivider(color = palette.glassBorder)
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f).padding(end = 10.dp)) {
+                                Text(
+                                    text = "USB Feature Unit Hardware Volume",
+                                    color = palette.textPrimary,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    fontFamily = PlusJakartaSans
+                                )
+                                Text(
+                                    text = if (genericDiagnostics.hasHardwareVolumeControl) {
+                                        "Supported on attached DAC (keeps PCM words bit-exact)"
+                                    } else {
+                                        "Uses UAC Feature Unit 0x0A SET_CUR gain when supported"
+                                    },
+                                    color = palette.textTertiary,
+                                    fontSize = 10.5.sp,
+                                    fontFamily = PlusJakartaSans
+                                )
+                            }
+                            Switch(
+                                checked = isGenericUsbHardwareVolumeEnabled,
+                                onCheckedChange = onToggleGenericHardwareVolume,
+                                modifier = Modifier.testTag("usb_hw_volume_switch")
+                            )
+                        }
+
+                        HorizontalDivider(color = palette.glassBorder)
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "USB Diagnostic Trace Log",
+                                color = palette.textSecondary,
+                                fontSize = 11.5.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                fontFamily = PlusJakartaSans
+                            )
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .heightIn(min = 48.dp)
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .clickable(enabled = genericDiagnostics.diagnosticTraceLog.isNotBlank()) {
+                                            clipboardManager.setText(AnnotatedString(genericDiagnostics.diagnosticTraceLog))
+                                            logCopied = true
+                                        }
+                                        .padding(horizontal = 8.dp, vertical = 6.dp)
+                                        .testTag("usb_copy_trace_log_button"),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.ContentCopy,
+                                        contentDescription = "Copy USB Diagnostic Trace Log",
+                                        tint = palette.electricCyan,
+                                        modifier = Modifier.size(14.dp)
+                                    )
+                                    Text(
+                                        text = if (logCopied) "Copied" else "Copy",
+                                        color = palette.electricCyan,
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        fontFamily = PlusJakartaSans
+                                    )
+                                }
+                                Row(
+                                    modifier = Modifier
+                                        .heightIn(min = 48.dp)
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .clickable(enabled = genericDiagnostics.diagnosticTraceLog.isNotBlank()) {
+                                            onClearGenericDiagnosticLog()
+                                            logCopied = false
+                                        }
+                                        .padding(horizontal = 8.dp, vertical = 6.dp)
+                                        .testTag("usb_clear_trace_log_button"),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.DeleteOutline,
+                                        contentDescription = "Clear USB Diagnostic Trace Log",
+                                        tint = palette.textTertiary,
+                                        modifier = Modifier.size(14.dp)
+                                    )
+                                    Text(
+                                        text = "Clear",
+                                        color = palette.textTertiary,
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        fontFamily = PlusJakartaSans
+                                    )
+                                }
+                            }
+                        }
+
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 64.dp, max = 180.dp)
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(palette.secondarySurface)
+                                .border(0.5.dp, palette.glassBorder, RoundedCornerShape(10.dp))
+                                .verticalScroll(rememberScrollState())
+                                .padding(10.dp)
+                                .testTag("usb_trace_log_box")
+                        ) {
+                            SelectionContainer {
+                                Text(
+                                    text = genericDiagnostics.diagnosticTraceLog.ifBlank {
+                                        "No libusb Generic Driver trace entries yet. Select Generic Driver and tap Play to capture descriptor, altsetting, and isochronous logs."
+                                    },
+                                    color = palette.textSecondary,
+                                    fontSize = 10.sp,
+                                    lineHeight = 14.sp,
+                                    fontFamily = FontFamily.Monospace
+                                )
                             }
                         }
                     }

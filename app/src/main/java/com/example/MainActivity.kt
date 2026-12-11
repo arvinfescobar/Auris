@@ -52,6 +52,7 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.audio.engine.AppThemeMode
+import com.example.audio.engine.OutputEngineType
 import com.example.ui.MainViewModel
 import com.example.ui.ScreenTab
 import com.example.ui.components.AudiophileHeader
@@ -367,6 +368,7 @@ fun MainAppScreen(
     val connectedBluetoothDevice by viewModel.connectedBluetoothDevice.collectAsStateWithLifecycle()
     val isAutoReconnect by viewModel.isAutoReconnect.collectAsStateWithLifecycle()
     val usbAudioDeviceState by viewModel.usbAudioDeviceState.collectAsStateWithLifecycle()
+    val genericDriverDiagnostics by viewModel.genericDriverDiagnostics.collectAsStateWithLifecycle()
     val adaptiveVolumeLabel by viewModel.adaptiveVolumeLabel.collectAsStateWithLifecycle()
     val streamDiagnostics by viewModel.streamDiagnostics.collectAsStateWithLifecycle()
     val capabilityReport by viewModel.capabilityReport.collectAsStateWithLifecycle()
@@ -608,6 +610,12 @@ fun MainAppScreen(
             isBitPerfectSettingEnabled = settings.isBitPerfectEnabled,
             onToggleBitPerfect = { viewModel.toggleBitPerfect(it) },
             onRestoreUnityVolume = { viewModel.restoreUnityVolume() },
+            genericDiagnostics = genericDriverDiagnostics,
+            isGenericDriverSelected = settings.outputEngine == OutputEngineType.USB_GENERIC_LIBUSB,
+            isGenericUsbHardwareVolumeEnabled = settings.isGenericUsbHardwareVolumeEnabled,
+            onToggleGenericHardwareVolume = { viewModel.toggleGenericUsbHardwareVolume(it) },
+            onRequestUsbPermission = { viewModel.requestUsbGenericPermission() },
+            onClearGenericDiagnosticLog = { viewModel.clearUsbGenericDiagnosticLog() },
             onRefresh = {
                 viewModel.refreshUsbAudio()
                 viewModel.refreshDeviceCapabilities()
@@ -937,6 +945,9 @@ fun MainAppScreen(
                         isUsbAudioConnected = usbAudioDeviceState.isConnected,
                         usbDeviceName = usbAudioDeviceState.productName,
                         usbBitPerfectStatusLabel = usbAudioDeviceState.bitPerfectStatus.label,
+                        genericDriverDiagnostics = genericDriverDiagnostics,
+                        onRequestUsbGenericPermission = { viewModel.requestUsbGenericPermission() },
+                        onToggleGenericUsbHardwareVolume = { viewModel.toggleGenericUsbHardwareVolume(it) },
                         onOpenUsbAudioSheet = {
                             viewModel.refreshUsbAudio()
                             showUsbAudioSheet = true

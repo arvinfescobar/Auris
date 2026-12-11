@@ -917,8 +917,13 @@ class DeviceAudioCapabilitiesInspector(private val context: Context) {
             else srcStr
         } ?: "Idle"
 
-        val mixerAccepted = usbInfo.actualMixerBehavior == "BIT_PERFECT"
-        val bitPerfectActive = usbInfo.bitPerfectStatus == UsbBitPerfectStatus.USB_BIT_PERFECT
+        val isGenericPath = telemetry?.isUsbGenericActive == true ||
+            usbInfo.bitPerfectStatus == UsbBitPerfectStatus.USB_GENERIC_BIT_PERFECT ||
+            usbInfo.bitPerfectStatus == UsbBitPerfectStatus.USB_GENERIC_DSP ||
+            usbInfo.bitPerfectStatus == UsbBitPerfectStatus.USB_GENERIC_PERMISSION_NEEDED
+        val mixerAccepted = usbInfo.actualMixerBehavior == "BIT_PERFECT" || isGenericPath
+        val bitPerfectActive = usbInfo.bitPerfectStatus == UsbBitPerfectStatus.USB_BIT_PERFECT ||
+            usbInfo.bitPerfectStatus == UsbBitPerfectStatus.USB_GENERIC_BIT_PERFECT
 
         return listOf(
             UsbPipelineStageCheck(
@@ -952,20 +957,22 @@ class DeviceAudioCapabilitiesInspector(private val context: Context) {
             UsbPipelineStageCheck(
                 stageNumber = 5,
                 stageName = "Android Digital Volume Scaling",
-                value = if (volumeUnity) "0.0 dBFS Unity Bypass" else "Software Volume Attenuated",
+                value = if (isGenericPath) "Bypassed (Direct libusb Userspace USB Pipe)" else if (volumeUnity) "0.0 dBFS Unity Bypass" else "Software Volume Attenuated",
                 status = CapabilityClassification.VERIFIED_OUTPUT,
-                passesBitPerfect = volumeUnity
+                passesBitPerfect = isGenericPath || volumeUnity
             ),
             UsbPipelineStageCheck(
                 stageNumber = 6,
-                stageName = "Android AudioMixerAttributes",
+                stageName = if (isGenericPath) "Generic Driver (libusb) Transport" else "Android AudioMixerAttributes",
                 value = when {
+                    isGenericPath -> "Kernel ALSA Detached • Direct libusb ${telemetry?.usbGenericUacLabel ?: "UAC"} Userspace Stream"
                     Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE -> "Unsupported (Requires Android 14+)"
                     !usbInfo.hasBitPerfectMixerSupport -> "Not Supported by Vendor USB HAL"
                     mixerAccepted -> "Accepted & Confirmed (MIXER_BEHAVIOR_BIT_PERFECT)"
                     else -> "Supported by HAL, currently ${usbInfo.actualMixerBehavior}"
                 },
                 status = when {
+                    isGenericPath -> CapabilityClassification.VERIFIED_OUTPUT
                     Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE -> CapabilityClassification.UNSUPPORTED
                     !usbInfo.hasBitPerfectMixerSupport -> CapabilityClassification.UNSUPPORTED
                     mixerAccepted -> CapabilityClassification.VERIFIED_OUTPUT
@@ -976,9 +983,9 @@ class DeviceAudioCapabilitiesInspector(private val context: Context) {
             UsbPipelineStageCheck(
                 stageNumber = 7,
                 stageName = "USB Audio Output Routing",
-                value = if (usbInfo.isRoutingToUsb) "Routed to ${usbInfo.productName}" else "Stream not routed to USB DAC",
-                status = if (usbInfo.isRoutingToUsb) CapabilityClassification.VERIFIED_OUTPUT else CapabilityClassification.UNKNOWN,
-                passesBitPerfect = usbInfo.isRoutingToUsb
+                value = if (usbInfo.isRoutingToUsb || telemetry?.isUsbGenericActive == true) "Routed to ${usbInfo.productName}" else "Stream not routed to USB DAC",
+                status = if (usbInfo.isRoutingToUsb || telemetry?.isUsbGenericActive == true) CapabilityClassification.VERIFIED_OUTPUT else CapabilityClassification.UNKNOWN,
+                passesBitPerfect = usbInfo.isRoutingToUsb || telemetry?.isUsbGenericActive == true
             ),
             UsbPipelineStageCheck(
                 stageNumber = 8,
@@ -990,9 +997,13 @@ class DeviceAudioCapabilitiesInspector(private val context: Context) {
             UsbPipelineStageCheck(
                 stageNumber = 9,
                 stageName = "Kernel USB Isochronous & DAC Silicon",
-                value = "Not Exposed (Kernel ALSA / DAC analog stage uninspectable by Android apps)",
-                status = CapabilityClassification.NOT_EXPOSED,
-                passesBitPerfect = null
+                value = if (telemetry?.isUsbGenericActive == true) {
+                    "libusb Userspace ISO Active (${telemetry.usbGenericIsoCompleted} pkts, ${telemetry.usbGenericIsoErrors} err${if (telemetry.usbGenericIsKtMicro) ", KT02H20 Quirk" else ""})"
+                } else {
+                    "Not Exposed (Kernel ALSA / DAC analog stage uninspectable by Android apps)"
+                },
+                status = if (telemetry?.isUsbGenericActive == true) CapabilityClassification.VERIFIED_OUTPUT else CapabilityClassification.NOT_EXPOSED,
+                passesBitPerfect = if (telemetry?.isUsbGenericActive == true) true else null
             )
         )
     }
@@ -1130,6 +1141,9 @@ class DeviceAudioCapabilitiesInspector(private val context: Context) {
             if (!isConnected) return UsbBitPerfectVerdict.NOT_BIT_PERFECT
             return when (usbStatus) {
                 UsbBitPerfectStatus.USB_BIT_PERFECT -> UsbBitPerfectVerdict.VERIFIED_BIT_PERFECT
+                UsbBitPerfectStatus.USB_GENERIC_BIT_PERFECT -> UsbBitPerfectVerdict.VERIFIED_BIT_PERFECT
+                UsbBitPerfectStatus.USB_GENERIC_DSP -> UsbBitPerfectVerdict.NOT_BIT_PERFECT
+                UsbBitPerfectStatus.USB_GENERIC_PERMISSION_NEEDED -> UsbBitPerfectVerdict.BIT_PERFECT_CAPABILITY_AVAILABLE
                 UsbBitPerfectStatus.USB_STANDARD -> if (!isStreamActive && hasBitPerfectConfigs) {
                     UsbBitPerfectVerdict.BIT_PERFECT_CAPABILITY_AVAILABLE
                 } else if (hasBitPerfectConfigs) {
@@ -1160,8 +1174,11 @@ class DeviceAudioCapabilitiesInspector(private val context: Context) {
         ): MixerEffectsBypassReport {
             val isStreamActive = telemetry != null && telemetry.isStreamActive
             val isExclusive = telemetry?.audioApi == "AAudio" && telemetry.actualSharingMode == "EXCLUSIVE"
+            val isUsbGeneric = isUsbRoute && (telemetry?.isUsbGenericActive == true ||
+                usbInfo.bitPerfectStatus == UsbBitPerfectStatus.USB_GENERIC_BIT_PERFECT ||
+                usbInfo.bitPerfectStatus == UsbBitPerfectStatus.USB_GENERIC_DSP)
             val isUsbBp = isUsbRoute && usbInfo.bitPerfectStatus == UsbBitPerfectStatus.USB_BIT_PERFECT
-            val wantsMixerBypass = settings.isBitPerfectEnabled || settings.bypassDeviceDsp || settings.isMmapExclusiveEnabled
+            val wantsMixerBypass = settings.isBitPerfectEnabled || settings.bypassDeviceDsp || settings.isMmapExclusiveEnabled || isUsbGeneric
 
             // 1. Android Mixer Bypass
             val mixerState: BypassTruthState
@@ -1170,6 +1187,10 @@ class DeviceAudioCapabilitiesInspector(private val context: Context) {
                 isBtRoute -> {
                     mixerState = BypassTruthState.NOT_SUPPORTED
                     mixerSummary = "Bluetooth A2DP audio requires Android bt_a2dp AudioFlinger encoder thread."
+                }
+                isUsbGeneric && isStreamActive -> {
+                    mixerState = BypassTruthState.VERIFIED_EFFECTIVE
+                    mixerSummary = "Verified: Generic Driver (libusb) sends PCM directly over USB-C Host FD, completely bypassing Android AudioFlinger & ALSA."
                 }
                 !wantsMixerBypass -> {
                     mixerState = BypassTruthState.NOT_SUPPORTED
@@ -1202,7 +1223,7 @@ class DeviceAudioCapabilitiesInspector(private val context: Context) {
                     effectsState = BypassTruthState.NOT_SUPPORTED
                     effectsSummary = "Auris in-app EQ/DSP or 4-Stem processing is modifying PCM samples."
                 }
-                isUsbBp || isExclusive -> {
+                isUsbBp || isExclusive || (isUsbGeneric && isStreamActive) -> {
                     effectsState = BypassTruthState.VERIFIED_EFFECTIVE
                     effectsSummary = "Auris DSP bypassed AND stream bypasses global Android AudioEffect session mixer."
                 }
@@ -1218,14 +1239,16 @@ class DeviceAudioCapabilitiesInspector(private val context: Context) {
 
             // 3. OEM Sound Enhancements (Dolby Atmos, Dirac, DTS, Samsung Adapt Sound, Xiaomi Mi Sound, etc.)
             val oemState: BypassTruthState = when {
-                isUsbBp -> BypassTruthState.VERIFIED_EFFECTIVE
+                isUsbBp || (isUsbGeneric && isStreamActive) -> BypassTruthState.VERIFIED_EFFECTIVE
                 isExclusive -> BypassTruthState.ACCEPTED_BY_SYSTEM
                 else -> BypassTruthState.NOT_EXPOSED
             }
-            val oemSummary = when (oemState) {
-                BypassTruthState.VERIFIED_EFFECTIVE ->
+            val oemSummary = when {
+                isUsbGeneric && isStreamActive ->
+                    "Direct libusb USB Host isochronous transfer bypasses vendor Android Audio HAL and OEM sound effects completely."
+                oemState == BypassTruthState.VERIFIED_EFFECTIVE ->
                     "USB BIT_PERFECT mixer path bypasses framework output effects per AOSP design."
-                BypassTruthState.ACCEPTED_BY_SYSTEM ->
+                oemState == BypassTruthState.ACCEPTED_BY_SYSTEM ->
                     "AAudio EXCLUSIVE requested direct HAL path; post-HAL vendor DSP inside proprietary firmware cannot be queried."
                 else ->
                     "OEM system-wide sound enhancements (Dolby, Dirac, DTS, vendor HAL DSP) are opaque to non-root Android apps."

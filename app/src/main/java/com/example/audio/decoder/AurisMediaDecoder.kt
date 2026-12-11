@@ -31,8 +31,10 @@ import com.example.audio.engine.PlaybackLifecycleState
 import com.example.audio.engine.TransferEngineMode
 import com.example.audio.hal.DirectHalManager
 import com.example.audio.nativeengine.NativeAAudioEngine
+import com.example.audio.nativeengine.NativeUsbDacEngine
 import com.example.audio.stems.StemIsolationProcessor
 import com.example.audio.stems.StemSettings
+import com.example.audio.usb.UsbGenericDriverManager
 import com.example.data.model.Track
 import java.io.File
 import java.nio.ByteOrder
@@ -104,7 +106,15 @@ data class StreamRuntimeTelemetry(
     val rawPcmAuditReason: String = "Idle",
     val outputLatencyMs: Int = 0,
     val decoderEngine: String = "ANDE",
-    val neonSimdActive: Boolean = false
+    val neonSimdActive: Boolean = false,
+    val isUsbGenericActive: Boolean = false,
+    val usbGenericSampleRate: Int = 0,
+    val usbGenericBitResolution: Int = 0,
+    val usbGenericSubslotBytes: Int = 0,
+    val usbGenericUacLabel: String = "",
+    val usbGenericIsKtMicro: Boolean = false,
+    val usbGenericIsoCompleted: Long = 0L,
+    val usbGenericIsoErrors: Long = 0L
 )
 
 class AurisMediaDecoder(
@@ -117,12 +127,39 @@ class AurisMediaDecoder(
     private var playbackJob: Job? = null
     private var audioTrack: AudioTrack? = null
     private var nativeAAudio: NativeAAudioEngine? = null
+    private var activeUsbDacEngineRef: NativeUsbDacEngine? = null
+    private var usbKeepAliveTrack: AudioTrack? = null
     private var routingListener: AudioRouting.OnRoutingChangedListener? = null
     private var aaudioDeviceCallback: AudioDeviceCallback? = null
     private val audioManager = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
     private val powerManager = context.getSystemService(Context.POWER_SERVICE) as? PowerManager
     private val preloadLock = Any()
     private val warmNativeLock = Any()
+
+    @Volatile
+    private var usbGenericDriverManager: UsbGenericDriverManager? = null
+
+    @Volatile
+    private var genericUsbHwVolumeEnabled: Boolean = false
+
+    @Volatile
+    private var genericUsbHwVolumeFraction: Float = 1.0f
+
+    fun setUsbGenericDriverManager(manager: UsbGenericDriverManager) {
+        usbGenericDriverManager = manager
+    }
+
+    fun setGenericUsbHardwareVolume(enabled: Boolean, fraction: Float) {
+        genericUsbHwVolumeEnabled = enabled
+        genericUsbHwVolumeFraction = fraction.coerceIn(0f, 1f)
+        if (enabled) {
+            synchronized(trackLock) {
+                try {
+                    activeUsbDacEngineRef?.setHardwareVolume(genericUsbHwVolumeFraction)
+                } catch (_: Exception) {}
+            }
+        }
+    }
 
     private data class WarmStreamKey(
         val sampleRate: Int,
@@ -166,7 +203,7 @@ class AurisMediaDecoder(
             return null
         }
 
-        val curTargetDevice = resolvePreferredTargetDevice(engineSettings.routingPreference)
+        val curTargetDevice = resolvePreferredTargetDevice(engineSettings.routingPreference, engineSettings.outputEngine)
         val curIsUsbTarget = isUsbDevice(curTargetDevice)
         val curIsBtTarget = isBluetoothAudioDevice(curTargetDevice)
         val curIsWiredTarget = isWiredAnalogDevice(curTargetDevice)
@@ -513,7 +550,7 @@ class AurisMediaDecoder(
             val decoderWakeLock = try {
                 powerManager?.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "Auris:DecoderPlayback")?.apply {
                     setReferenceCounted(false)
-                    acquire(30 * 60 * 1000L)
+                    acquire(6 * 3600 * 1000L)
                 }
             } catch (_: Throwable) {
                 null
@@ -591,7 +628,10 @@ class AurisMediaDecoder(
         var burstFrames: Int = 0
         var activeTrack: AudioTrack? = null
         var activeNativeAAudio: NativeAAudioEngine? = null
+        var activeUsbDacEngine: NativeUsbDacEngine? = null
+        var usbKeepAliveTrack: AudioTrack? = null
         var usedAAudio: Boolean = false
+        var usedUsbGeneric: Boolean = false
         var localRoutingListener: AudioRouting.OnRoutingChangedListener? = null
         var localDeviceCallback: AudioDeviceCallback? = null
         var localMixerListener: Any? = null
@@ -984,7 +1024,9 @@ class AurisMediaDecoder(
                 stemSettings = stemSettings,
                 audiophileSettings = audiophileSettings,
                 isUnityVolume = isUnityVolume,
+                onLifecycleStateChanged = onLifecycleStateChanged,
                 onExternalSinkRemoved = onExternalSinkRemoved,
+                onError = onError,
                 resources = resources,
                 sessionTelemetry = sessionTelemetry
             )
@@ -1010,7 +1052,15 @@ class AurisMediaDecoder(
                 emitLifecycleForSession(mySessionId, PlaybackLifecycleState.STARTING, onLifecycleStateChanged)
                 emitSessionTelemetry(mySessionId, sessionTelemetry, "STARTING")
 
-                if (state.usedAAudio && state.activeNativeAAudio != null) {
+                if (state.usedUsbGeneric && state.activeUsbDacEngine != null) {
+                    state.primedBackupFrames.clear()
+                    val uSnap = state.activeUsbDacEngine?.getTelemetry()
+                    sinkStartedVerified = uSnap != null && uSnap.isDeviceOpen && uSnap.isStreaming && !uSnap.isDisconnected
+                    if (!sinkStartedVerified) {
+                        sessionTelemetry.lastErrorCode = uSnap?.lastLibusbError ?: -11
+                        startupRecoveryNeeded = true
+                    }
+                } else if (state.usedAAudio && state.activeNativeAAudio != null) {
                     val natRef = state.activeNativeAAudio
                     val startedOk = natRef?.start() == true
                     if (!startedOk) {
@@ -1108,18 +1158,24 @@ class AurisMediaDecoder(
                 emitSessionTelemetry(mySessionId, sessionTelemetry, "STARTED")
             }
 
-            state.prevUnderruns = if (!state.usedAAudio && Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
-                state.activeTrack?.underrunCount ?: 0
-            } else {
-                state.activeNativeAAudio?.getTelemetry()?.underrunCount ?: 0
+            state.prevUnderruns = when {
+                state.usedUsbGeneric -> state.activeUsbDacEngine?.getTelemetry()?.underrunEvents?.toInt() ?: 0
+                !state.usedAAudio && Build.VERSION.SDK_INT >= Build.VERSION_CODES.N ->
+                    state.activeTrack?.underrunCount ?: 0
+                else -> state.activeNativeAAudio?.getTelemetry()?.underrunCount ?: 0
             }
             state.lastTelemetryEmitMs = System.currentTimeMillis()
             state.needsStreamRecovery = false
             var wasPausedInLoop = isPaused
 
+            val transportLabel = when {
+                state.usedUsbGeneric -> "libusb Generic Driver"
+                state.usedAAudio -> "AAudio"
+                else -> "AudioTrack"
+            }
             Log.i(
                 "AurisMediaDecoder",
-                "Playback verified & active (${if (state.usedAAudio) "AAudio" else "AudioTrack"}): ${track.title} (src=${state.sampleRate}Hz/${state.channelCount}ch/enc=${state.pcmEncoding} -> sink=${state.actualSinkSampleRate}Hz/${state.actualSinkChannels}ch/enc=${state.targetOutputEncoding})"
+                "Playback verified & active ($transportLabel): ${track.title} (src=${state.sampleRate}Hz/${state.channelCount}ch/enc=${state.pcmEncoding} -> sink=${state.actualSinkSampleRate}Hz/${state.actualSinkChannels}ch/enc=${state.targetOutputEncoding})"
             )
 
             try {
@@ -1139,7 +1195,10 @@ class AurisMediaDecoder(
                 } else if (wasPausedInLoop) {
                     wasPausedInLoop = false
                     isPlaying = true
-                    if (!state.usedAAudio) {
+                    try {
+                        Process.setThreadPriority(Process.THREAD_PRIORITY_URGENT_AUDIO)
+                    } catch (_: Throwable) {}
+                    if (!state.usedAAudio && !state.usedUsbGeneric) {
                         state.armSoftwareFadeIn(state.actualSinkSampleRate)
                     }
                     emitLifecycleForSession(mySessionId, PlaybackLifecycleState.PLAYING, onLifecycleStateChanged)
@@ -1164,13 +1223,16 @@ class AurisMediaDecoder(
                     resources = resources,
                     sessionTelemetry = sessionTelemetry,
                     onProvideGaplessNextTrack = onProvideGaplessNextTrack,
-                    onGaplessTrackTransition = onGaplessTrackTransition
+                    onGaplessTrackTransition = onGaplessTrackTransition,
+                    onExternalSinkRemoved = onExternalSinkRemoved
                 )
             }
 
             val isNaturalEosDrain = state.isEos && !state.needsStreamRecovery && activeSessionId.get() == mySessionId && isActive
             if (isNaturalEosDrain) {
-                if (state.usedAAudio && state.activeNativeAAudio != null) {
+                if (state.usedUsbGeneric && state.activeUsbDacEngine != null) {
+                    try { state.activeUsbDacEngine?.drain(2500) } catch (_: Exception) {}
+                } else if (state.usedAAudio && state.activeNativeAAudio != null) {
                     try { state.activeNativeAAudio?.drain(4500) } catch (_: Exception) {}
                     try { state.activeNativeAAudio?.stop() } catch (_: Exception) {}
                 }
@@ -1249,9 +1311,25 @@ class AurisMediaDecoder(
         }
     }
 
+    private fun attachUsbDacSink(
+        mySessionId: Long,
+        usbEngine: NativeUsbDacEngine,
+        keepAliveTrack: AudioTrack?
+    ): Boolean {
+        synchronized(trackLock) {
+            if (activeSessionId.get() != mySessionId) return false
+            usbEngine.setDuckGain(currentDuckGain)
+            activeUsbDacEngineRef = usbEngine
+            usbKeepAliveTrack = keepAliveTrack
+            return true
+        }
+    }
+
     private fun detachSinkRefsFromLock(
         expectedTrack: AudioTrack?,
-        expectedNative: NativeAAudioEngine?
+        expectedNative: NativeAAudioEngine?,
+        expectedUsbGeneric: NativeUsbDacEngine? = null,
+        expectedUsbKeepAlive: AudioTrack? = null
     ) {
         synchronized(trackLock) {
             if (audioTrack === expectedTrack) {
@@ -1261,6 +1339,12 @@ class AurisMediaDecoder(
             if (nativeAAudio === expectedNative) {
                 nativeAAudio = null
                 aaudioDeviceCallback = null
+            }
+            if (expectedUsbGeneric != null && activeUsbDacEngineRef === expectedUsbGeneric) {
+                activeUsbDacEngineRef = null
+            }
+            if (expectedUsbKeepAlive != null && usbKeepAliveTrack === expectedUsbKeepAlive) {
+                usbKeepAliveTrack = null
             }
         }
     }
@@ -1367,7 +1451,7 @@ class AurisMediaDecoder(
         }
 
         val engineSettings = audiophileSettings()
-        val targetDevice = resolvePreferredTargetDevice(engineSettings.routingPreference)
+        val targetDevice = resolvePreferredTargetDevice(engineSettings.routingPreference, engineSettings.outputEngine)
         val halNativeRate = audioManager.getProperty(AudioManager.PROPERTY_OUTPUT_SAMPLE_RATE)?.toIntOrNull() ?: 48000
         val isUsbTarget = isUsbDevice(targetDevice)
         val isBtTarget = isBluetoothAudioDevice(targetDevice)
@@ -1460,7 +1544,7 @@ class AurisMediaDecoder(
                 (extractorPcmEncoding == AudioFormat.ENCODING_PCM_24BIT_PACKED ||
                     extractorPcmEncoding == AudioFormat.ENCODING_PCM_32BIT))
 
-        val targetDevice = resolvePreferredTargetDevice(engineSettings.routingPreference)
+        val targetDevice = resolvePreferredTargetDevice(engineSettings.routingPreference, engineSettings.outputEngine)
         val isRawPcmMime = mime.equals("audio/raw", ignoreCase = true) ||
             mime.equals("audio/x-wav", ignoreCase = true)
         val requestHiResCodecOut = isProcessingBypassed &&
@@ -1644,12 +1728,114 @@ class AurisMediaDecoder(
         stemSettings: () -> StemSettings,
         audiophileSettings: () -> AudiophileSettings,
         isUnityVolume: () -> Boolean,
+        onLifecycleStateChanged: (PlaybackLifecycleState) -> Unit,
         onExternalSinkRemoved: () -> Unit,
+        onError: (reason: String) -> Unit,
         resources: PlaybackSessionResources,
         sessionTelemetry: SessionTelemetryState
     ): Boolean {
         val currentEngineSettings = audiophileSettings()
-        val curTargetDevice = resolvePreferredTargetDevice(currentEngineSettings.routingPreference)
+
+        state.activeTrack = null
+        state.activeNativeAAudio = null
+        state.activeUsbDacEngine = null
+        state.usedAAudio = false
+        state.usedUsbGeneric = false
+
+        if (currentEngineSettings.outputEngine == OutputEngineType.USB_GENERIC_LIBUSB) {
+            val mgr = usbGenericDriverManager
+            if (mgr == null) {
+                emitLifecycleForSession(mySessionId, PlaybackLifecycleState.ERROR, onLifecycleStateChanged)
+                onError("Generic USB driver manager unavailable.")
+                return false
+            }
+            val srcBits = maxOf(
+                state.trueSourceBitDepth,
+                if (state.pcmEncoding == AudioFormat.ENCODING_PCM_FLOAT) maxOf(state.trueSourceBitDepth, 24)
+                else encodingBitDepth(state.pcmEncoding)
+            ).coerceIn(16, 32)
+            val outcome = mgr.openAndStartSession(
+                requestedSampleRate = state.sampleRate.coerceIn(8000, 384000),
+                requestedChannels = state.channelCount.coerceIn(1, 2),
+                requestedBits = srcBits,
+                hardwareVolumeMode = currentEngineSettings.isGenericUsbHardwareVolumeEnabled,
+                initialVolumeFraction = genericUsbHwVolumeFraction
+            )
+            when (outcome) {
+                is UsbGenericDriverManager.OpenOutcome.PermissionNeeded -> {
+                    mgr.requestUsbPermission(outcome.device)
+                    emitLifecycleForSession(mySessionId, PlaybackLifecycleState.ERROR, onLifecycleStateChanged)
+                    onError("Allow USB permission on the system prompt for ${outcome.device.productName ?: "USB DAC"}, then tap Play.")
+                    return false
+                }
+                is UsbGenericDriverManager.OpenOutcome.Failed -> {
+                    emitLifecycleForSession(mySessionId, PlaybackLifecycleState.ERROR, onLifecycleStateChanged)
+                    onError(outcome.reason)
+                    return false
+                }
+                is UsbGenericDriverManager.OpenOutcome.Success -> {
+                    val session = outcome.session
+                    state.usedUsbGeneric = true
+                    state.activeUsbDacEngine = session.engine
+                    state.actualSinkSampleRate = session.actualSampleRate
+                    state.actualSinkChannels = session.actualChannels.coerceIn(1, 2)
+                    state.targetOutputEncoding = when (session.actualSubslotBytes) {
+                        4 -> 22
+                        3 -> 21
+                        else -> AudioFormat.ENCODING_PCM_16BIT
+                    }
+                    state.burstFrames = (session.actualSampleRate / 1000).coerceAtLeast(48) * 4
+                    state.curRequestedSinkRate = state.actualSinkSampleRate
+                    state.curPreferredEncoding = state.targetOutputEncoding
+                    state.warmSignature = null
+
+                    sessionTelemetry.usedAAudio = false
+                    sessionTelemetry.usedUsbGeneric = true
+                    sessionTelemetry.activeNativeAAudio = null
+                    sessionTelemetry.activeTrack = null
+                    sessionTelemetry.activeUsbDacEngine = session.engine
+                    sessionTelemetry.activeUsbGenericDeviceName =
+                        session.device.productName?.takeIf { it.isNotBlank() } ?: "USB Audio DAC"
+                    resources.activeNativeAAudio = null
+                    resources.activeTrack = null
+                    resources.activeUsbDacEngine = session.engine
+                    sessionTelemetry.sampleRate = state.sampleRate
+                    sessionTelemetry.channelCount = state.channelCount
+                    sessionTelemetry.pcmEncoding = state.pcmEncoding
+                    sessionTelemetry.actualSinkSampleRate = state.actualSinkSampleRate
+                    sessionTelemetry.actualSinkChannels = state.actualSinkChannels
+                    sessionTelemetry.targetOutputEncoding = state.targetOutputEncoding
+                    sessionTelemetry.burstFrames = state.burstFrames
+                    sessionTelemetry.curPreferredEncoding = state.curPreferredEncoding
+                    sessionTelemetry.preferredEncoding = state.targetOutputEncoding
+                    sessionTelemetry.requestedSharingStr = "LIBUSB BIT-PERFECT"
+                    sessionTelemetry.requestedPerfStr = "ISOCHRONOUS"
+                    sessionTelemetry.isRawPcmRequested = currentEngineSettings.isRawPcmEnabled
+                    sessionTelemetry.startedOnExternalSink = true
+
+                    val keepAlive = createAndStartUsbAudioFlingerKeepAlive()
+                    state.usbKeepAliveTrack = keepAlive
+                    resources.usbKeepAliveTrack = keepAlive
+                    state.resamplerState.reset()
+                    state.wsolaStretcher.reset()
+                    dspProcessor.updateFilters(dspSettings(), state.actualSinkSampleRate)
+                    stemProcessor.reset()
+
+                    val attached = attachUsbDacSink(mySessionId, session.engine, keepAlive)
+                    if (!attached) {
+                        releaseUsbKeepAliveTrack(keepAlive)
+                        state.usbKeepAliveTrack = null
+                        resources.usbKeepAliveTrack = null
+                    }
+                    return attached
+                }
+            }
+        }
+
+        val curTargetDevice = resolvePreferredTargetDevice(
+            routingPref = currentEngineSettings.routingPreference,
+            outputEngine = currentEngineSettings.outputEngine
+        )
         val curIsUsbTarget = isUsbDevice(curTargetDevice)
         val curIsBtTarget = isBluetoothAudioDevice(curTargetDevice)
         val curIsWiredTarget = isWiredAnalogDevice(curTargetDevice)
@@ -1793,9 +1979,7 @@ class AurisMediaDecoder(
             }
         }
 
-        state.activeTrack = null
-        state.activeNativeAAudio = null
-        state.usedAAudio = false
+        // Sink fields already reset above before Generic Driver check
 
         val useDirectTransfer = currentEngineSettings.isTransferEngineEnabled &&
             currentEngineSettings.transferEngineMode == TransferEngineMode.DIRECT_HAL
@@ -2066,7 +2250,7 @@ class AurisMediaDecoder(
         state.usedAAudio = false
 
         val currentEngineSettings = audiophileSettings()
-        val curTargetDevice = resolvePreferredTargetDevice(currentEngineSettings.routingPreference)
+        val curTargetDevice = resolvePreferredTargetDevice(currentEngineSettings.routingPreference, currentEngineSettings.outputEngine)
         val curIsUsbTarget = isUsbDevice(curTargetDevice)
         val curIsBtTarget = isBluetoothAudioDevice(curTargetDevice)
         val curIsWiredTarget = isWiredAnalogDevice(curTargetDevice)
@@ -2238,7 +2422,7 @@ class AurisMediaDecoder(
         val speedActive = abs(curSpeed.speed - 1.0f) > 0.005f || !curSpeed.pitchLock
         val loopPreampActive = activeLoop != null && activeLoop.isActive && abs(activeLoop.preampDb) > 0.01f
         val rawOrDirectRequested = liveSettings.isBitPerfectEnabled || liveSettings.isRawPcmEnabled
-        val needsSoftwareFadeIn = !state.usedAAudio && state.pendingSoftwareFadeFrames > 0
+        val needsSoftwareFadeIn = !state.usedAAudio && !state.usedUsbGeneric && state.pendingSoftwareFadeFrames > 0
         val effectiveAllowDirectBypass = allowDirectBypass && !needsSoftwareFadeIn
 
         val isExactUnmodifiedMatch = effectiveAllowDirectBypass &&
@@ -2258,8 +2442,8 @@ class AurisMediaDecoder(
             !loopPreampActive &&
             state.actualSinkSampleRate == state.sampleRate &&
             state.channelCount == state.actualSinkChannels &&
-            DirectHalManager.isLinearIntegerEncoding(state.pcmEncoding) &&
-            DirectHalManager.isLinearIntegerEncoding(state.targetOutputEncoding) &&
+            isLinearPcmOrGenericInt(state.pcmEncoding, state.usedUsbGeneric) &&
+            isLinearPcmOrGenericInt(state.targetOutputEncoding, state.usedUsbGeneric) &&
             encodingBitDepth(state.pcmEncoding) < encodingBitDepth(state.targetOutputEncoding)
 
         val isHighResBypassMatch = effectiveAllowDirectBypass &&
@@ -2270,7 +2454,9 @@ class AurisMediaDecoder(
             state.actualSinkSampleRate == state.sampleRate &&
             (state.pcmEncoding == AudioFormat.ENCODING_PCM_FLOAT ||
                 state.pcmEncoding == AudioFormat.ENCODING_PCM_24BIT_PACKED ||
-                (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && state.pcmEncoding == AudioFormat.ENCODING_PCM_32BIT)) &&
+                state.pcmEncoding == 21 ||
+                ((state.usedUsbGeneric || Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) &&
+                    (state.pcmEncoding == AudioFormat.ENCODING_PCM_32BIT || state.pcmEncoding == 22))) &&
             state.targetOutputEncoding != AudioFormat.ENCODING_PCM_16BIT &&
             encodingBitDepth(state.pcmEncoding) <= encodingBitDepth(state.targetOutputEncoding)
 
@@ -2304,6 +2490,8 @@ class AurisMediaDecoder(
                 usedAAudio = state.usedAAudio,
                 nativeEngine = state.activeNativeAAudio,
                 audioTrack = state.activeTrack,
+                usedUsbGeneric = state.usedUsbGeneric,
+                usbDacEngine = state.activeUsbDacEngine,
                 floatScratch = state.floatTransferBuffer,
                 byteScratch = state.rawByteTransferBuffer,
                 onGrowFloatScratch = { state.floatTransferBuffer = it },
@@ -2419,6 +2607,8 @@ class AurisMediaDecoder(
             usedAAudio = state.usedAAudio,
             nativeEngine = state.activeNativeAAudio,
             audioTrack = state.activeTrack,
+            usedUsbGeneric = state.usedUsbGeneric,
+            usbDacEngine = state.activeUsbDacEngine,
             shortScratch = state.pcmTransferBuffer,
             byteScratch = state.rawByteTransferBuffer,
             onGrowShortScratch = { state.pcmTransferBuffer = it },
@@ -2447,9 +2637,27 @@ class AurisMediaDecoder(
         resources: PlaybackSessionResources,
         sessionTelemetry: SessionTelemetryState,
         onProvideGaplessNextTrack: (() -> Track?)?,
-        onGaplessTrackTransition: ((nextTrack: Track, durationMs: Long) -> Unit)?
+        onGaplessTrackTransition: ((nextTrack: Track, durationMs: Long) -> Unit)?,
+        onExternalSinkRemoved: () -> Unit = {}
     ) {
-        if (state.usedAAudio) {
+        if (state.usedUsbGeneric) {
+            val uHealth = state.activeUsbDacEngine?.getTelemetry()
+            if (uHealth == null || uHealth.isDisconnected || !uHealth.isDeviceOpen) {
+                Log.w("AurisMediaDecoder", "USB Generic Driver DAC disconnected or closed during playback -> stopping safely")
+                usbGenericDriverManager?.closeSessionIfMatches(state.activeUsbDacEngine)
+                val keepAliveRef = state.usbKeepAliveTrack
+                detachSinkRefsFromLock(null, null, state.activeUsbDacEngine, keepAliveRef)
+                releaseUsbKeepAliveTrack(keepAliveRef)
+                state.usedUsbGeneric = false
+                state.activeUsbDacEngine = null
+                state.usbKeepAliveTrack = null
+                sessionTelemetry.activeUsbDacEngine = null
+                resources.activeUsbDacEngine = null
+                resources.usbKeepAliveTrack = null
+                onExternalSinkRemoved()
+                return
+            }
+        } else if (state.usedAAudio) {
             val natHealth = state.activeNativeAAudio?.getTelemetry()
             if (natHealth != null && (natHealth.isDisconnected || natHealth.streamStateCode == 13 || natHealth.lastErrorCode < 0)) {
                 sessionTelemetry.lastErrorCode = natHealth.lastErrorCode
@@ -2478,7 +2686,9 @@ class AurisMediaDecoder(
             stemProcessor.reset()
             state.preRolledFrames.clear()
             state.pendingPreRollEos = false
-            if (state.usedAAudio) {
+            if (state.usedUsbGeneric) {
+                state.activeUsbDacEngine?.flush()
+            } else if (state.usedAAudio) {
                 state.activeNativeAAudio?.flush()
             } else {
                 try {
@@ -2514,7 +2724,11 @@ class AurisMediaDecoder(
                 stemProcessor.reset()
                 state.preRolledFrames.clear()
                 state.pendingPreRollEos = false
-                if (state.usedAAudio) state.activeNativeAAudio?.flush()
+                if (state.usedUsbGeneric) {
+                    state.activeUsbDacEngine?.flush()
+                } else if (state.usedAAudio) {
+                    state.activeNativeAAudio?.flush()
+                }
                 state.inputEosSent = false
                 state.isEos = false
             }
@@ -2673,16 +2887,24 @@ class AurisMediaDecoder(
         if (frameBuffer != null && frameSize > 0 && pendingSeekUs == null && activeSessionId.get() == mySessionId) {
             currentPositionUs = framePtsUs
             val curNativeSnap = if (state.usedAAudio) state.activeNativeAAudio?.getTelemetry() else null
+            val curUsbSnap = if (state.usedUsbGeneric) state.activeUsbDacEngine?.getTelemetry() else null
             val curAtRef = state.activeTrack
-            val sinkQueueDelayMs = if (state.usedAAudio && curNativeSnap != null) {
-                if (curNativeSnap.framesWritten > curNativeSnap.framesRead) {
-                    val cap = curNativeSnap.bufferCapacityInFrames.toLong().coerceAtLeast(activeProfile.frames.toLong()).coerceAtLeast(2048L)
-                    val queued = (curNativeSnap.framesWritten - curNativeSnap.framesRead).coerceIn(0L, cap)
-                    ((queued * 1000L) / state.actualSinkSampleRate.coerceAtLeast(8000)).coerceIn(0L, 1200L)
-                } else 0L
-            } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && curAtRef != null) {
-                ((curAtRef.bufferSizeInFrames.toLong() * 500L) / state.actualSinkSampleRate.coerceAtLeast(8000)).coerceIn(0L, 1200L)
-            } else 0L
+            val sinkQueueDelayMs = when {
+                state.usedUsbGeneric && curUsbSnap != null -> {
+                    ((curUsbSnap.ringFilledFrames.toLong() * 1000L) / state.actualSinkSampleRate.coerceAtLeast(8000)).coerceIn(0L, 1200L)
+                }
+                state.usedAAudio && curNativeSnap != null -> {
+                    if (curNativeSnap.framesWritten > curNativeSnap.framesRead) {
+                        val cap = curNativeSnap.bufferCapacityInFrames.toLong().coerceAtLeast(activeProfile.frames.toLong()).coerceAtLeast(2048L)
+                        val queued = (curNativeSnap.framesWritten - curNativeSnap.framesRead).coerceIn(0L, cap)
+                        ((queued * 1000L) / state.actualSinkSampleRate.coerceAtLeast(8000)).coerceIn(0L, 1200L)
+                    } else 0L
+                }
+                Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && curAtRef != null -> {
+                    ((curAtRef.bufferSizeInFrames.toLong() * 500L) / state.actualSinkSampleRate.coerceAtLeast(8000)).coerceIn(0L, 1200L)
+                }
+                else -> 0L
+            }
             val heardPosMs = (currentPositionUs / 1000L - sinkQueueDelayMs).coerceAtLeast(0L)
             onProgress(heardPosMs, totalDurationUs / 1000L)
 
@@ -2702,7 +2924,9 @@ class AurisMediaDecoder(
                     stemProcessor.reset()
                     state.preRolledFrames.clear()
                     state.pendingPreRollEos = false
-                    if (state.usedAAudio) {
+                    if (state.usedUsbGeneric) {
+                        state.activeUsbDacEngine?.flush()
+                    } else if (state.usedAAudio) {
                         state.activeNativeAAudio?.flush()
                     }
                     if (outIndex >= 0) codec?.releaseOutputBuffer(outIndex, false)
@@ -2759,7 +2983,7 @@ class AurisMediaDecoder(
                 sessionTelemetry.lastErrorCode = written
                 sessionTelemetry.recoveryEvents++
                 Log.w("AurisMediaDecoder", "Audio sink write error code: $written")
-                if (written == AudioTrack.ERROR_DEAD_OBJECT || written == -32 || written == -899 || state.usedAAudio) {
+                if (written == AudioTrack.ERROR_DEAD_OBJECT || written == -32 || written == -899 || state.usedAAudio || state.usedUsbGeneric) {
                     state.needsStreamRecovery = true
                     if (outIndex >= 0) codec?.releaseOutputBuffer(outIndex, false)
                     return
@@ -2767,7 +2991,15 @@ class AurisMediaDecoder(
             }
 
             val curAtForXrun = state.activeTrack
-            if (state.usedAAudio && state.activeNativeAAudio != null) {
+            if (state.usedUsbGeneric && state.activeUsbDacEngine != null) {
+                val uSnap = state.activeUsbDacEngine?.getTelemetry()
+                val uXruns = uSnap?.underrunEvents?.toInt() ?: state.prevUnderruns
+                if (uXruns > state.prevUnderruns) {
+                    state.prevUnderruns = uXruns
+                    sessionTelemetry.recoveryEvents++
+                    emitSessionTelemetry(mySessionId, sessionTelemetry, "STARTED")
+                }
+            } else if (state.usedAAudio && state.activeNativeAAudio != null) {
                 val snap = state.activeNativeAAudio?.getTelemetry()
                 if (snap != null && snap.underrunCount > state.prevUnderruns) {
                     state.prevUnderruns = snap.underrunCount
@@ -2842,7 +3074,10 @@ class AurisMediaDecoder(
         val liveSettings = audiophileSettings()
         if (!liveSettings.isGaplessEnabled || onProvideGaplessNextTrack == null) return false
         if (state.needsStreamRecovery || activeSessionId.get() != mySessionId || !scope.isActive) return false
-        if ((state.usedAAudio && state.activeNativeAAudio == null) || (!state.usedAAudio && state.activeTrack == null)) {
+        if ((state.usedUsbGeneric && state.activeUsbDacEngine == null) ||
+            (state.usedAAudio && state.activeNativeAAudio == null) ||
+            (!state.usedUsbGeneric && !state.usedAAudio && state.activeTrack == null)
+        ) {
             return false
         }
 
@@ -2967,7 +3202,7 @@ class AurisMediaDecoder(
 
         val ready = nextPipeline ?: return false
         val nextState = ready.state
-        val curTargetDevice = resolvePreferredTargetDevice(liveSettings.routingPreference)
+        val curTargetDevice = resolvePreferredTargetDevice(liveSettings.routingPreference, liveSettings.outputEngine)
         val curIsUsbTarget = isUsbDevice(curTargetDevice)
         val curIsBtTarget = isBluetoothAudioDevice(curTargetDevice)
         val curHalNativeRate = audioManager.getProperty(AudioManager.PROPERTY_OUTPUT_SAMPLE_RATE)?.toIntOrNull() ?: 48000
@@ -2993,8 +3228,14 @@ class AurisMediaDecoder(
         val curSoftVol = !liveSettings.bypassAndroidVolume && !isUnityVolume()
         val nextSpeed = speedConfig()
         val nextSpeedActive = abs(nextSpeed.speed - 1.0f) > 0.005f || !nextSpeed.pitchLock
-        val sameSinkParams = nextOutputPlan.sampleRateHz == state.actualSinkSampleRate &&
-            nextOutputPlan.androidEncoding == state.targetOutputEncoding
+        val sameSinkParams = if (state.usedUsbGeneric) {
+            liveSettings.outputEngine == OutputEngineType.USB_GENERIC_LIBUSB &&
+                nextState.sampleRate == state.actualSinkSampleRate &&
+                encodingBitDepth(nextState.pcmEncoding) == encodingBitDepth(state.targetOutputEncoding)
+        } else {
+            nextOutputPlan.sampleRateHz == state.actualSinkSampleRate &&
+                nextOutputPlan.androidEncoding == state.targetOutputEncoding
+        }
         val usbBpChangeConflict = sessionTelemetry.appliedUsbMixerAttr != null &&
             (!isBypass || curSoftVol || nextSpeedActive || !liveSettings.isBitPerfectEnabled || !sameSinkParams)
 
@@ -3028,6 +3269,8 @@ class AurisMediaDecoder(
                     usedAAudio = state.usedAAudio,
                     nativeEngine = state.activeNativeAAudio,
                     audioTrack = state.activeTrack,
+                    usedUsbGeneric = state.usedUsbGeneric,
+                    usbDacEngine = state.activeUsbDacEngine,
                     shortScratch = state.pcmTransferBuffer,
                     byteScratch = state.rawByteTransferBuffer,
                     onGrowShortScratch = { state.pcmTransferBuffer = it },
@@ -3209,6 +3452,8 @@ class AurisMediaDecoder(
                 usedAAudio = state.usedAAudio,
                 nativeEngine = state.activeNativeAAudio,
                 audioTrack = state.activeTrack,
+                usedUsbGeneric = state.usedUsbGeneric,
+                usbDacEngine = state.activeUsbDacEngine,
                 shortScratch = state.pcmTransferBuffer,
                 byteScratch = state.rawByteTransferBuffer,
                 onGrowShortScratch = { state.pcmTransferBuffer = it },
@@ -3239,6 +3484,8 @@ class AurisMediaDecoder(
                 usedAAudio = state.usedAAudio,
                 nativeEngine = state.activeNativeAAudio,
                 audioTrack = state.activeTrack,
+                usedUsbGeneric = state.usedUsbGeneric,
+                usbDacEngine = state.activeUsbDacEngine,
                 shortScratch = state.pcmTransferBuffer,
                 byteScratch = state.rawByteTransferBuffer,
                 onGrowShortScratch = { state.pcmTransferBuffer = it },
@@ -3288,13 +3535,92 @@ class AurisMediaDecoder(
         } catch (_: Exception) {}
     }
 
+    private fun createAndStartUsbAudioFlingerKeepAlive(): AudioTrack? {
+        return try {
+            val sampleRate = 48000
+            val frames = 4800
+            val byteSize = frames * 2
+            val minBuf = AudioTrack.getMinBufferSize(
+                sampleRate,
+                AudioFormat.CHANNEL_OUT_MONO,
+                AudioFormat.ENCODING_PCM_16BIT
+            ).coerceAtLeast(byteSize)
+            val attrs = AudioAttributes.Builder()
+                .setUsage(AudioAttributes.USAGE_MEDIA)
+                .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
+                .build()
+            val fmt = AudioFormat.Builder()
+                .setSampleRate(sampleRate)
+                .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
+                .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+                .build()
+            val track = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                AudioTrack.Builder()
+                    .setAudioAttributes(attrs)
+                    .setAudioFormat(fmt)
+                    .setTransferMode(AudioTrack.MODE_STATIC)
+                    .setBufferSizeInBytes(byteSize.coerceAtLeast(minBuf))
+                    .build()
+            } else {
+                @Suppress("DEPRECATION")
+                AudioTrack(
+                    attrs,
+                    fmt,
+                    byteSize.coerceAtLeast(minBuf),
+                    AudioTrack.MODE_STATIC,
+                    AudioManager.AUDIO_SESSION_ID_GENERATE
+                )
+            }
+            if (track.state != AudioTrack.STATE_INITIALIZED) {
+                try { track.release() } catch (_: Throwable) {}
+                return null
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                val outputs = audioManager.getDevices(AudioManager.GET_DEVICES_OUTPUTS)
+                val speaker = outputs.firstOrNull { it.type == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER }
+                    ?: outputs.firstOrNull { it.type == AudioDeviceInfo.TYPE_BUILTIN_EARPIECE }
+                if (speaker != null) {
+                    track.setPreferredDevice(speaker)
+                }
+            }
+            val zeros = ByteArray(byteSize)
+            val written = track.write(zeros, 0, zeros.size)
+            if (written > 0) {
+                val writtenFrames = (written / 2).coerceIn(1, frames)
+                track.setLoopPoints(0, writtenFrames, -1)
+            }
+            track.setVolume(0.0f)
+            if (!isPaused) {
+                track.play()
+            }
+            track
+        } catch (_: Throwable) {
+            null
+        }
+    }
+
+    private fun releaseUsbKeepAliveTrack(track: AudioTrack?) {
+        if (track == null) return
+        try {
+            if (track.state == AudioTrack.STATE_INITIALIZED) {
+                track.pause()
+                track.flush()
+                track.stop()
+            }
+            track.release()
+        } catch (_: Throwable) {}
+    }
+
     private fun abortAttemptSinkResources(
         state: PlaybackPipelineState,
         resources: PlaybackSessionResources,
         sessionTelemetry: SessionTelemetryState
     ) {
         try { state.activeNativeAAudio?.abortWrites() } catch (_: Exception) {}
-        detachSinkRefsFromLock(state.activeTrack, state.activeNativeAAudio)
+        try { state.activeUsbDacEngine?.abortWrites() } catch (_: Exception) {}
+        val usbRef = state.activeUsbDacEngine
+        val keepAliveRef = state.usbKeepAliveTrack
+        detachSinkRefsFromLock(state.activeTrack, state.activeNativeAAudio, usbRef, keepAliveRef)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
             sessionTelemetry.appliedUsbMixerAttr?.let { (attrs, dev) ->
                 try { audioManager.clearPreferredMixerAttributes(attrs, dev) } catch (_: Exception) {}
@@ -3302,13 +3628,20 @@ class AurisMediaDecoder(
             sessionTelemetry.appliedUsbMixerAttr = null
         }
         try { state.activeNativeAAudio?.release() } catch (_: Exception) {}
+        try { usbGenericDriverManager?.closeSessionIfMatches(usbRef) } catch (_: Exception) {}
+        releaseUsbKeepAliveTrack(keepAliveRef)
         try { state.activeTrack?.pause(); state.activeTrack?.flush(); state.activeTrack?.stop(); state.activeTrack?.release() } catch (_: Exception) {}
         state.activeNativeAAudio = null
         state.activeTrack = null
+        state.activeUsbDacEngine = null
+        state.usbKeepAliveTrack = null
         sessionTelemetry.activeNativeAAudio = null
         sessionTelemetry.activeTrack = null
+        sessionTelemetry.activeUsbDacEngine = null
         resources.activeNativeAAudio = null
         resources.activeTrack = null
+        resources.activeUsbDacEngine = null
+        resources.usbKeepAliveTrack = null
     }
 
     private fun teardownAttemptSink(
@@ -3337,7 +3670,9 @@ class AurisMediaDecoder(
             state.localRoutingListener = null
             resources.localRoutingListener = null
         }
-        detachSinkRefsFromLock(state.activeTrack, state.activeNativeAAudio)
+        val usbRef = state.activeUsbDacEngine
+        val keepAliveRef = state.usbKeepAliveTrack
+        detachSinkRefsFromLock(state.activeTrack, state.activeNativeAAudio, usbRef, keepAliveRef)
         val natToHandle = state.activeNativeAAudio
         val parkedWarm = if (isNaturalEosDrain && state.usedAAudio && natToHandle != null) {
             parkWarmAAudioIfEligible(natToHandle, state.warmSignature, state.lastBurstMultiplier)
@@ -3350,6 +3685,13 @@ class AurisMediaDecoder(
             }
             try { natToHandle?.release() } catch (_: Exception) {}
         }
+        if (usbRef != null) {
+            if (!isNaturalEosDrain) {
+                try { usbRef.abortWrites() } catch (_: Exception) {}
+            }
+            try { usbGenericDriverManager?.closeSessionIfMatches(usbRef) } catch (_: Exception) {}
+        }
+        releaseUsbKeepAliveTrack(keepAliveRef)
         try {
             state.activeTrack?.let { at ->
                 if (!isNaturalEosDrain && at.state == AudioTrack.STATE_INITIALIZED) {
@@ -3362,10 +3704,15 @@ class AurisMediaDecoder(
         } catch (_: Exception) {}
         state.activeNativeAAudio = null
         state.activeTrack = null
+        state.activeUsbDacEngine = null
+        state.usbKeepAliveTrack = null
         sessionTelemetry.activeNativeAAudio = null
         sessionTelemetry.activeTrack = null
+        sessionTelemetry.activeUsbDacEngine = null
         resources.activeNativeAAudio = null
         resources.activeTrack = null
+        resources.activeUsbDacEngine = null
+        resources.usbKeepAliveTrack = null
     }
 
     private fun resetExtractorAndPipelineForRecovery(
@@ -3399,6 +3746,8 @@ class AurisMediaDecoder(
         val sessionTelemetry = res.sessionTelemetry
         val activeTrack = res.activeTrack
         val activeNativeAAudio = res.activeNativeAAudio
+        val activeUsbGeneric = res.activeUsbDacEngine
+        val usbKeepAlive = res.usbKeepAliveTrack
         val localRoutingListener = res.localRoutingListener
         val localDeviceCallback = res.localDeviceCallback
         val localMixerListener = res.localMixerListener
@@ -3433,6 +3782,12 @@ class AurisMediaDecoder(
                 nativeAAudio = null
                 aaudioDeviceCallback = null
             }
+            if (activeUsbGeneric != null && activeUsbDacEngineRef === activeUsbGeneric) {
+                activeUsbDacEngineRef = null
+            }
+            if (usbKeepAlive != null && usbKeepAliveTrack === usbKeepAlive) {
+                usbKeepAliveTrack = null
+            }
         }
         dspProcessor.resetAnalysis()
         val isParkedWarm = synchronized(warmNativeLock) {
@@ -3442,6 +3797,11 @@ class AurisMediaDecoder(
             try { activeNativeAAudio?.abortWrites() } catch (_: Exception) {}
             try { activeNativeAAudio?.release() } catch (_: Exception) {}
         }
+        if (activeUsbGeneric != null) {
+            try { activeUsbGeneric.abortWrites() } catch (_: Exception) {}
+            try { usbGenericDriverManager?.closeSessionIfMatches(activeUsbGeneric) } catch (_: Exception) {}
+        }
+        releaseUsbKeepAliveTrack(usbKeepAlive)
         try {
             activeTrack?.let { at ->
                 if (at.state == AudioTrack.STATE_INITIALIZED) {
@@ -3466,6 +3826,8 @@ class AurisMediaDecoder(
         @Volatile var codec: MediaCodec? = null
         @Volatile var activeTrack: AudioTrack? = null
         @Volatile var activeNativeAAudio: NativeAAudioEngine? = null
+        @Volatile var activeUsbDacEngine: NativeUsbDacEngine? = null
+        @Volatile var usbKeepAliveTrack: AudioTrack? = null
         @Volatile var localRoutingListener: AudioRouting.OnRoutingChangedListener? = null
         @Volatile var localDeviceCallback: AudioDeviceCallback? = null
         @Volatile var localMixerListener: Any? = null
@@ -3534,10 +3896,22 @@ class AurisMediaDecoder(
         }
     }
 
+    private fun isLinearPcmOrGenericInt(encoding: Int, usedUsbGeneric: Boolean): Boolean {
+        if (usedUsbGeneric) {
+            return encoding == AudioFormat.ENCODING_PCM_16BIT ||
+                encoding == 21 ||
+                encoding == 22 ||
+                encoding == AudioFormat.ENCODING_PCM_24BIT_PACKED
+        }
+        return DirectHalManager.isLinearIntegerEncoding(encoding)
+    }
+
     private fun encodingBitDepth(encoding: Int): Int {
         return when {
             encoding == AudioFormat.ENCODING_PCM_FLOAT -> 32
+            encoding == 22 -> 32
             Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && encoding == AudioFormat.ENCODING_PCM_32BIT -> 32
+            encoding == 21 -> 24
             Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && encoding == AudioFormat.ENCODING_PCM_24BIT_PACKED -> 24
             encoding == AudioFormat.ENCODING_PCM_24BIT_PACKED -> 24
             else -> 16
@@ -3545,7 +3919,8 @@ class AurisMediaDecoder(
     }
 
     private fun resolvePreferredTargetDevice(
-        routingPref: AudioRoutingPreference = AudioRoutingPreference.AUTO
+        routingPref: AudioRoutingPreference = AudioRoutingPreference.AUTO,
+        outputEngine: OutputEngineType = OutputEngineType.AAUDIO_MMAP_EXCLUSIVE
     ): AudioDeviceInfo? {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) return null
         val outputs = audioManager.getDevices(AudioManager.GET_DEVICES_OUTPUTS)
@@ -3556,7 +3931,16 @@ class AurisMediaDecoder(
                 it.type == AudioDeviceInfo.TYPE_AUX_LINE
         }
         val usbOut = outputs.firstOrNull { isUsbDevice(it) }
+        val btOut = outputs.firstOrNull { isBluetoothAudioDevice(it) }
         val internalSpeaker = outputs.firstOrNull { it.type == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER }
+
+        when (outputEngine) {
+            OutputEngineType.USB_DAC_NATIVE,
+            OutputEngineType.USB_GENERIC_LIBUSB -> usbOut?.let { return it }
+            OutputEngineType.BLUETOOTH_A2DP -> btOut?.let { return it }
+            OutputEngineType.AAUDIO_MMAP_EXCLUSIVE,
+            OutputEngineType.AUDIOTRACK_DIRECT -> Unit
+        }
 
         when (routingPref) {
             AudioRoutingPreference.PREFER_USB_DAC -> usbOut?.let { return it }
@@ -3567,7 +3951,7 @@ class AurisMediaDecoder(
 
         @Suppress("DEPRECATION")
         if (audioManager.isBluetoothA2dpOn) {
-            outputs.firstOrNull { it.type == AudioDeviceInfo.TYPE_BLUETOOTH_A2DP }?.let { return it }
+            btOut?.let { return it }
         }
         return usbOut
             ?: wiredAnalog
@@ -3675,6 +4059,8 @@ class AurisMediaDecoder(
         usedAAudio: Boolean,
         nativeEngine: NativeAAudioEngine?,
         audioTrack: AudioTrack?,
+        usedUsbGeneric: Boolean = false,
+        usbDacEngine: NativeUsbDacEngine? = null,
         shortScratch: ShortArray,
         byteScratch: ByteArray,
         onGrowShortScratch: (ShortArray) -> Unit,
@@ -3694,14 +4080,23 @@ class AurisMediaDecoder(
                     bitDepth = 32,
                     channels = sinkChannels
                 )
-                return if (usedAAudio && nativeEngine != null) {
+                return if (usedUsbGeneric && usbDacEngine != null) {
+                    val outBytes = sampleCount * 4
+                    var bBuf = byteScratch
+                    if (bBuf.size < outBytes) {
+                        bBuf = ByteArray(outBytes * 2)
+                        onGrowByteScratch(bBuf)
+                    }
+                    packFloatsToPcm32Le(floats, sampleCount, bBuf)
+                    usbDacEngine.writeBytes(bBuf, 0, outBytes)
+                } else if (usedAAudio && nativeEngine != null) {
                     nativeEngine.writeFloats(floats, 0, sampleCount)
                 } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && audioTrack != null) {
                     audioTrack.write(floats, 0, sampleCount, AudioTrack.WRITE_BLOCKING)
                 } else 0
             }
-            Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
-                dstEncoding == AudioFormat.ENCODING_PCM_32BIT -> {
+            (usedUsbGeneric || Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) &&
+                (dstEncoding == 22 || dstEncoding == AudioFormat.ENCODING_PCM_32BIT) -> {
                 val outBytes = sampleCount * 4
                 var bBuf = byteScratch
                 if (bBuf.size < outBytes) {
@@ -3718,14 +4113,16 @@ class AurisMediaDecoder(
                     sampleRateHz = sinkSampleRate,
                     channels = sinkChannels
                 )
-                return if (usedAAudio && nativeEngine != null) {
+                return if (usedUsbGeneric && usbDacEngine != null) {
+                    usbDacEngine.writeBytes(bBuf, 0, outBytes)
+                } else if (usedAAudio && nativeEngine != null) {
                     nativeEngine.writeBytes(bBuf, 0, outBytes)
                 } else {
                     audioTrack?.write(bBuf, 0, outBytes, AudioTrack.WRITE_BLOCKING) ?: 0
                 }
             }
-            Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
-                dstEncoding == AudioFormat.ENCODING_PCM_24BIT_PACKED -> {
+            (usedUsbGeneric || Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) &&
+                (dstEncoding == 21 || dstEncoding == AudioFormat.ENCODING_PCM_24BIT_PACKED) -> {
                 val outBytes = sampleCount * 3
                 var bBuf = byteScratch
                 if (bBuf.size < outBytes) {
@@ -3746,7 +4143,9 @@ class AurisMediaDecoder(
                     sampleRateHz = sinkSampleRate,
                     channels = sinkChannels
                 )
-                return if (usedAAudio && nativeEngine != null) {
+                return if (usedUsbGeneric && usbDacEngine != null) {
+                    usbDacEngine.writeBytes(bBuf, 0, outBytes)
+                } else if (usedAAudio && nativeEngine != null) {
                     nativeEngine.writeBytes(bBuf, 0, outBytes)
                 } else {
                     audioTrack?.write(bBuf, 0, outBytes, AudioTrack.WRITE_BLOCKING) ?: 0
@@ -3775,7 +4174,20 @@ class AurisMediaDecoder(
                     bitDepth = 16,
                     channels = sinkChannels
                 )
-                return if (usedAAudio && nativeEngine != null) {
+                return if (usedUsbGeneric && usbDacEngine != null) {
+                    val outBytes = sampleCount * 2
+                    var bBuf = byteScratch
+                    if (bBuf.size < outBytes) {
+                        bBuf = ByteArray(outBytes * 2)
+                        onGrowByteScratch(bBuf)
+                    }
+                    for (i in 0 until sampleCount) {
+                        val v = sBuf[i].toInt()
+                        bBuf[i * 2] = (v and 0xFF).toByte()
+                        bBuf[i * 2 + 1] = ((v ushr 8) and 0xFF).toByte()
+                    }
+                    usbDacEngine.writeBytes(bBuf, 0, outBytes)
+                } else if (usedAAudio && nativeEngine != null) {
                     nativeEngine.writeShorts(sBuf, 0, sampleCount)
                 } else {
                     audioTrack?.write(sBuf, 0, sampleCount) ?: 0
@@ -3795,6 +4207,8 @@ class AurisMediaDecoder(
         usedAAudio: Boolean,
         nativeEngine: NativeAAudioEngine?,
         audioTrack: AudioTrack?,
+        usedUsbGeneric: Boolean = false,
+        usbDacEngine: NativeUsbDacEngine? = null,
         floatScratch: FloatArray,
         byteScratch: ByteArray,
         onGrowFloatScratch: (FloatArray) -> Unit,
@@ -3822,6 +4236,8 @@ class AurisMediaDecoder(
                 channels = dstChannels
             )
             return when {
+                usedUsbGeneric && usbDacEngine != null ->
+                    usbDacEngine.writeBytes(bytesBuf, 0, byteCount)
                 usedAAudio && nativeEngine != null ->
                     nativeEngine.writeBytes(bytesBuf, 0, byteCount)
                 else ->
@@ -3831,8 +4247,8 @@ class AurisMediaDecoder(
 
         // Lossless MSB-aligned integer bit-depth widening (16->24, 16->32, 24->32) without float conversion or dither
         if (srcChannels == dstChannels &&
-            DirectHalManager.isLinearIntegerEncoding(srcEncoding) &&
-            DirectHalManager.isLinearIntegerEncoding(dstEncoding) &&
+            isLinearPcmOrGenericInt(srcEncoding, usedUsbGeneric) &&
+            isLinearPcmOrGenericInt(dstEncoding, usedUsbGeneric) &&
             encodingBitDepth(srcEncoding) < encodingBitDepth(dstEncoding)
         ) {
             var srcBuf = byteScratch
@@ -3857,6 +4273,8 @@ class AurisMediaDecoder(
                 channels = dstChannels
             )
             return when {
+                usedUsbGeneric && usbDacEngine != null ->
+                    usbDacEngine.writeBytes(widenedBytes, 0, widenedBytes.size)
                 usedAAudio && nativeEngine != null ->
                     nativeEngine.writeBytes(widenedBytes, 0, widenedBytes.size)
                 else ->
@@ -3932,14 +4350,25 @@ class AurisMediaDecoder(
                 bitDepth = 32,
                 channels = dstChannels
             )
-            return if (usedAAudio && nativeEngine != null) {
+            return if (usedUsbGeneric && usbDacEngine != null) {
+                val outBytes = stereoLen * 4
+                var bytesBuf = byteScratch
+                if (bytesBuf.size < outBytes) {
+                    bytesBuf = ByteArray(outBytes * 2)
+                    onGrowByteScratch(bytesBuf)
+                }
+                packFloatsToPcm32Le(stereoFloats, stereoLen, bytesBuf)
+                usbDacEngine.writeBytes(bytesBuf, 0, outBytes)
+            } else if (usedAAudio && nativeEngine != null) {
                 nativeEngine.writeFloats(stereoFloats, 0, stereoLen)
             } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && audioTrack != null) {
                 audioTrack.write(stereoFloats, 0, stereoLen, AudioTrack.WRITE_BLOCKING)
             } else 0
         }
 
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && dstEncoding == AudioFormat.ENCODING_PCM_32BIT) {
+        if ((usedUsbGeneric || Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) &&
+            (dstEncoding == 22 || dstEncoding == AudioFormat.ENCODING_PCM_32BIT)
+        ) {
             val outBytes = stereoLen * 4
             var bytesBuf = byteScratch
             if (bytesBuf.size < outBytes) {
@@ -3956,7 +4385,9 @@ class AurisMediaDecoder(
                 sampleRateHz = sinkSampleRate,
                 channels = dstChannels
             )
-            return if (usedAAudio && nativeEngine != null) {
+            return if (usedUsbGeneric && usbDacEngine != null) {
+                usbDacEngine.writeBytes(bytesBuf, 0, outBytes)
+            } else if (usedAAudio && nativeEngine != null) {
                 nativeEngine.writeBytes(bytesBuf, 0, outBytes)
             } else {
                 audioTrack?.write(bytesBuf, 0, outBytes, AudioTrack.WRITE_BLOCKING) ?: 0
@@ -3980,7 +4411,9 @@ class AurisMediaDecoder(
             sampleRateHz = sinkSampleRate,
             channels = dstChannels
         )
-        return if (usedAAudio && nativeEngine != null) {
+        return if (usedUsbGeneric && usbDacEngine != null) {
+            usbDacEngine.writeBytes(bytesBuf, 0, outBytes)
+        } else if (usedAAudio && nativeEngine != null) {
             nativeEngine.writeBytes(bytesBuf, 0, outBytes)
         } else {
             audioTrack?.write(bytesBuf, 0, outBytes, AudioTrack.WRITE_BLOCKING) ?: 0
@@ -4104,7 +4537,9 @@ class AurisMediaDecoder(
     private fun bytesPerStereoFrame(encoding: Int): Int {
         return when {
             encoding == AudioFormat.ENCODING_PCM_FLOAT -> 8
+            encoding == 22 -> 8
             Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && encoding == AudioFormat.ENCODING_PCM_32BIT -> 8
+            encoding == 21 -> 6
             Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && encoding == AudioFormat.ENCODING_PCM_24BIT_PACKED -> 6
             encoding == AudioFormat.ENCODING_PCM_24BIT_PACKED -> 6
             else -> 4
@@ -4669,6 +5104,9 @@ class AurisMediaDecoder(
             try {
                 nativeAAudio?.setDuckGain(currentDuckGain)
             } catch (_: Exception) {}
+            try {
+                activeUsbDacEngineRef?.setDuckGain(currentDuckGain)
+            } catch (_: Exception) {}
         }
     }
 
@@ -4687,6 +5125,12 @@ class AurisMediaDecoder(
             try {
                 nativeAAudio?.pause()
             } catch (_: Exception) {}
+            try {
+                activeUsbDacEngineRef?.pause()
+            } catch (_: Exception) {}
+            try {
+                usbKeepAliveTrack?.pause()
+            } catch (_: Exception) {}
         }
     }
 
@@ -4698,6 +5142,12 @@ class AurisMediaDecoder(
             } catch (_: Exception) {}
             try {
                 nativeAAudio?.start()
+            } catch (_: Exception) {}
+            try {
+                activeUsbDacEngineRef?.resume()
+            } catch (_: Exception) {}
+            try {
+                usbKeepAliveTrack?.play()
             } catch (_: Exception) {}
         }
     }
@@ -4724,6 +5174,7 @@ class AurisMediaDecoder(
     private fun abortCurrentPlaybackWrites() {
         synchronized(trackLock) {
             try { nativeAAudio?.abortWrites() } catch (_: Exception) {}
+            try { activeUsbDacEngineRef?.abortWrites() } catch (_: Exception) {}
             try {
                 audioTrack?.let { at ->
                     if (at.state == AudioTrack.STATE_INITIALIZED) {
@@ -4736,11 +5187,17 @@ class AurisMediaDecoder(
     }
 
     private fun releaseCurrentAudioTrack() {
+        val usbToClose: NativeUsbDacEngine?
+        val keepAliveToRelease: AudioTrack?
         synchronized(trackLock) {
             val at = audioTrack
             val nat = nativeAAudio
+            usbToClose = activeUsbDacEngineRef
+            keepAliveToRelease = usbKeepAliveTrack
             audioTrack = null
             nativeAAudio = null
+            activeUsbDacEngineRef = null
+            usbKeepAliveTrack = null
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
                 aaudioDeviceCallback?.let { cb ->
                     try { audioManager.unregisterAudioDeviceCallback(cb) } catch (_: Exception) {}
@@ -4755,6 +5212,7 @@ class AurisMediaDecoder(
             routingListener = null
             try { nat?.abortWrites() } catch (_: Exception) {}
             try { nat?.release() } catch (_: Exception) {}
+            try { usbToClose?.abortWrites() } catch (_: Exception) {}
             try {
                 if (at != null && at.state == AudioTrack.STATE_INITIALIZED) {
                     at.pause()
@@ -4763,6 +5221,10 @@ class AurisMediaDecoder(
                 }
                 at?.release()
             } catch (_: Exception) {}
+        }
+        releaseUsbKeepAliveTrack(keepAliveToRelease)
+        if (usbToClose != null) {
+            try { usbGenericDriverManager?.closeSessionIfMatches(usbToClose) } catch (_: Exception) {}
         }
     }
 
@@ -4916,12 +5378,14 @@ class AurisMediaDecoder(
         stateStr: String
     ) {
         if (activeSessionId.get() != sessionId) return
+        val usedUsbGeneric = session.usedUsbGeneric
+        val usbRef = session.activeUsbDacEngine
         val usedAAudio = session.usedAAudio
         val activeNatRef = session.activeNativeAAudio
         val atRef = session.activeTrack
         val routed = findCurrentSinkDevice(usedAAudio, activeNatRef, atRef)
-        val routedIsUsb = isUsbDevice(routed)
-        val routedIsBt = isBluetoothAudioDevice(routed)
+        val routedIsUsb = usedUsbGeneric || isUsbDevice(routed)
+        val routedIsBt = !usedUsbGeneric && isBluetoothAudioDevice(routed)
 
         val liveDsp = session.dspSettings()
         val liveStems = session.stemSettings()
@@ -4929,11 +5393,22 @@ class AurisMediaDecoder(
             !(liveStems.isEnabled && liveStems.modifiesPcm) &&
             !session.aurisSoundActive()
         val activeOutRate = when {
+            usedUsbGeneric && usbRef != null ->
+                usbRef.getTelemetry()?.sampleRate?.takeIf { it > 0 } ?: session.actualSinkSampleRate
             usedAAudio && activeNatRef != null ->
                 activeNatRef.getTelemetry()?.sampleRate?.takeIf { it > 0 } ?: session.actualSinkSampleRate
             else -> atRef?.sampleRate?.takeIf { it > 0 } ?: session.actualSinkSampleRate
         }
         val activeOutEnc = when {
+            usedUsbGeneric && usbRef != null -> {
+                val uSnap = usbRef.getTelemetry()
+                when (uSnap?.subslotBytes) {
+                    4 -> 22
+                    3 -> 21
+                    2 -> AudioFormat.ENCODING_PCM_16BIT
+                    else -> session.targetOutputEncoding
+                }
+            }
             usedAAudio && activeNatRef != null ->
                 activeNatRef.getTelemetry()?.androidAudioEncoding ?: session.targetOutputEncoding
             else -> atRef?.audioFormat ?: session.targetOutputEncoding
@@ -4943,13 +5418,83 @@ class AurisMediaDecoder(
         val isSrcNow = activeOutRate > 0 && sampleRate > 0 && activeOutRate != sampleRate
         val isDepthReducedNow = maxOf(session.trackBitDepth, encodingBitDepth(pcmEncoding)) > encodingBitDepth(activeOutEnc)
         val isDitherNow = (activeOutEnc == AudioFormat.ENCODING_PCM_16BIT ||
+            activeOutEnc == 21 ||
             (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && activeOutEnc == AudioFormat.ENCODING_PCM_24BIT_PACKED)) &&
             (isSrcNow || isDepthReducedNow || !bypassNow)
 
         val mixerState = session.usbMixerState
         val streamActiveNow = (activeSessionId.get() == sessionId) && isPlaying && !isPaused
-        val isLinearIntOut = DirectHalManager.isLinearIntegerEncoding(activeOutEnc)
+        val isLinearIntOut = isLinearPcmOrGenericInt(activeOutEnc, usedUsbGeneric)
         val rawRequested = session.isRawPcmRequested
+
+        if (usedUsbGeneric && usbRef != null) {
+            usbGenericDriverManager?.updateRuntimeTelemetry(bypassNow)
+            val uSnap = usbRef.getTelemetry()
+            if (uSnap != null) {
+                session.onTelemetry(
+                    StreamRuntimeTelemetry(
+                        audioApi = "libusb (${uSnap.uacLabel})",
+                        requestedSharingMode = "BIT_PERFECT",
+                        actualSharingMode = if (bypassNow) "BIT_PERFECT" else "SHARED_DSP",
+                        isMmapUsed = false,
+                        requestedPerformanceMode = "ISOCHRONOUS",
+                        actualPerformanceMode = if (uSnap.isAsyncMode) "ASYNC_FB" else "ADAPTIVE_ISO",
+                        routedDeviceId = 0,
+                        routedDeviceName = session.activeUsbGenericDeviceName,
+                        routedDeviceType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) AudioDeviceInfo.TYPE_USB_DEVICE else 0,
+                        requestedSampleRate = sampleRate,
+                        actualSampleRate = uSnap.sampleRate.takeIf { it > 0 } ?: session.actualSinkSampleRate,
+                        requestedChannelCount = 2,
+                        actualChannelCount = uSnap.channels.coerceIn(1, 2),
+                        requestedEncoding = session.curPreferredEncoding,
+                        actualEncoding = activeOutEnc,
+                        framesPerBurst = (uSnap.sampleRate.coerceAtLeast(8000) / uSnap.packetsPerSecond.coerceAtLeast(1)).coerceAtLeast(1),
+                        bufferSizeInFrames = uSnap.ringFilledFrames,
+                        bufferCapacityInFrames = (uSnap.sampleRate.coerceAtLeast(48000) / 8),
+                        underrunCount = uSnap.underrunEvents.toInt(),
+                        streamState = if (stateStr == "STARTED" && uSnap.isStreaming) "LIBUSB_STREAMING" else stateStr,
+                        lastErrorCode = if (uSnap.lastLibusbError != 0) uSnap.lastLibusbError else session.lastErrorCode,
+                        recoveryEvents = session.recoveryEvents,
+                        isStreamActive = streamActiveNow,
+                        mmapVerificationMode = 0,
+                        nativeLoaded = NativeAAudioEngine.isNativeLoaded(),
+                        isUsbRouted = true,
+                        requestedMixerBehavior = "LIBUSB_UAC_DIRECT",
+                        actualMixerBehavior = "LIBUSB_KERNEL_BYPASS",
+                        mixerBehaviorVerifiedByListener = bypassNow,
+                        frameworkPreferredConfirmedBitPerfect = bypassNow,
+                        usbMixerChannelMask = AudioFormat.CHANNEL_OUT_STEREO,
+                        usbFallbackReason = if (bypassNow) null else "Auris DSP active on userspace libusb stream.",
+                        hardwareSampleRate = uSnap.sampleRate,
+                        hardwareChannelCount = uSnap.channels,
+                        hardwareFormat = activeOutEnc,
+                        decoderOutputEncoding = pcmEncoding,
+                        decoderChannelCount = session.channelCount,
+                        isSampleRateConverted = isSrcNow,
+                        isDitherActive = isDitherNow,
+                        isRawPcmRequested = rawRequested,
+                        isRawPcmActive = bypassNow && !isSrcNow,
+                        rawPcmAuditReason = if (bypassNow && !isSrcNow) {
+                            "Active: Userspace ${uSnap.uacLabel} isochronous PCM (${uSnap.pcmEncodingLabel}) bypassing Android AudioFlinger"
+                        } else {
+                            "Active: Userspace ${uSnap.uacLabel} libusb stream with Auris DSP/SRC"
+                        },
+                        outputLatencyMs = uSnap.estimatedLatencyMs,
+                        decoderEngine = session.decoderEngine,
+                        neonSimdActive = session.neonSimdActive,
+                        isUsbGenericActive = true,
+                        usbGenericSampleRate = uSnap.sampleRate,
+                        usbGenericBitResolution = uSnap.bitResolution,
+                        usbGenericSubslotBytes = uSnap.subslotBytes,
+                        usbGenericUacLabel = uSnap.uacLabel,
+                        usbGenericIsKtMicro = uSnap.isKtMicroQuirkApplied,
+                        usbGenericIsoCompleted = uSnap.isoTransfersCompleted,
+                        usbGenericIsoErrors = uSnap.isoTransferErrors
+                    )
+                )
+                return
+            }
+        }
 
         if (usedAAudio && activeNatRef != null) {
             val snap = activeNatRef.getTelemetry()
@@ -5125,7 +5670,10 @@ class AurisMediaDecoder(
         val usbMixerState = UsbMixerRuntimeState()
         @Volatile var appliedUsbMixerAttr: Pair<AudioAttributes, AudioDeviceInfo>? = null
         @Volatile var usedAAudio: Boolean = false
+        @Volatile var usedUsbGeneric: Boolean = false
         @Volatile var activeNativeAAudio: NativeAAudioEngine? = null
+        @Volatile var activeUsbDacEngine: NativeUsbDacEngine? = null
+        @Volatile var activeUsbGenericDeviceName: String = "USB Audio DAC"
         @Volatile var activeTrack: AudioTrack? = null
         @Volatile var sampleRate: Int = 48000
         @Volatile var channelCount: Int = 2

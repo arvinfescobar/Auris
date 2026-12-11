@@ -9,7 +9,10 @@ enum class AppThemeMode(val title: String, val subtitle: String) {
 
 enum class OutputEngineType(val title: String, val subtitle: String) {
     AAUDIO_MMAP_EXCLUSIVE("AAudio MMAP Exclusive", "Direct hardware ring-buffer, completely bypasses AudioFlinger"),
-    AUDIOTRACK_DIRECT("AudioTrack Direct Offload", "Low-latency hardware offload path with DSP bypass")
+    AUDIOTRACK_DIRECT("AudioTrack Direct Offload", "Low-latency hardware offload path with DSP bypass"),
+    BLUETOOTH_A2DP("Bluetooth Connection", "Wireless A2DP codec streaming tuned for Bluetooth headphones & speakers"),
+    USB_DAC_NATIVE("USB DAC Audio (Android 14+ Native)", "First-priority official Android 14+ MIXER_BEHAVIOR_BIT_PERFECT USB path"),
+    USB_GENERIC_LIBUSB("Generic Driver (libusb Bit-Perfect)", "Userspace libusb UAC1/UAC2/UAC3 driver up to 32-bit / 384 kHz (bypasses Android mixer)")
 }
 
 enum class TransferEngineMode(val title: String, val subtitle: String) {
@@ -71,6 +74,7 @@ data class AudiophileSettings(
     val preBufferDurationSec: Float = 2.0f,
     val sampleRateLock: Boolean = true,
     val bypassAndroidVolume: Boolean = true,
+    val isGenericUsbHardwareVolumeEnabled: Boolean = false,
     val themeMode: AppThemeMode = AppThemeMode.DARK,
     val isRawCoverArtEnabled: Boolean = false,
     val isStreamLockdownEnabled: Boolean = false,

@@ -24,6 +24,9 @@ enum class UsbBitPerfectStatus(val label: String) {
     USB_STANDARD("USB STANDARD"),
     USB_BIT_PERFECT_UNAVAILABLE("USB BIT-PERFECT UNAVAILABLE"),
     USB_BIT_PERFECT_FALLBACK("USB BIT-PERFECT FALLBACK"),
+    USB_GENERIC_BIT_PERFECT("USB GENERIC BIT-PERFECT"),
+    USB_GENERIC_DSP("USB GENERIC + DSP"),
+    USB_GENERIC_PERMISSION_NEEDED("USB PERMISSION REQUIRED"),
     USB_DISCONNECTED("USB DISCONNECTED")
 }
 
@@ -95,7 +98,9 @@ data class UsbStreamRuntimeSnapshot(
     val activeChannels: Int = 0,
     val isDspBypassed: Boolean = true,
     val isSoftwareVolumeBypassed: Boolean = true,
-    val fallbackOrErrorReason: String? = null
+    val fallbackOrErrorReason: String? = null,
+    val isGenericDriverSelected: Boolean = false,
+    val genericDriverDiagnostics: GenericDriverDiagnostics? = null
 )
 
 class UsbAudioManager(private val context: Context) {
@@ -149,15 +154,122 @@ class UsbAudioManager(private val context: Context) {
             latestStreamSnapshot = snapshotOverride
         }
         val runtime = latestStreamSnapshot
+        val genDiag = runtime.genericDriverDiagnostics
         val usbDev = findConnectedUsbAudioOutputDevice()
-        if (usbDev == null) {
-            val disconnected = UsbAudioDeviceInfo(
-                isConnected = false,
-                bitPerfectStatus = UsbBitPerfectStatus.USB_DISCONNECTED,
-                statusReason = "No external USB DAC detected on USB-C / OTG bus.",
+
+        // When Generic Driver (libusb) is active, snd-usb-audio kernel driver is intentionally detached,
+        // so Android's AudioManager may temporarily stop reporting AudioDeviceInfo even though the DAC
+        // is attached on the USB host bus.
+        if (runtime.isGenericDriverSelected && genDiag != null && genDiag.isUsbDacAttached) {
+            val status = when {
+                genDiag.status == GenericDriverConnectionStatus.STREAMING_BIT_PERFECT ->
+                    UsbBitPerfectStatus.USB_GENERIC_BIT_PERFECT
+                genDiag.status == GenericDriverConnectionStatus.STREAMING_WITH_DSP ->
+                    UsbBitPerfectStatus.USB_GENERIC_DSP
+                genDiag.status == GenericDriverConnectionStatus.PERMISSION_REQUIRED ||
+                    genDiag.status == GenericDriverConnectionStatus.PERMISSION_DENIED ->
+                    UsbBitPerfectStatus.USB_GENERIC_PERMISSION_NEEDED
+                genDiag.status == GenericDriverConnectionStatus.OPEN_ERROR ->
+                    UsbBitPerfectStatus.USB_BIT_PERFECT_FALLBACK
+                genDiag.isStreaming && runtime.isDspBypassed ->
+                    UsbBitPerfectStatus.USB_GENERIC_BIT_PERFECT
+                genDiag.isStreaming ->
+                    UsbBitPerfectStatus.USB_GENERIC_DSP
+                else -> UsbBitPerfectStatus.USB_STANDARD
+            }
+            val rates = usbDev?.sampleRates?.filter { it > 0 }?.distinct()?.sorted()
+                ?: listOf(44100, 48000, 88200, 96000, 176400, 192000, 352800, 384000)
+            val encs = usbDev?.encodings?.distinct()
+                ?: listOf(AudioFormat.ENCODING_PCM_16BIT, 21, 22)
+            val encLabels = encs.map { formatEncodingName(it) }.distinct()
+            val activeEnc = when (genDiag.activeSubslotBytes) {
+                4 -> 22
+                3 -> 21
+                2 -> AudioFormat.ENCODING_PCM_16BIT
+                else -> runtime.activeEncoding
+            }
+            val activeEncLabel = when (genDiag.activeSubslotBytes) {
+                4 -> "PCM 32-bit (libusb)"
+                3 -> "PCM 24-bit Packed (libusb)"
+                2 -> "PCM 16-bit (libusb)"
+                else -> if (activeEnc != 0) formatEncodingName(activeEnc) else "—"
+            }
+            val matchedUsb = findAudioUsbHostDevice()
+            val descCaps = try {
+                if (matchedUsb != null && !genDiag.isStreaming) {
+                    UsbAudioDescriptorParser.inspectUsbDevice(usbManager, matchedUsb)
+                } else null
+            } catch (_: Throwable) {
+                null
+            }
+            val info = UsbAudioDeviceInfo(
+                isConnected = true,
+                audioDeviceId = usbDev?.id ?: 0,
+                deviceTypeCode = usbDev?.type ?: AudioDeviceInfo.TYPE_USB_DEVICE,
+                deviceTypeLabel = "USB DAC (${genDiag.uacVersionLabel} Generic Driver)",
+                productName = genDiag.deviceName.ifBlank { usbDev?.productName?.toString() ?: "USB Audio DAC" },
+                manufacturerName = genDiag.manufacturerName ?: matchedUsb?.manufacturerName,
+                usbVendorId = genDiag.vendorId.takeIf { it != 0 } ?: matchedUsb?.vendorId,
+                usbProductId = genDiag.productId.takeIf { it != 0 } ?: matchedUsb?.productId,
+                usbDevicePath = matchedUsb?.deviceName ?: usbDev?.address,
+                supportedSampleRates = rates,
+                supportedEncodings = encs,
+                supportedEncodingLabels = encLabels,
+                supportedMixerConfigs = usbDev?.let { querySupportedMixerConfigs(it) } ?: emptyList(),
+                hasBitPerfectMixerSupport = true,
+                androidApiLevel = Build.VERSION.SDK_INT,
+                androidReleaseVersion = Build.VERSION.RELEASE ?: Build.VERSION.SDK_INT.toString(),
+                requestedMixerBehavior = "LIBUSB_UAC_DIRECT",
+                actualMixerBehavior = if (genDiag.isStreaming) "LIBUSB_KERNEL_BYPASS" else "LIBUSB_READY",
+                bitPerfectStatus = status,
+                statusReason = genDiag.statusMessage,
+                activeOutputSampleRate = genDiag.activeSampleRateHz,
+                activeOutputEncoding = activeEnc,
+                activeOutputEncodingLabel = activeEncLabel,
+                activeOutputBitDepth = genDiag.activeBitResolution,
+                activeOutputChannels = genDiag.activeChannels,
                 isDspBypassed = runtime.isDspBypassed,
-                isSoftwareVolumeBypassed = runtime.isSoftwareVolumeBypassed
+                isSoftwareVolumeBypassed = runtime.isSoftwareVolumeBypassed,
+                isRoutingToUsb = genDiag.isStreaming,
+                isHardwareVolumeCapable = genDiag.hasHardwareVolumeControl,
+                errorOrFallbackReason = if (status == UsbBitPerfectStatus.USB_BIT_PERFECT_FALLBACK ||
+                    status == UsbBitPerfectStatus.USB_GENERIC_PERMISSION_NEEDED
+                ) genDiag.statusMessage else null,
+                usbDescriptorCaps = descCaps
             )
+            _usbDeviceState.value = info
+            return info
+        }
+
+        if (usbDev == null) {
+            val hostUsb = findAudioUsbHostDevice()
+            val disconnected = if (hostUsb != null) {
+                UsbAudioDeviceInfo(
+                    isConnected = true,
+                    deviceTypeLabel = "USB Audio Host Device",
+                    productName = hostUsb.productName?.takeIf { it.isNotBlank() } ?: "USB Audio DAC",
+                    manufacturerName = hostUsb.manufacturerName?.takeIf { it.isNotBlank() },
+                    usbVendorId = hostUsb.vendorId,
+                    usbProductId = hostUsb.productId,
+                    usbDevicePath = hostUsb.deviceName,
+                    bitPerfectStatus = if (runtime.isGenericDriverSelected) {
+                        UsbBitPerfectStatus.USB_GENERIC_PERMISSION_NEEDED
+                    } else {
+                        UsbBitPerfectStatus.USB_BIT_PERFECT_UNAVAILABLE
+                    },
+                    statusReason = "USB Audio DAC present on USB Host bus; ready for Generic Driver or re-attach.",
+                    isDspBypassed = runtime.isDspBypassed,
+                    isSoftwareVolumeBypassed = runtime.isSoftwareVolumeBypassed
+                )
+            } else {
+                UsbAudioDeviceInfo(
+                    isConnected = false,
+                    bitPerfectStatus = UsbBitPerfectStatus.USB_DISCONNECTED,
+                    statusReason = "No external USB DAC detected on USB-C / OTG bus.",
+                    isDspBypassed = runtime.isDspBypassed,
+                    isSoftwareVolumeBypassed = runtime.isSoftwareVolumeBypassed
+                )
+            }
             _usbDeviceState.value = disconnected
             return disconnected
         }
@@ -295,6 +407,24 @@ class UsbAudioManager(private val context: Context) {
         )
         _usbDeviceState.value = info
         return info
+    }
+
+    private fun findAudioUsbHostDevice(): android.hardware.usb.UsbDevice? {
+        return try {
+            val usbDevices = usbManager?.deviceList?.values ?: return null
+            usbDevices.firstOrNull { u ->
+                var hasAudioIf = false
+                for (i in 0 until u.interfaceCount) {
+                    if (u.getInterface(i).interfaceClass == UsbConstants.USB_CLASS_AUDIO) {
+                        hasAudioIf = true
+                        break
+                    }
+                }
+                hasAudioIf
+            }
+        } catch (_: Throwable) {
+            null
+        }
     }
 
     private fun querySupportedMixerConfigs(usbDev: AudioDeviceInfo): List<UsbMixerConfigurationInfo> {

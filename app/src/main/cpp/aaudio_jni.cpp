@@ -1,6 +1,7 @@
 #include "AurisAAudioEngine.h"
 #include "AurisFirConvolver.h"
 #include "AurisSpatialEngine.h"
+#include "AurisUsbDacEngine.h"
 #include "SpectralAnalyzer.h"
 #include <jni.h>
 #include <cstdint>
@@ -21,6 +22,10 @@ inline auris::AurisSpatialEngine* fromSpatialHandle(jlong handle) {
 
 inline auris::AurisFirConvolver* fromFirHandle(jlong handle) {
     return reinterpret_cast<auris::AurisFirConvolver*>(handle);
+}
+
+inline auris::AurisUsbDacEngine* fromUsbHandle(jlong handle) {
+    return reinterpret_cast<auris::AurisUsbDacEngine*>(handle);
 }
 } // namespace
 
@@ -895,6 +900,273 @@ Java_com_example_audio_dsp_NativeFirConvolver_nativeEstimateMemoryBytes(
     jint channelCount
 ) {
     return static_cast<jlong>(auris::AurisFirConvolver::estimateMemoryBytes(tapCount, channelCount));
+}
+
+// =========================================================================
+// AurisUsbDacEngine (libusb UAC1 / UAC2 / UAC3 Generic Driver) JNI Bridge
+// =========================================================================
+
+JNIEXPORT jlong JNICALL
+Java_com_example_audio_nativeengine_NativeUsbDacEngine_nativeCreateEngine(
+    JNIEnv* /*env*/,
+    jobject /*thiz*/
+) {
+    auto* engine = new auris::AurisUsbDacEngine();
+    return reinterpret_cast<jlong>(engine);
+}
+
+JNIEXPORT void JNICALL
+Java_com_example_audio_nativeengine_NativeUsbDacEngine_nativeDestroyEngine(
+    JNIEnv* /*env*/,
+    jobject /*thiz*/,
+    jlong handle
+) {
+    auto* engine = fromUsbHandle(handle);
+    if (engine) {
+        delete engine;
+    }
+}
+
+JNIEXPORT jboolean JNICALL
+Java_com_example_audio_nativeengine_NativeUsbDacEngine_nativeOpenAndStart(
+    JNIEnv* env,
+    jobject /*thiz*/,
+    jlong handle,
+    jint sysFd,
+    jbyteArray rawDescriptors,
+    jint vendorId,
+    jint productId,
+    jint requestedSampleRate,
+    jint requestedChannels,
+    jint requestedBits,
+    jboolean hardwareVolumeMode,
+    jfloat initialVolumeFraction
+) {
+    auto* engine = fromUsbHandle(handle);
+    if (!engine || sysFd < 0) return JNI_FALSE;
+
+    jbyte* descPtr = nullptr;
+    jsize descLen = 0;
+    if (rawDescriptors != nullptr) {
+        descLen = env->GetArrayLength(rawDescriptors);
+        if (descLen > 0) {
+            jboolean isCopy = JNI_FALSE;
+            descPtr = env->GetByteArrayElements(rawDescriptors, &isCopy);
+        }
+    }
+
+    const bool ok = engine->openAndStart(
+        sysFd,
+        reinterpret_cast<const uint8_t*>(descPtr),
+        static_cast<int32_t>(descLen),
+        vendorId,
+        productId,
+        requestedSampleRate,
+        requestedChannels,
+        requestedBits,
+        hardwareVolumeMode == JNI_TRUE,
+        initialVolumeFraction
+    );
+
+    if (descPtr != nullptr) {
+        env->ReleaseByteArrayElements(rawDescriptors, descPtr, JNI_ABORT);
+    }
+    return ok ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT jboolean JNICALL
+Java_com_example_audio_nativeengine_NativeUsbDacEngine_nativePause(
+    JNIEnv* /*env*/,
+    jobject /*thiz*/,
+    jlong handle
+) {
+    auto* engine = fromUsbHandle(handle);
+    return (engine && engine->pause()) ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT jboolean JNICALL
+Java_com_example_audio_nativeengine_NativeUsbDacEngine_nativeResume(
+    JNIEnv* /*env*/,
+    jobject /*thiz*/,
+    jlong handle
+) {
+    auto* engine = fromUsbHandle(handle);
+    return (engine && engine->resume()) ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT jboolean JNICALL
+Java_com_example_audio_nativeengine_NativeUsbDacEngine_nativeFlush(
+    JNIEnv* /*env*/,
+    jobject /*thiz*/,
+    jlong handle
+) {
+    auto* engine = fromUsbHandle(handle);
+    return (engine && engine->flush()) ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT jboolean JNICALL
+Java_com_example_audio_nativeengine_NativeUsbDacEngine_nativeDrain(
+    JNIEnv* /*env*/,
+    jobject /*thiz*/,
+    jlong handle,
+    jint timeoutMs
+) {
+    auto* engine = fromUsbHandle(handle);
+    return (engine && engine->drain(timeoutMs)) ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT void JNICALL
+Java_com_example_audio_nativeengine_NativeUsbDacEngine_nativeAbortWrites(
+    JNIEnv* /*env*/,
+    jobject /*thiz*/,
+    jlong handle
+) {
+    auto* engine = fromUsbHandle(handle);
+    if (engine) {
+        engine->abortWrites();
+    }
+}
+
+JNIEXPORT void JNICALL
+Java_com_example_audio_nativeengine_NativeUsbDacEngine_nativeStopAndClose(
+    JNIEnv* /*env*/,
+    jobject /*thiz*/,
+    jlong handle
+) {
+    auto* engine = fromUsbHandle(handle);
+    if (engine) {
+        engine->stopAndClose();
+    }
+}
+
+JNIEXPORT void JNICALL
+Java_com_example_audio_nativeengine_NativeUsbDacEngine_nativeSetHardwareVolume(
+    JNIEnv* /*env*/,
+    jobject /*thiz*/,
+    jlong handle,
+    jfloat fraction
+) {
+    auto* engine = fromUsbHandle(handle);
+    if (engine) {
+        engine->setHardwareVolume(fraction);
+    }
+}
+
+JNIEXPORT void JNICALL
+Java_com_example_audio_nativeengine_NativeUsbDacEngine_nativeSetDuckGain(
+    JNIEnv* /*env*/,
+    jobject /*thiz*/,
+    jlong handle,
+    jfloat gain
+) {
+    auto* engine = fromUsbHandle(handle);
+    if (engine) {
+        engine->setDuckGain(gain);
+    }
+}
+
+JNIEXPORT jint JNICALL
+Java_com_example_audio_nativeengine_NativeUsbDacEngine_nativeWriteBytes(
+    JNIEnv* env,
+    jobject /*thiz*/,
+    jlong handle,
+    jbyteArray data,
+    jint offsetBytes,
+    jint countBytes
+) {
+    auto* engine = fromUsbHandle(handle);
+    if (!engine || !data || countBytes <= 0 || offsetBytes < 0) return 0;
+    const jsize arrLen = env->GetArrayLength(data);
+    if (offsetBytes + countBytes > arrLen) return -1;
+
+    jboolean isCopy = JNI_FALSE;
+    jbyte* ptr = env->GetByteArrayElements(data, &isCopy);
+    if (!ptr) return -1;
+
+    const int32_t res = engine->writeRawBytes(
+        reinterpret_cast<const uint8_t*>(ptr + offsetBytes),
+        countBytes
+    );
+    env->ReleaseByteArrayElements(data, ptr, JNI_ABORT);
+    return res;
+}
+
+JNIEXPORT jstring JNICALL
+Java_com_example_audio_nativeengine_NativeUsbDacEngine_nativeGetTelemetry(
+    JNIEnv* env,
+    jobject /*thiz*/,
+    jlong handle,
+    jintArray outInts,
+    jlongArray outLongs,
+    jfloatArray outFloats
+) {
+    auto* engine = fromUsbHandle(handle);
+    if (!engine || !outInts || !outLongs || !outFloats) return env->NewStringUTF("");
+    if (env->GetArrayLength(outInts) < 23 || env->GetArrayLength(outLongs) < 7 || env->GetArrayLength(outFloats) < 1) {
+        return env->NewStringUTF("");
+    }
+
+    const auto t = engine->getTelemetry();
+    const jint flags =
+        (t.hasFeedbackEndpoint ? 1 : 0) |
+        (t.isAsyncMode ? 2 : 0) |
+        (t.hasHardwareVolume ? 4 : 0) |
+        (t.isKtMicroQuirkApplied ? 8 : 0);
+
+    jint ints[23] = {
+        t.isDeviceOpen ? 1 : 0,
+        t.isStreaming ? 1 : 0,
+        t.isPaused ? 1 : 0,
+        t.isDisconnected ? 1 : 0,
+        t.vendorId,
+        t.productId,
+        t.uacVersion,
+        t.usbSpeedCode,
+        t.acInterface,
+        t.asInterface,
+        t.altSetting,
+        t.sampleRate,
+        t.channels,
+        t.subslotBytes,
+        t.bitResolution,
+        t.maxPacketBytes,
+        t.packetsPerSecond,
+        flags,
+        t.featureUnitId,
+        t.hardwareVolumeRaw16,
+        t.lastLibusbError,
+        t.ringFilledFrames,
+        t.estimatedLatencyMs
+    };
+    env->SetIntArrayRegion(outInts, 0, 23, ints);
+
+    jlong longs[7] = {
+        static_cast<jlong>(t.isoTransfersSubmitted),
+        static_cast<jlong>(t.isoTransfersCompleted),
+        static_cast<jlong>(t.isoTransferErrors),
+        static_cast<jlong>(t.underrunEvents),
+        static_cast<jlong>(t.framesWrittenToRing),
+        static_cast<jlong>(t.framesSentToUsb),
+        static_cast<jlong>(t.feedbackFreqQ16)
+    };
+    env->SetLongArrayRegion(outLongs, 0, 7, longs);
+
+    jfloat floats[1] = { t.hardwareVolumeFraction };
+    env->SetFloatArrayRegion(outFloats, 0, 1, floats);
+
+    return env->NewStringUTF(t.diagnosticSummary.c_str());
+}
+
+JNIEXPORT jstring JNICALL
+Java_com_example_audio_nativeengine_NativeUsbDacEngine_nativeGetDiagnosticLog(
+    JNIEnv* env,
+    jobject /*thiz*/,
+    jlong handle
+) {
+    auto* engine = fromUsbHandle(handle);
+    if (!engine) return env->NewStringUTF("");
+    const std::string logStr = engine->getDiagnosticLog();
+    return env->NewStringUTF(logStr.c_str());
 }
 
 } // extern "C"

@@ -328,6 +328,11 @@ class NativeAAudioEngine {
             return synchronized(this) {
                 libraryLoaded ?: run {
                     val loaded = try {
+                        try {
+                            System.loadLibrary("usb1.0")
+                        } catch (_: Throwable) {
+                            // Fall through; linker may still resolve DT_NEEDED directly from apk lib dir
+                        }
                         System.loadLibrary("auris_aaudio")
                         true
                     } catch (t: UnsatisfiedLinkError) {

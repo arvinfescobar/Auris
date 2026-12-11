@@ -88,6 +88,49 @@ target_compile_options(auris_saf_core PRIVATE
     -w
 )
 
+set(LIBUSB_DIR ${CMAKE_CURRENT_SOURCE_DIR}/third_party/libusb)
+
+add_library(usb1.0 SHARED
+    ${LIBUSB_DIR}/libusb/core.c
+    ${LIBUSB_DIR}/libusb/descriptor.c
+    ${LIBUSB_DIR}/libusb/hotplug.c
+    ${LIBUSB_DIR}/libusb/io.c
+    ${LIBUSB_DIR}/libusb/sync.c
+    ${LIBUSB_DIR}/libusb/strerror.c
+    ${LIBUSB_DIR}/libusb/os/linux_usbfs.c
+    ${LIBUSB_DIR}/libusb/os/events_posix.c
+    ${LIBUSB_DIR}/libusb/os/threads_posix.c
+    ${LIBUSB_DIR}/libusb/os/linux_netlink.c
+)
+
+target_include_directories(usb1.0
+    PRIVATE
+    ${LIBUSB_DIR}/android
+    ${LIBUSB_DIR}/libusb/os
+    PUBLIC
+    ${LIBUSB_DIR}/libusb
+)
+
+target_compile_definitions(usb1.0 PRIVATE
+    HAVE_CONFIG_H=1
+)
+
+target_compile_options(usb1.0 PRIVATE
+    -O3
+    -fvisibility=hidden
+    -pthread
+    -w
+)
+
+find_library(log-lib log)
+find_library(aaudio-lib aaudio)
+find_library(mediandk-lib mediandk)
+find_library(m-lib m)
+
+target_link_libraries(usb1.0
+    ${log-lib}
+)
+
 add_library(auris_aaudio SHARED
     aaudio_jni.cpp
     ande_jni.cpp
@@ -99,6 +142,7 @@ add_library(auris_aaudio SHARED
     AurisPcmSimd.cpp
     AurisSofaReader.cpp
     AurisSpatialEngine.cpp
+    AurisUsbDacEngine.cpp
     AurisWavPcmReader.cpp
     SpectralAnalyzer.cpp
 )
@@ -108,6 +152,7 @@ target_include_directories(auris_aaudio PRIVATE
     ${SAF_DIR}/framework/resources/kissFFT
     ${SAF_DIR}/framework/resources/speex_resampler
     ${SAF_DIR}/framework/resources/zlib
+    ${LIBUSB_DIR}/libusb
 )
 
 target_compile_options(auris_aaudio PRIVATE
@@ -117,13 +162,9 @@ target_compile_options(auris_aaudio PRIVATE
     -Wno-unused-parameter
 )
 
-find_library(log-lib log)
-find_library(aaudio-lib aaudio)
-find_library(mediandk-lib mediandk)
-find_library(m-lib m)
-
 target_link_libraries(auris_aaudio
     auris_saf_core
+    usb1.0
     ${aaudio-lib}
     ${mediandk-lib}
     ${log-lib}

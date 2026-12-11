@@ -25,6 +25,7 @@ import com.example.audio.engine.SignalPathInfo
 import com.example.audio.engine.StreamLockdownStatus
 import com.example.audio.engine.TransferEngineMode
 import com.example.audio.stems.StemSettings
+import com.example.audio.usb.GenericDriverDiagnostics
 import com.example.audio.usb.UsbAudioDeviceInfo
 import com.example.data.art.RawArtworkCapabilityReport
 import android.content.Context
@@ -212,6 +213,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun refreshDeviceCapabilities() = audioEngine.refreshDeviceCapabilities()
     val audioFocusState: StateFlow<String> = audioEngine.audioFocusState
     val audiophileSettings: StateFlow<AudiophileSettings> = audioEngine.settings
+    val genericDriverDiagnostics: StateFlow<GenericDriverDiagnostics> = audioEngine.genericDriverDiagnostics
     val isExternalAudioOutputConnected: StateFlow<Boolean> = audioEngine.isExternalAudioOutputConnected
     val activeDspSummary: StateFlow<String> = audioEngine.activeDspSummary
     val isGaplessPreloaded: StateFlow<Boolean> = audioEngine.isGaplessPreloaded
@@ -1110,8 +1112,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     // Settings mutations
     fun setOutputEngine(type: OutputEngineType) {
-        audioEngine.updateSettings(audioEngine.settings.value.copy(outputEngine = type))
+        audioEngine.setOutputEngine(type)
     }
+
+    fun requestUsbGenericPermission() = audioEngine.requestUsbGenericPermission()
+    fun clearUsbGenericDiagnosticLog() = audioEngine.clearUsbGenericDiagnosticLog()
+    fun toggleGenericUsbHardwareVolume(enabled: Boolean) = audioEngine.setGenericUsbHardwareVolumeEnabled(enabled)
 
     fun toggleBitPerfect(enabled: Boolean) {
         audioEngine.updateSettings(audioEngine.settings.value.copy(isBitPerfectEnabled = enabled))

@@ -6,6 +6,17 @@ import android.content.Context
 import android.content.Intent
 import android.os.Bundle
 
+private fun Intent.isStandardAppWidgetLifecycleAction(): Boolean {
+    return when (action) {
+        AppWidgetManager.ACTION_APPWIDGET_UPDATE,
+        AppWidgetManager.ACTION_APPWIDGET_OPTIONS_CHANGED,
+        AppWidgetManager.ACTION_APPWIDGET_DELETED,
+        AppWidgetManager.ACTION_APPWIDGET_ENABLED,
+        AppWidgetManager.ACTION_APPWIDGET_DISABLED -> true
+        else -> false
+    }
+}
+
 class AurisCompactWidgetProvider : AppWidgetProvider() {
     override fun onUpdate(context: Context, appWidgetManager: AppWidgetManager, appWidgetIds: IntArray) {
         val pending = try { goAsync() } catch (_: Throwable) { null }
@@ -38,12 +49,14 @@ class AurisCompactWidgetProvider : AppWidgetProvider() {
 
     override fun onReceive(context: Context, intent: Intent) {
         super.onReceive(context, intent)
-        val pending = try { goAsync() } catch (_: Throwable) { null }
-        AurisMusicWidgetProvider.handleWidgetReceive(
-            context = context,
-            providerClass = AurisCompactWidgetProvider::class.java,
-            pendingResult = pending
-        )
+        if (!intent.isStandardAppWidgetLifecycleAction()) {
+            val pending = try { goAsync() } catch (_: Throwable) { null }
+            AurisMusicWidgetProvider.handleWidgetReceive(
+                context = context,
+                providerClass = AurisCompactWidgetProvider::class.java,
+                pendingResult = pending
+            )
+        }
     }
 }
 
@@ -79,12 +92,14 @@ class AurisCoverWidgetProvider : AppWidgetProvider() {
 
     override fun onReceive(context: Context, intent: Intent) {
         super.onReceive(context, intent)
-        val pending = try { goAsync() } catch (_: Throwable) { null }
-        AurisMusicWidgetProvider.handleWidgetReceive(
-            context = context,
-            providerClass = AurisCoverWidgetProvider::class.java,
-            pendingResult = pending
-        )
+        if (!intent.isStandardAppWidgetLifecycleAction()) {
+            val pending = try { goAsync() } catch (_: Throwable) { null }
+            AurisMusicWidgetProvider.handleWidgetReceive(
+                context = context,
+                providerClass = AurisCoverWidgetProvider::class.java,
+                pendingResult = pending
+            )
+        }
     }
 }
 
@@ -120,12 +135,14 @@ class AurisFrostWidgetProvider : AppWidgetProvider() {
 
     override fun onReceive(context: Context, intent: Intent) {
         super.onReceive(context, intent)
-        val pending = try { goAsync() } catch (_: Throwable) { null }
-        AurisMusicWidgetProvider.handleWidgetReceive(
-            context = context,
-            providerClass = AurisFrostWidgetProvider::class.java,
-            pendingResult = pending
-        )
+        if (!intent.isStandardAppWidgetLifecycleAction()) {
+            val pending = try { goAsync() } catch (_: Throwable) { null }
+            AurisMusicWidgetProvider.handleWidgetReceive(
+                context = context,
+                providerClass = AurisFrostWidgetProvider::class.java,
+                pendingResult = pending
+            )
+        }
     }
 }
 
@@ -161,11 +178,13 @@ class AurisStudioWidgetProvider : AppWidgetProvider() {
 
     override fun onReceive(context: Context, intent: Intent) {
         super.onReceive(context, intent)
-        val pending = try { goAsync() } catch (_: Throwable) { null }
-        AurisMusicWidgetProvider.handleWidgetReceive(
-            context = context,
-            providerClass = AurisStudioWidgetProvider::class.java,
-            pendingResult = pending
-        )
+        if (!intent.isStandardAppWidgetLifecycleAction()) {
+            val pending = try { goAsync() } catch (_: Throwable) { null }
+            AurisMusicWidgetProvider.handleWidgetReceive(
+                context = context,
+                providerClass = AurisStudioWidgetProvider::class.java,
+                pendingResult = pending
+            )
+        }
     }
 }

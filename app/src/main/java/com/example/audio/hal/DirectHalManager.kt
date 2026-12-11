@@ -51,7 +51,9 @@ enum class PlaybackTransportBadge(val badgeText: String, val isExclusiveHardware
     USB_BIT_PERFECT("USB BIT-PERFECT", false),
     USB_STANDARD("USB STANDARD", false),
     USB_BIT_PERFECT_UNAVAILABLE("USB BIT-PERFECT UNAVAILABLE", false),
-    USB_BIT_PERFECT_FALLBACK("USB BIT-PERFECT FALLBACK", false)
+    USB_BIT_PERFECT_FALLBACK("USB BIT-PERFECT FALLBACK", false),
+    USB_GENERIC_BIT_PERFECT("USB GENERIC BIT-PERFECT", false),
+    USB_GENERIC_DSP("USB GENERIC+DSP", false)
 }
 
 class DirectHalManager(private val context: Context) {
@@ -216,6 +218,9 @@ class DirectHalManager(private val context: Context) {
             com.example.audio.usb.UsbBitPerfectStatus.USB_BIT_PERFECT_UNAVAILABLE -> PlaybackTransportBadge.USB_BIT_PERFECT_UNAVAILABLE
             com.example.audio.usb.UsbBitPerfectStatus.USB_BIT_PERFECT_FALLBACK -> PlaybackTransportBadge.USB_BIT_PERFECT_FALLBACK
             com.example.audio.usb.UsbBitPerfectStatus.USB_STANDARD -> PlaybackTransportBadge.USB_STANDARD
+            com.example.audio.usb.UsbBitPerfectStatus.USB_GENERIC_BIT_PERFECT -> PlaybackTransportBadge.USB_GENERIC_BIT_PERFECT
+            com.example.audio.usb.UsbBitPerfectStatus.USB_GENERIC_DSP -> PlaybackTransportBadge.USB_GENERIC_DSP
+            com.example.audio.usb.UsbBitPerfectStatus.USB_GENERIC_PERMISSION_NEEDED -> PlaybackTransportBadge.USB_STANDARD
             com.example.audio.usb.UsbBitPerfectStatus.USB_DISCONNECTED -> PlaybackTransportBadge.STANDARD
         }
     }
@@ -639,11 +644,24 @@ class DirectHalManager(private val context: Context) {
             val atPerf: Int
 
             when {
-                isBluetoothDevice -> {
+                isBluetoothDevice || outputEngine == OutputEngineType.BLUETOOTH_A2DP -> {
                     routeLabel = "Bluetooth A2DP"
                     val btMin = if (isHeavyDspActive || safeSr > 48000) 4096 else 2048
                     val btScaled = maxOf(btMin, burst * 8 * dspFactor) * xrunFactor
                     rawTargetFrames = maxOf(baseProfile.frames, btScaled).coerceIn(2048, 16384)
+                    perfLabel = "NONE"
+                    aaPerf = NativeAAudioEngine.PERFORMANCE_MODE_NONE
+                    atPerf = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) AudioTrack.PERFORMANCE_MODE_NONE else 0
+                }
+                outputEngine == OutputEngineType.USB_GENERIC_LIBUSB -> {
+                    routeLabel = "libusb Generic USB DAC"
+                    val usbFloor = when {
+                        safeSr >= 352800 -> 8192
+                        safeSr >= 176400 -> 4096
+                        safeSr >= 88200 -> 2048
+                        else -> 1024
+                    }
+                    rawTargetFrames = maxOf(baseProfile.frames, usbFloor).coerceIn(1024, 32768)
                     perfLabel = "NONE"
                     aaPerf = NativeAAudioEngine.PERFORMANCE_MODE_NONE
                     atPerf = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) AudioTrack.PERFORMANCE_MODE_NONE else 0

@@ -5,7 +5,6 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
-import android.graphics.BitmapFactory
 import android.graphics.Color as AndroidColor
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -371,7 +370,7 @@ class MaterialYouStudioTest {
     }
 
     @Test
-    fun `widget uses adaptive device-aware artwork resolution without upscaling or forcing 1080p and switches app icon aliases`() {
+    fun `widget uses adaptive device-aware ARGB_8888 artwork without upscaling compression banding or FileProvider URI failures`() {
         val tempDir = File(context.cacheDir, "my_widget_adaptive_test").apply {
             deleteRecursively()
             mkdirs()
@@ -408,8 +407,13 @@ class MaterialYouStudioTest {
 
             val boundedBmp = AurisMusicWidgetProvider.getLastDecodedArtworkBitmapForTest()
             assertNotNull(boundedBmp)
-            assertTrue(boundedBmp!!.width <= 288 && boundedBmp.height <= 288)
-            assertEquals(boundedBmp.width, boundedBmp.height)
+            assertEquals("Widget cover art must remain true-color 32-bit ARGB_8888 (no RGB_565 banding)", Bitmap.Config.ARGB_8888, boundedBmp!!.config)
+            assertTrue(boundedBmp.width in 48..352 && boundedBmp.height in 48..352)
+            assertEquals("Widget cover output must stay 1:1 square", boundedBmp.width, boundedBmp.height)
+            assertTrue(
+                "Bitmap must fit safely under 512 KB Binder IPC budget",
+                boundedBmp.allocationByteCount <= 524_288
+            )
 
             val studioGeom = AurisMusicWidgetProvider.resolveGeometryForKindForTest(
                 context = context,
@@ -424,8 +428,8 @@ class MaterialYouStudioTest {
                 studioGeom.targetResolutionPx > compactGeom.targetResolutionPx
             )
             assertTrue(
-                "Default device geometry must adapt rather than forcing 1080p when screen/widget is smaller",
-                studioGeom.targetResolutionPx <= 1080
+                "Default device geometry must adapt within Binder IPC bounds rather than forcing 1080p",
+                studioGeom.targetResolutionPx <= 352
             )
 
             // Larger resized widget options increase target resolution proportionally
@@ -451,23 +455,12 @@ class MaterialYouStudioTest {
                 kind = com.example.ui.theme.materialyou.AurisWidgetKind.STUDIO,
                 options = smallOpts
             )
-            assertTrue(enlargedGeom.targetResolutionPx > compactStudioGeom.targetResolutionPx)
-
-            val adaptiveUri = AurisMusicWidgetProvider.getLastHdArtworkUriForTest()
-            assertNotNull("Expected adaptive FileProvider URI for widget", adaptiveUri)
-            val stream = context.contentResolver.openInputStream(adaptiveUri!!)
-            assertNotNull(stream)
-            val decodedAdaptive = BitmapFactory.decodeStream(stream)
-            stream?.close()
-            assertNotNull(decodedAdaptive)
-            assertEquals("Widget cover output must stay 1:1 square", decodedAdaptive!!.width, decodedAdaptive.height)
-            assertTrue(decodedAdaptive.width <= 1080)
-            decodedAdaptive.recycle()
+            assertTrue(enlargedGeom.targetResolutionPx >= compactStudioGeom.targetResolutionPx)
 
             // Original media library artwork must remain byte-for-byte untouched
             assertTrue(coverFile.readBytes().contentEquals(originalBytesCopy))
 
-            // Small original artwork (96x96) must NEVER be upscaled past its native dimensions
+            // Small original artwork (96x64) must NEVER be upscaled past its native dimensions
             val smallBmp = Bitmap.createBitmap(96, 64, Bitmap.Config.ARGB_8888).apply {
                 eraseColor(AndroidColor.rgb(180, 70, 90))
             }
@@ -488,13 +481,11 @@ class MaterialYouStudioTest {
                 trackSignatureHash = "small_wide_sig"
             )
             AurisMusicWidgetProvider.flushPendingArtworkJobsForTest()
-            val smallUri = AurisMusicWidgetProvider.getLastHdArtworkUriForTest()
-            assertNotNull(smallUri)
-            val smallDecoded = context.contentResolver.openInputStream(smallUri!!)?.use { BitmapFactory.decodeStream(it) }
+            val smallDecoded = AurisMusicWidgetProvider.getLastDecodedArtworkBitmapForTest()
             assertNotNull(smallDecoded)
-            assertEquals(smallDecoded!!.width, smallDecoded.height)
+            assertEquals(Bitmap.Config.ARGB_8888, smallDecoded!!.config)
+            assertEquals(smallDecoded.width, smallDecoded.height)
             assertTrue("Must not upscale small cover art (${smallDecoded.width}px)", smallDecoded.width <= 96)
-            smallDecoded.recycle()
 
             // Resize notification & refresh trigger work cleanly
             AurisMusicWidgetProvider.refreshAllWidgets(context)

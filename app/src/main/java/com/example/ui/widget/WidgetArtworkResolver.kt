@@ -2,28 +2,25 @@ package com.example.ui.widget
 
 import android.appwidget.AppWidgetManager
 import android.content.Context
-import android.content.Intent
 import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.BitmapShader
 import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.ImageDecoder
 import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.RectF
 import android.graphics.Shader
-import android.net.Uri
 import android.os.Build
 import android.os.Bundle
-import androidx.core.content.FileProvider
 import com.example.data.art.ArtworkManager
 import com.example.data.model.Track
 import com.example.ui.theme.materialyou.AurisWidgetKind
 import com.example.ui.theme.materialyou.SingleWidgetConfig
 import com.example.ui.theme.materialyou.WidgetArtworkFitMode
 import java.io.File
-import java.io.FileOutputStream
-import kotlin.math.min
 import kotlin.math.roundToInt
 
 data class WidgetDisplayProfile(
@@ -45,23 +42,23 @@ data class WidgetArtworkGeometry(
     val isCircle: Boolean
 ) {
     val styleSignature: String
-        get() = "${fitMode.name}_${if (isCircle) "circle" else "r${cornerRadiusDp.roundToInt()}"}"
+        get() = "${fitMode.name}_${if (isCircle) "circle" else "sq"}_r${cornerRadiusDp.roundToInt()}"
 }
 
 data class ResolvedWidgetArtwork(
     val geometry: WidgetArtworkGeometry,
-    val uri: Uri?,
-    val inlineBitmap: Bitmap?,
+    val inlineBitmap: Bitmap,
     val actualWidthPx: Int,
     val actualHeightPx: Int
 )
 
 internal object WidgetArtworkResolver {
 
-    const val WIDGET_MAX_IPC_BYTES = 262_144 // 256 KB Binder IPC cap
-    const val WIDGET_FALLBACK_MAX_PX = 288
-    private const val WIDGET_ART_DIR = "widget_art"
-    private const val ABS_MAX_ADAPTIVE_PX = 1080
+    // 512 KB cap safely fits ~352x352 ARGB_8888 (495 KB) inside a 1 MB Binder parcel with headroom.
+    const val WIDGET_MAX_IPC_BYTES = 524_288
+    const val WIDGET_FALLBACK_MAX_PX = 256
+    const val ABS_MAX_ADAPTIVE_PX = 352
+    private const val REDUCED_DETAIL_MAX_PX = 224
 
     fun captureDisplayProfile(context: Context): WidgetDisplayProfile {
         val dm = context.resources.displayMetrics
@@ -131,14 +128,13 @@ internal object WidgetArtworkResolver {
                 minOf(64f * scale, maxByW, maxByH).coerceIn(48f, 112f)
             }
             AurisWidgetKind.STUDIO -> {
-                val maxByW = (availW - 32f).coerceAtLeast(72f)
-                val maxByH = (availH - 162f).coerceAtLeast(72f)
-                minOf(maxByW, maxByH * scale, availW - 32f).coerceIn(72f, 440f)
+                val maxByW = (availW - 32f).coerceAtLeast(88f)
+                val maxByH = (availH - 110f).coerceAtLeast(88f)
+                minOf(maxByW, maxByH * scale).coerceIn(88f, 440f)
             }
             AurisWidgetKind.COVER -> {
                 val rawSide = minOf(availW, availH)
-                val fillSide = maxOf(rawSide, minOf(availW, availH))
-                (fillSide * scale.coerceAtMost(1.0f)).coerceIn(96f, 480f)
+                (rawSide * scale.coerceAtMost(1.0f)).coerceIn(96f, 480f)
             }
         }
 
@@ -149,15 +145,15 @@ internal object WidgetArtworkResolver {
 
         val rawDesiredPx = (artSideDp * display.density).roundToInt()
         val highDetailAllowed = widgetCfg?.hd1080pArtwork ?: true
-        val effectiveCapPx = if (highDetailAllowed) maxScreenCapPx else minOf(maxScreenCapPx, WIDGET_FALLBACK_MAX_PX)
+        val effectiveCapPx = if (highDetailAllowed) maxScreenCapPx else minOf(maxScreenCapPx, REDUCED_DETAIL_MAX_PX)
         val clampedPx = rawDesiredPx.coerceIn(48, effectiveCapPx)
         // Quantize to 16px buckets so smooth launcher drags share decoded assets cleanly
         val quantizedPx = (((clampedPx + 8) / 16) * 16).coerceIn(48, effectiveCapPx)
 
         val defaultRadius = when (spec.kind) {
-            AurisWidgetKind.COMPACT -> 14f
-            AurisWidgetKind.COVER -> 20f
-            else -> 12f
+            AurisWidgetKind.COMPACT -> 12f
+            AurisWidgetKind.COVER -> 24f
+            else -> 16f
         }
         val cornerDp = (widgetCfg?.artworkCornerRadiusDp ?: defaultRadius).coerceIn(0f, 28f)
         val isCircle = widgetCfg?.artworkCircle == true && spec.kind != AurisWidgetKind.COVER
@@ -208,8 +204,7 @@ internal object WidgetArtworkResolver {
         val formattedSquare = formatSquareArtworkBitmap(
             source = sourceBmp,
             targetMaxPx = targetPx,
-            geometry = geometry,
-            density = captureDisplayProfile(context).density
+            geometry = geometry
         )
         if (ownsSourceBmp && formattedSquare !== sourceBmp && !sourceBmp.isRecycled) {
             sourceBmp.recycle()
@@ -219,25 +214,18 @@ internal object WidgetArtworkResolver {
         val actualW = formattedSquare.width.coerceAtLeast(1)
         val actualH = formattedSquare.height.coerceAtLeast(1)
 
-        val uri = persistAdaptiveArtworkFileUri(
-            context = context,
-            artKey = artKey,
-            geometry = geometry,
-            bitmap = formattedSquare
-        )
-        val inlineBmp = createBoundedInlineFallbackBitmap(
+        val inlineBmp = createBoundedArgb8888Bitmap(
             source = formattedSquare,
-            maxPx = minOf(targetPx, WIDGET_FALLBACK_MAX_PX)
+            maxPx = targetPx
         )
 
         if (ownsFormatted && !formattedSquare.isRecycled) {
             formattedSquare.recycle()
         }
 
-        if (uri == null && inlineBmp == null) return null
+        if (inlineBmp == null) return null
         return ResolvedWidgetArtwork(
             geometry = geometry,
-            uri = uri,
             inlineBitmap = inlineBmp,
             actualWidthPx = actualW,
             actualHeightPx = actualH
@@ -245,8 +233,9 @@ internal object WidgetArtworkResolver {
     }
 
     /**
-     * Loads and samples artwork strictly honoring `maxTargetPx` and never upscaling small sources.
-     * Original media files and tags are only read and never mutated.
+     * Loads and samples artwork in true 32-bit ARGB_8888 color (avoiding RGB_565 banding and low-quality
+     * thumbnails when cleaner 1080p or original files exist), never upscaling small sources and never
+     * mutating original media library files.
      */
     private fun loadSourceBoundedWithoutUpscaling(
         context: Context,
@@ -255,17 +244,32 @@ internal object WidgetArtworkResolver {
         trackFallback: Track?,
         maxTargetPx: Int
     ): Pair<Bitmap, Boolean>? {
-        val resolvedFromManager = if (!artworkUri.isNullOrBlank() || trackFallback != null) {
-            // Inspect bounds first if artworkUri is a local file path so our inSampleSize decode respects target resolution
-            val directLocal = decodeLocalFileWithInSampleSize(artworkUri, maxTargetPx)
+        // Prefer full-precision 1080p / external artwork over lossy 512px JPEG thumbnails when available
+        val preferredSource = resolveHighestQualitySource(context, artworkUri, trackFallback)
+
+        if (!preferredSource.isNullOrBlank()) {
+            val directLocal = decodeLocalFileTrueColor(preferredSource, maxTargetPx)
             if (directLocal != null) {
                 return directLocal to true
             }
+        }
+
+        if (!artworkUri.isNullOrBlank() && artworkUri != preferredSource) {
+            val directOrig = decodeLocalFileTrueColor(artworkUri, maxTargetPx)
+            if (directOrig != null) {
+                return directOrig to true
+            }
+        }
+
+        val fallbackSource = preferredSource ?: artworkUri
+        val resolvedFromManager = if (!fallbackSource.isNullOrBlank() || trackFallback != null) {
+            // Request >= 640px so ArtworkManager avoids its <=512px RGB_565 / LOW_RAM downgrade
+            val decodeHintPx = maxOf(maxTargetPx * 2, 640)
             ArtworkManager.loadSampledBitmapBlocking(
                 context = context,
-                source = artworkUri,
-                targetWidth = maxTargetPx,
-                targetHeight = maxTargetPx,
+                source = fallbackSource,
+                targetWidth = decodeHintPx,
+                targetHeight = decodeHintPx,
                 trackFallback = trackFallback
             )
         } else {
@@ -286,7 +290,35 @@ internal object WidgetArtworkResolver {
         return drawableBmp to true
     }
 
-    private fun decodeLocalFileWithInSampleSize(source: String?, maxTargetPx: Int): Bitmap? {
+    private fun resolveHighestQualitySource(
+        context: Context,
+        artworkUri: String?,
+        trackFallback: Track?
+    ): String? {
+        val isThumbUri = !artworkUri.isNullOrBlank() &&
+            artworkUri.substringAfterLast('/').startsWith("thumb_")
+        if (isThumbUri && trackFallback != null) {
+            if (trackFallback.signatureHash.isNotBlank()) {
+                ArtworkManager.findReusableDisplayArtwork1080(context, trackFallback.signatureHash)?.let {
+                    return it
+                }
+            }
+            val resolved1080 = try {
+                ArtworkManager.resolveArtworkSourceForTrackSync(
+                    context = context,
+                    track = trackFallback,
+                    rawArtworkEnabled = false,
+                    targetSizePx = ArtworkManager.NOW_PLAYING_DISPLAY_MAX_PX
+                )
+            } catch (_: Throwable) {
+                null
+            }
+            if (!resolved1080.isNullOrBlank()) return resolved1080
+        }
+        return artworkUri
+    }
+
+    private fun decodeLocalFileTrueColor(source: String?, maxTargetPx: Int): Bitmap? {
         if (source.isNullOrBlank()) return null
         val path = when {
             source.startsWith("file://") -> source.removePrefix("file://")
@@ -295,6 +327,33 @@ internal object WidgetArtworkResolver {
         }
         val f = File(path)
         if (!f.exists() || !f.canRead() || f.length() == 0L) return null
+
+        // Target ~2x maxTargetPx during decode (without exceeding source) so canvas downscale is crisp & anti-aliased
+        val decodeCeil = (maxTargetPx * 2).coerceIn(maxTargetPx, 768)
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            try {
+                val imgSource = ImageDecoder.createSource(f)
+                val decoded = ImageDecoder.decodeBitmap(imgSource) { decoder, info, _ ->
+                    decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
+                    decoder.memorySizePolicy = ImageDecoder.MEMORY_POLICY_DEFAULT
+                    val rawW = info.size.width
+                    val rawH = info.size.height
+                    if (rawW > decodeCeil || rawH > decodeCeil) {
+                        val ratio = minOf(
+                            decodeCeil.toFloat() / rawW.coerceAtLeast(1),
+                            decodeCeil.toFloat() / rawH.coerceAtLeast(1)
+                        )
+                        val outW = (rawW * ratio).roundToInt().coerceAtLeast(1)
+                        val outH = (rawH * ratio).roundToInt().coerceAtLeast(1)
+                        decoder.setTargetSize(outW, outH)
+                    }
+                }
+                if (ArtworkManager.validateBitmap(decoded)) return decoded
+            } catch (_: Throwable) {
+            }
+        }
+
         return try {
             val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
             BitmapFactory.decodeFile(path, bounds)
@@ -322,7 +381,7 @@ internal object WidgetArtworkResolver {
         context: Context,
         artworkDrawable: String?,
         maxPx: Int = WIDGET_FALLBACK_MAX_PX,
-        config: Bitmap.Config = Bitmap.Config.RGB_565
+        config: Bitmap.Config = Bitmap.Config.ARGB_8888
     ): Bitmap? {
         if (artworkDrawable.isNullOrBlank()) return null
         val resId = context.resources.getIdentifier(artworkDrawable, "drawable", context.packageName)
@@ -348,14 +407,14 @@ internal object WidgetArtworkResolver {
     }
 
     /**
-     * Produces a strict 1:1 square bitmap bounded to <= min(targetMaxPx, nativeSide) without upscaling.
-     * Supports CENTER_CROP vs FIT_CENTER, plus circular mask or rounded corners.
+     * Produces a strict 1:1 square true-color ARGB_8888 bitmap bounded to <= min(targetMaxPx, nativeSide)
+     * without upscaling. Keeps square edges for framed widgets so XML clipToOutline clips crisply
+     * against the 1dp border stroke, or renders a smooth circular mask when selected.
      */
     internal fun formatSquareArtworkBitmap(
         source: Bitmap,
         targetMaxPx: Int,
-        geometry: WidgetArtworkGeometry,
-        density: Float
+        geometry: WidgetArtworkGeometry
     ): Bitmap {
         val srcW = source.width.coerceAtLeast(1)
         val srcH = source.height.coerceAtLeast(1)
@@ -366,21 +425,19 @@ internal object WidgetArtworkResolver {
             WidgetArtworkFitMode.FIT -> minOf(targetMaxPx, maxOf(srcW, srcH)).coerceAtLeast(1)
         }
 
-        val needsRounding = geometry.isCircle || (geometry.cornerRadiusDp > 0.5f && geometry.kind != AurisWidgetKind.COVER)
-        val outConfig = if (needsRounding || geometry.fitMode == WidgetArtworkFitMode.FIT || source.hasAlpha()) {
-            Bitmap.Config.ARGB_8888
-        } else {
-            Bitmap.Config.RGB_565
-        }
-
-        // Fast path: already square, matches size, crop mode, and no alpha mask needed
-        if (srcW == srcH && srcW == outSide && !needsRounding && geometry.fitMode == WidgetArtworkFitMode.CROP) {
+        // Fast path: already square, matches size, crop mode, ARGB_8888, and no circular mask needed
+        if (srcW == srcH &&
+            srcW == outSide &&
+            !geometry.isCircle &&
+            geometry.fitMode == WidgetArtworkFitMode.CROP &&
+            source.config == Bitmap.Config.ARGB_8888
+        ) {
             return source
         }
 
-        val result = Bitmap.createBitmap(outSide, outSide, outConfig)
+        val result = Bitmap.createBitmap(outSide, outSide, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(result)
-        val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+        val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG or Paint.DITHER_FLAG)
 
         val drawMatrix = Matrix()
         when (geometry.fitMode) {
@@ -393,6 +450,7 @@ internal object WidgetArtworkResolver {
                 drawMatrix.postScale(scale, scale)
             }
             WidgetArtworkFitMode.FIT -> {
+                canvas.drawColor(Color.TRANSPARENT)
                 val maxDim = maxOf(srcW, srcH).toFloat()
                 val scale = minOf(1f, outSide.toFloat() / maxDim)
                 val drawnW = srcW * scale
@@ -404,19 +462,12 @@ internal object WidgetArtworkResolver {
             }
         }
 
-        if (needsRounding) {
+        if (geometry.isCircle) {
             val shader = BitmapShader(source, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP)
             shader.setLocalMatrix(drawMatrix)
             paint.shader = shader
-            val rect = RectF(0f, 0f, outSide.toFloat(), outSide.toFloat())
-            if (geometry.isCircle) {
-                val r = outSide / 2f
-                canvas.drawCircle(r, r, r, paint)
-            } else {
-                val radiusScale = if (geometry.artSideDp > 0f) outSide.toFloat() / geometry.artSideDp else density
-                val cornerPx = (geometry.cornerRadiusDp * radiusScale).coerceIn(0f, outSide / 2f)
-                canvas.drawRoundRect(rect, cornerPx, cornerPx, paint)
-            }
+            val r = outSide / 2f
+            canvas.drawCircle(r, r, r, paint)
         } else {
             canvas.drawBitmap(source, drawMatrix, paint)
         }
@@ -424,24 +475,28 @@ internal object WidgetArtworkResolver {
         return result
     }
 
-    private fun createBoundedInlineFallbackBitmap(source: Bitmap, maxPx: Int): Bitmap? {
+    /**
+     * Produces a crisp 32-bit ARGB_8888 bitmap strictly bounded under WIDGET_MAX_IPC_BYTES
+     * for universal RemoteViews.setImageViewBitmap() delivery across all launchers.
+     */
+    private fun createBoundedArgb8888Bitmap(source: Bitmap, maxPx: Int): Bitmap? {
         return try {
             val w = source.width.coerceAtLeast(1)
             val h = source.height.coerceAtLeast(1)
             val bounded = if (w > maxPx || h > maxPx) {
                 val ratio = minOf(maxPx.toFloat() / w, maxPx.toFloat() / h)
-                val dstW = (w * ratio).toInt().coerceIn(1, maxPx)
-                val dstH = (h * ratio).toInt().coerceIn(1, maxPx)
+                val dstW = (w * ratio).roundToInt().coerceIn(1, maxPx)
+                val dstH = (h * ratio).roundToInt().coerceIn(1, maxPx)
                 Bitmap.createScaledBitmap(source, dstW, dstH, true)
             } else {
-                source.copy(source.config ?: Bitmap.Config.ARGB_8888, false)
+                source.copy(Bitmap.Config.ARGB_8888, false)
             } ?: return null
 
-            val candidate = if (!source.hasAlpha() && bounded.config != Bitmap.Config.RGB_565) {
-                val rgb565 = bounded.copy(Bitmap.Config.RGB_565, false)
-                if (rgb565 != null) {
-                    if (rgb565 !== bounded && !bounded.isRecycled) bounded.recycle()
-                    rgb565
+            val argb = if (bounded.config != Bitmap.Config.ARGB_8888) {
+                val upgraded = bounded.copy(Bitmap.Config.ARGB_8888, false)
+                if (upgraded != null) {
+                    if (upgraded !== bounded && !bounded.isRecycled) bounded.recycle()
+                    upgraded
                 } else {
                     bounded
                 }
@@ -449,86 +504,25 @@ internal object WidgetArtworkResolver {
                 bounded
             }
 
-            if (candidate.allocationByteCount > WIDGET_MAX_IPC_BYTES) {
-                val shrinkRatio = kotlin.math.sqrt(WIDGET_MAX_IPC_BYTES.toDouble() / candidate.allocationByteCount.coerceAtLeast(1))
-                val sw = (candidate.width * shrinkRatio).toInt().coerceAtLeast(24)
-                val sh = (candidate.height * shrinkRatio).toInt().coerceAtLeast(24)
-                val smaller = Bitmap.createScaledBitmap(candidate, sw, sh, true)
-                if (smaller !== candidate && !candidate.isRecycled) candidate.recycle()
-                if (smaller.allocationByteCount <= WIDGET_MAX_IPC_BYTES) smaller else {
+            if (argb.allocationByteCount > WIDGET_MAX_IPC_BYTES) {
+                val shrinkRatio = kotlin.math.sqrt(
+                    WIDGET_MAX_IPC_BYTES.toDouble() / argb.allocationByteCount.coerceAtLeast(1)
+                ) * 0.96
+                val sw = (argb.width * shrinkRatio).toInt().coerceAtLeast(24)
+                val sh = (argb.height * shrinkRatio).toInt().coerceAtLeast(24)
+                val smaller = Bitmap.createScaledBitmap(argb, sw, sh, true)
+                if (smaller !== argb && !argb.isRecycled) argb.recycle()
+                if (smaller.allocationByteCount <= WIDGET_MAX_IPC_BYTES) {
+                    smaller
+                } else {
                     if (!smaller.isRecycled) smaller.recycle()
                     null
                 }
             } else {
-                candidate
+                argb
             }
         } catch (_: Throwable) {
             null
-        }
-    }
-
-    private fun persistAdaptiveArtworkFileUri(
-        context: Context,
-        artKey: String,
-        geometry: WidgetArtworkGeometry,
-        bitmap: Bitmap
-    ): Uri? {
-        return try {
-            val dir = File(context.filesDir, WIDGET_ART_DIR).apply { mkdirs() }
-            val safeHash = artKey.hashCode().toUInt().toString(16)
-            val usePng = bitmap.hasAlpha() || geometry.isCircle || geometry.fitMode == WidgetArtworkFitMode.FIT
-            val ext = if (usePng) "png" else "jpg"
-            val filePrefix = "cover_${safeHash}_"
-            val targetFile = File(
-                dir,
-                "${filePrefix}${geometry.targetResolutionPx}_${geometry.styleSignature}.$ext"
-            )
-
-            // Keep active tiers for the current track; remove files from previous tracks
-            dir.listFiles()?.forEach { f ->
-                if (!f.name.startsWith(filePrefix) && f.name.startsWith("cover_")) {
-                    try { f.delete() } catch (_: Throwable) {}
-                }
-            }
-
-            FileOutputStream(targetFile).use { out ->
-                if (usePng) {
-                    bitmap.compress(Bitmap.CompressFormat.PNG, 95, out)
-                } else {
-                    bitmap.compress(Bitmap.CompressFormat.JPEG, 92, out)
-                }
-            }
-
-            val contentUri = FileProvider.getUriForFile(
-                context,
-                "${context.packageName}.fileprovider",
-                targetFile
-            )
-            grantLauncherReadPermission(context, contentUri)
-            contentUri
-        } catch (_: Throwable) {
-            null
-        }
-    }
-
-    private fun grantLauncherReadPermission(context: Context, uri: Uri) {
-        try {
-            val homeIntent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME)
-            val resolved = context.packageManager.queryIntentActivities(homeIntent, 0)
-            val packages = LinkedHashSet<String>()
-            for (info in resolved) {
-                val pkg = info.activityInfo?.packageName
-                if (!pkg.isNullOrBlank()) packages.add(pkg)
-            }
-            packages.add("com.android.systemui")
-            packages.add("com.google.android.apps.nexuslauncher")
-            for (pkg in packages) {
-                try {
-                    context.grantUriPermission(pkg, uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                } catch (_: Throwable) {
-                }
-            }
-        } catch (_: Throwable) {
         }
     }
 }

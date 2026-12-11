@@ -49,8 +49,11 @@ import com.example.audio.spatial.NativeSpatialEngine
 import com.example.audio.spatial.SpatialPresetStore
 import com.example.audio.spatial.SpatialRuntimeState
 import com.example.audio.stems.StemSettings
+import com.example.audio.usb.GenericDriverConnectionStatus
+import com.example.audio.usb.GenericDriverDiagnostics
 import com.example.audio.usb.UsbAudioManager
 import com.example.audio.usb.UsbBitPerfectStatus
+import com.example.audio.usb.UsbGenericDriverManager
 import com.example.audio.usb.UsbStreamRuntimeSnapshot
 import com.example.data.art.RawArtworkCapabilityEvaluator
 import com.example.data.art.RawArtworkCapabilityReport
@@ -422,6 +425,8 @@ class AudioEngine(private val context: Context) {
 
     val bluetoothManager = BluetoothAudioManager(context)
     val usbAudioManager = UsbAudioManager(context)
+    val usbGenericDriverManager = UsbGenericDriverManager(context)
+    val genericDriverDiagnostics: StateFlow<GenericDriverDiagnostics> = usbGenericDriverManager.diagnostics
     val capabilitiesInspector = DeviceAudioCapabilitiesInspector(context)
     var onGhostTrackDetected: ((Track) -> Unit)? = null
 
@@ -496,6 +501,12 @@ class AudioEngine(private val context: Context) {
     }
 
     init {
+        com.example.audio.service.AudioEngineHolder.instance = this
+        mediaDecoder.setUsbGenericDriverManager(usbGenericDriverManager)
+        mediaDecoder.setGenericUsbHardwareVolume(
+            _settings.value.isGenericUsbHardwareVolumeEnabled,
+            _analogVolumeFraction.value
+        )
         spectralObservatory.startWorker()
         val savedSofa = spatialPresetStore.loadSavedSofaMetadata()
         cachedSofaMetadata = savedSofa
@@ -655,16 +666,21 @@ class AudioEngine(private val context: Context) {
                     }
 
                     override fun onAudioDevicesRemoved(removedDevices: Array<out AudioDeviceInfo>?) {
-                        val removedExternal = removedDevices?.any { dev ->
+                        val removedNonUsbExternal = removedDevices?.any { dev ->
                             dev.type == AudioDeviceInfo.TYPE_WIRED_HEADPHONES ||
                                 dev.type == AudioDeviceInfo.TYPE_WIRED_HEADSET ||
                                 dev.type == AudioDeviceInfo.TYPE_LINE_ANALOG ||
                                 dev.type == AudioDeviceInfo.TYPE_AUX_LINE ||
-                                dev.type == AudioDeviceInfo.TYPE_USB_DEVICE ||
-                                dev.type == AudioDeviceInfo.TYPE_USB_HEADSET ||
-                                dev.type == AudioDeviceInfo.TYPE_USB_ACCESSORY ||
                                 dev.type == AudioDeviceInfo.TYPE_BLUETOOTH_A2DP
                         } == true
+                        val removedUsb = removedDevices?.any { dev ->
+                            dev.type == AudioDeviceInfo.TYPE_USB_DEVICE ||
+                                dev.type == AudioDeviceInfo.TYPE_USB_HEADSET ||
+                                dev.type == AudioDeviceInfo.TYPE_USB_ACCESSORY
+                        } == true
+                        val isGenericMode = _settings.value.outputEngine == OutputEngineType.USB_GENERIC_LIBUSB
+                        val usbStillAttachedOnBus = isGenericMode && usbGenericDriverManager.findAudioUsbDevice() != null
+                        val removedExternal = removedNonUsbExternal || (removedUsb && !usbStillAttachedOnBus)
                         if (removedExternal && _isPlaying.value) {
                             pause()
                         }
@@ -726,6 +742,7 @@ class AudioEngine(private val context: Context) {
                     when (intent?.action) {
                         UsbManager.ACTION_USB_DEVICE_ATTACHED -> {
                             usbAudioManager.refreshUsbState()
+                            usbGenericDriverManager.refreshDeviceState()
                             refreshExternalAudioOutputAndSyncAurisSound()
                             updateSignalPath()
                             refreshDeviceCapabilities()
@@ -736,6 +753,7 @@ class AudioEngine(private val context: Context) {
                         }
                         UsbManager.ACTION_USB_DEVICE_DETACHED -> {
                             usbAudioManager.refreshUsbState()
+                            usbGenericDriverManager.refreshDeviceState()
                             refreshExternalAudioOutputAndSyncAurisSound()
                             if (!_isPlaying.value) {
                                 mediaDecoder.releaseWarmStream()
@@ -845,16 +863,25 @@ class AudioEngine(private val context: Context) {
         } catch (_: Exception) {
             "${BuildConfig.VERSION_NAME} (Build ${BuildConfig.VERSION_CODE})"
         }
-        val reqSharing = t?.requestedSharingMode ?: if (
-            st.outputEngine == OutputEngineType.AAUDIO_MMAP_EXCLUSIVE && st.isMmapExclusiveEnabled
-        ) "EXCLUSIVE (Requested)" else "SHARED"
+        val genDiag = usbGenericDriverManager.diagnostics.value
+        val isGenericSelected = st.outputEngine == OutputEngineType.USB_GENERIC_LIBUSB
+        val isGenericActive = t?.isUsbGenericActive == true
+        val reqSharing = t?.requestedSharingMode ?: when {
+            isGenericSelected -> "LIBUSB_UAC_DIRECT"
+            st.outputEngine == OutputEngineType.AAUDIO_MMAP_EXCLUSIVE && st.isMmapExclusiveEnabled -> "EXCLUSIVE (Requested)"
+            else -> "SHARED"
+        }
         val pcmFmtName = when (t?.actualEncoding ?: AudioFormat.ENCODING_PCM_16BIT) {
             AudioFormat.ENCODING_PCM_FLOAT -> "PCM_FLOAT (32-bit)"
-            AudioFormat.ENCODING_PCM_24BIT_PACKED -> "PCM_I24_PACKED (24-bit)"
-            AudioFormat.ENCODING_PCM_32BIT -> "PCM_I32 (32-bit)"
+            21, AudioFormat.ENCODING_PCM_24BIT_PACKED -> "PCM_I24_PACKED (24-bit)"
+            22, AudioFormat.ENCODING_PCM_32BIT -> "PCM_I32 (32-bit)"
             else -> "PCM_I16 (16-bit)"
         }
         val mmapTelemetryStr = when {
+            isGenericActive ->
+                "Bypassed (libusb ${genDiag.uacVersionLabel} Direct Isoc Endpoint • Zero Android Mixer)"
+            isGenericSelected ->
+                "Standby (Generic Driver Selected • Userspace libusb UAC1/2/3)"
             t == null && NativeAAudioEngine.isNativeLoaded() ->
                 "Idle (Native libauris_aaudio Ready • Pending Stream)"
             t == null ->
@@ -872,6 +899,7 @@ class AudioEngine(private val context: Context) {
                 "False (AudioTrack backend; native libauris_aaudio unavailable)"
         }
         val rawPcmTelemetryStr = when {
+            isGenericActive -> "Active • Direct libusb USB Isochronous Integer PCM"
             !st.isRawPcmEnabled -> "Disabled (User Off)"
             t == null -> "Idle (RAW PCM Requested • Pending Stream)"
             t.isRawPcmActive -> "Active • ${t.rawPcmAuditReason}"
@@ -887,17 +915,24 @@ class AudioEngine(private val context: Context) {
             andeCaps.isNativeLoaded -> "Scalar Fallback (${andeCaps.architecture}, ${andeCaps.cpuCores} cores)"
             else -> "JVM Fallback (Native libauris_aaudio unavailable)"
         }
+        val audioApiLabel = when {
+            isGenericActive -> "libusb UAC (${genDiag.uacVersionLabel})"
+            t != null -> t.audioApi
+            isGenericSelected -> "libusb UAC (Standby)"
+            else -> "AudioTrack"
+        }
         return AudioEngineDiagnostics(
             androidVersion = "Android ${Build.VERSION.RELEASE ?: Build.VERSION.SDK_INT.toString()} (API ${Build.VERSION.SDK_INT})",
             deviceModel = "${Build.MANUFACTURER} ${Build.MODEL}".trim(),
             aurisVersionBuild = appVer,
-            audioApi = t?.audioApi ?: "AudioTrack",
+            audioApi = audioApiLabel,
             requestedSharingMode = reqSharing,
-            actualSharingMode = t?.actualSharingMode ?: "SHARED",
+            actualSharingMode = t?.actualSharingMode ?: if (isGenericSelected) "USB_HOST_DIRECT" else "SHARED",
             mmapStatus = mmapTelemetryStr,
             rawPcmStatus = rawPcmTelemetryStr,
             performanceMode = t?.actualPerformanceMode ?: "NONE",
-            actualOutputDevice = t?.routedDeviceName ?: halCap.internalSinkName,
+            actualOutputDevice = t?.routedDeviceName
+                ?: if (isGenericSelected && genDiag.isUsbDacAttached) genDiag.deviceName else halCap.internalSinkName,
             sampleRate = "${t?.actualSampleRate ?: _currentTrack.value?.sampleRate ?: 48000} Hz",
             pcmFormat = pcmFmtName,
             channelCount = t?.actualChannelCount ?: 2,
@@ -932,8 +967,9 @@ class AudioEngine(private val context: Context) {
         val track = _currentTrack.value
         val t = lastTelemetry
         val halCap = directHalManager.halCapabilities.value
+        val genDiag = usbGenericDriverManager.diagnostics.value
         val isBt = bluetoothManager.isBluetoothAudioActive()
-        val isUsb = !isBt && (usbAudioManager.isUsbAudioConnected() || halCap.isUsbAudioDetected || t?.isUsbRouted == true)
+        val isUsb = !isBt && (usbAudioManager.isUsbAudioConnected() || genDiag.isUsbDacAttached || halCap.isUsbAudioDetected || t?.isUsbRouted == true)
         val isWired = !isBt && !isUsb && hasWiredAnalogOutput()
         val heavyDsp = (dsp.isMasterDspEnabled && (dsp.convolution.isEnabled || dsp.spatial.safEnabled)) ||
             (stems.isEnabled && stems.modifiesPcm) ||
@@ -974,6 +1010,7 @@ class AudioEngine(private val context: Context) {
     }
 
     fun computeExternalAudioOutputConnected(): Boolean {
+        if (usbGenericDriverManager.diagnostics.value.isUsbDacAttached) return true
         if (usbAudioManager.isUsbAudioConnected()) return true
         if (bluetoothManager.isBluetoothAudioActive()) return true
         if (hasWiredAnalogOutput()) return true
@@ -1157,6 +1194,42 @@ class AudioEngine(private val context: Context) {
         refreshRawArtworkCapability()
         val safe = enabled && _rawCoverArtReport.value.isSupported
         updateSettings(_settings.value.copy(isRawCoverArtEnabled = safe))
+    }
+
+    fun setOutputEngine(type: OutputEngineType) {
+        updateSettings(_settings.value.copy(outputEngine = type))
+        usbGenericDriverManager.refreshDeviceState()
+        if (type == OutputEngineType.USB_GENERIC_LIBUSB) {
+            val diag = usbGenericDriverManager.diagnostics.value
+            if (diag.isUsbDacAttached && !diag.hasUsbPermission) {
+                usbGenericDriverManager.requestUsbPermission()
+            }
+        }
+        updateSignalPath()
+        refreshDeviceCapabilities()
+    }
+
+    fun requestUsbGenericPermission() {
+        usbGenericDriverManager.requestUsbPermission { _, _ ->
+            updateSignalPath()
+            refreshDeviceCapabilities()
+        }
+    }
+
+    fun clearUsbGenericDiagnosticLog() {
+        usbGenericDriverManager.clearDiagnosticLog()
+        updateSignalPath()
+    }
+
+    fun setGenericUsbHardwareVolumeEnabled(enabled: Boolean) {
+        updateSettings(_settings.value.copy(isGenericUsbHardwareVolumeEnabled = enabled))
+        mediaDecoder.setGenericUsbHardwareVolume(enabled, _analogVolumeFraction.value)
+        updateSignalPath()
+    }
+
+    fun shouldIgnoreBecomingNoisyBroadcast(): Boolean {
+        return _settings.value.outputEngine == OutputEngineType.USB_GENERIC_LIBUSB &&
+            usbGenericDriverManager.findAudioUsbDevice() != null
     }
 
     fun toggleAdaptiveDmaBuffer(enabled: Boolean) {
@@ -1638,7 +1711,10 @@ class AudioEngine(private val context: Context) {
     }
 
     private fun resolveActiveRouteLabel(): String {
+        val genDiag = usbGenericDriverManager.diagnostics.value
         return when {
+            _settings.value.outputEngine == OutputEngineType.USB_GENERIC_LIBUSB && genDiag.isUsbDacAttached ->
+                "libusb Generic: ${genDiag.deviceName}"
             bluetoothManager.isBluetoothAudioActive() ->
                 "Bluetooth: ${bluetoothManager.connectedDevice.value?.name ?: "A2DP Sink"}"
             usbAudioManager.isUsbAudioConnected() ->
@@ -1849,7 +1925,10 @@ class AudioEngine(private val context: Context) {
         refreshAudioRouteVolumeLabel()
 
         val isAurisSoundActive = refreshExternalAudioOutputAndSyncAurisSound()
-        val isBtActive = bluetoothManager.isBluetoothAudioActive()
+        val genDiag = usbGenericDriverManager.diagnostics.value
+        val isGenericSelected = st.outputEngine == OutputEngineType.USB_GENERIC_LIBUSB
+        val isGenericActive = t?.isUsbGenericActive == true || (isGenericSelected && genDiag.isStreaming)
+        val isBtActive = !isGenericSelected && !isGenericActive && bluetoothManager.isBluetoothAudioActive()
         val btDevice = bluetoothManager.connectedDevice.value
         val isMmapRequested = st.isMmapExclusiveEnabled && st.outputEngine == OutputEngineType.AAUDIO_MMAP_EXCLUSIVE
         val isDspActive = dsp.isMasterDspEnabled
@@ -1857,48 +1936,77 @@ class AudioEngine(private val context: Context) {
         val isStemsModifyingPcm = stems.isEnabled && stems.modifiesPcm
         val isUnityVolume = _analogVolumeFraction.value >= 0.999f || st.bypassAndroidVolume
 
-        val isAAudioBackendActive = t?.audioApi == "AAudio"
-        val isMmapInUse = t?.isMmapUsed == true
+        val isAAudioBackendActive = !isGenericActive && t?.audioApi == "AAudio"
+        val isMmapInUse = !isGenericActive && t?.isMmapUsed == true
         directHalManager.setMMapStreamInUse(isMmapInUse)
         directHalManager.refreshCapabilities(track, st.latencyProfile, t?.underrunCount ?: 0)
         val halCap = directHalManager.halCapabilities.value
 
         val usbSnapshot = UsbStreamRuntimeSnapshot(
-            isStreamActive = t?.isStreamActive == true || _isPlaying.value,
-            isPlaybackRequestedBitPerfect = st.isBitPerfectEnabled,
-            isUsbRouted = t?.isUsbRouted == true,
+            isStreamActive = t?.isStreamActive == true || _isPlaying.value || isGenericActive,
+            isPlaybackRequestedBitPerfect = st.isBitPerfectEnabled || isGenericSelected,
+            isUsbRouted = t?.isUsbRouted == true || isGenericActive,
             routedDeviceId = t?.routedDeviceId ?: 0,
-            requestedMixerBehavior = t?.requestedMixerBehavior ?: if (st.isBitPerfectEnabled) "BIT_PERFECT" else "DEFAULT",
-            actualMixerBehavior = t?.actualMixerBehavior ?: "NONE",
-            listenerConfirmedBitPerfect = t?.mixerBehaviorVerifiedByListener == true,
-            frameworkPreferredConfirmedBitPerfect = t?.frameworkPreferredConfirmedBitPerfect == true,
-            activeSampleRate = t?.actualSampleRate ?: 0,
+            requestedMixerBehavior = when {
+                isGenericSelected -> "LIBUSB_UAC_DIRECT"
+                t != null -> t.requestedMixerBehavior
+                st.isBitPerfectEnabled -> "BIT_PERFECT"
+                else -> "DEFAULT"
+            },
+            actualMixerBehavior = when {
+                isGenericActive -> "LIBUSB_KERNEL_BYPASS"
+                isGenericSelected -> "LIBUSB_READY"
+                else -> t?.actualMixerBehavior ?: "NONE"
+            },
+            listenerConfirmedBitPerfect = t?.mixerBehaviorVerifiedByListener == true || isGenericActive,
+            frameworkPreferredConfirmedBitPerfect = t?.frameworkPreferredConfirmedBitPerfect == true || isGenericActive,
+            activeSampleRate = if (isGenericActive && genDiag.activeSampleRateHz > 0) genDiag.activeSampleRateHz else (t?.actualSampleRate ?: 0),
             activeEncoding = t?.actualEncoding ?: 0,
-            activeChannels = t?.actualChannelCount ?: 0,
+            activeChannels = if (isGenericActive && genDiag.activeChannels > 0) genDiag.activeChannels else (t?.actualChannelCount ?: 0),
             isDspBypassed = !isDspActive && !isStemsModifyingPcm && !isAurisSoundActive,
-            isSoftwareVolumeBypassed = isUnityVolume,
-            fallbackOrErrorReason = t?.usbFallbackReason
+            isSoftwareVolumeBypassed = isUnityVolume || (isGenericActive && st.isGenericUsbHardwareVolumeEnabled),
+            fallbackOrErrorReason = t?.usbFallbackReason,
+            isGenericDriverSelected = isGenericSelected,
+            genericDriverDiagnostics = genDiag
         )
         val usbInfo = usbAudioManager.refreshUsbState(usbSnapshot)
-        val isUsbConnected = !isBtActive && usbInfo.isConnected
-        val isUsbBitPerfectVerified = isUsbConnected &&
+        val isUsbConnected = !isBtActive && (usbInfo.isConnected || (isGenericSelected && genDiag.isUsbDacAttached))
+        val isUsbGenericBitPerfect = isGenericActive &&
+            !isDspActive && !isStemsModifyingPcm && !isAurisSoundActive &&
+            (isUnityVolume || st.isGenericUsbHardwareVolumeEnabled)
+        val isUsbBitPerfectVerified = isUsbGenericBitPerfect || (isUsbConnected &&
             !isAurisSoundActive &&
-            usbInfo.bitPerfectStatus == UsbBitPerfectStatus.USB_BIT_PERFECT
+            usbInfo.bitPerfectStatus == UsbBitPerfectStatus.USB_BIT_PERFECT)
 
         val usbRateStr = if (halCap.maxNativeSampleRate % 1000 == 0) {
             "${halCap.maxNativeSampleRate / 1000}"
         } else {
             String.format(java.util.Locale.US, "%.1f", halCap.maxNativeSampleRate / 1000.0)
         }
-        val usbCapLabel = "${halCap.maxNativeBitDepth}-bit / $usbRateStr kHz"
-        val usbReason = if (isUsbConnected) {
-            "${usbInfo.productName} (${usbInfo.usbIdsFormatted}, up to $usbCapLabel) — ${usbInfo.statusReason}"
+        val usbCapLabel = if (isGenericSelected) {
+            "Up to 32-bit / 384 kHz (${genDiag.uacVersionLabel})"
         } else {
-            null
+            "${halCap.maxNativeBitDepth}-bit / $usbRateStr kHz"
+        }
+        val usbReason = when {
+            isGenericSelected && genDiag.isUsbDacAttached ->
+                "${genDiag.deviceName} (${genDiag.vidPidFormatted}, ${genDiag.uacVersionLabel}${if (genDiag.isKtMicroChipDetected) " • KT02H20" else ""}) — ${genDiag.statusMessage}"
+            isUsbConnected ->
+                "${usbInfo.productName} (${usbInfo.usbIdsFormatted}, up to $usbCapLabel) — ${usbInfo.statusReason}"
+            else -> null
         }
 
         val isVerifiedExclusiveNow = isAAudioBackendActive && t?.actualSharingMode == "EXCLUSIVE" && isMmapInUse
         val transportBadgeText = when {
+            isGenericSelected -> when {
+                isAurisSoundActive -> "GENERIC + AURIS SOUND"
+                !genDiag.isUsbDacAttached -> "GENERIC LIBUSB (NO DAC)"
+                !genDiag.hasUsbPermission -> "USB PERMISSION NEEDED"
+                genDiag.status == GenericDriverConnectionStatus.OPEN_ERROR -> "GENERIC USB ERROR"
+                isUsbGenericBitPerfect -> "USB GENERIC BIT-PERFECT"
+                isGenericActive -> "USB GENERIC + DSP"
+                else -> "GENERIC LIBUSB READY"
+            }
             isAurisSoundActive -> when {
                 isBtActive -> "BLUETOOTH + AURIS SOUND"
                 isVerifiedExclusiveNow -> "EXCLUSIVE + AURIS SOUND"
@@ -1935,15 +2043,17 @@ class AudioEngine(private val context: Context) {
             "No active track"
         }
 
-        val actualRateKhz = ((t?.actualSampleRate ?: track?.sampleRate ?: 48000) / 1000.0)
+        val actualRateKhz = ((t?.actualSampleRate ?: if (isGenericActive && genDiag.activeSampleRateHz > 0) genDiag.activeSampleRateHz else track?.sampleRate ?: 48000) / 1000.0)
         val actualFormatBits = when (t?.actualEncoding ?: AudioFormat.ENCODING_PCM_16BIT) {
             AudioFormat.ENCODING_PCM_FLOAT -> "32-bit Float"
-            AudioFormat.ENCODING_PCM_24BIT_PACKED -> "24-bit Packed"
-            AudioFormat.ENCODING_PCM_32BIT -> "32-bit Int"
+            21, AudioFormat.ENCODING_PCM_24BIT_PACKED -> "24-bit Packed"
+            22, AudioFormat.ENCODING_PCM_32BIT -> "32-bit Int"
             else -> "16-bit PCM"
         }
 
         val engineStr = when {
+            isGenericActive -> "libusb ${genDiag.uacVersionLabel} Direct Isochronous Driver (${genDiag.usbSpeedLabel}${if (genDiag.isKtMicroChipDetected) " • KT02H20" else ""})"
+            isGenericSelected -> "Generic Driver (libusb UAC 1.0/2.0/3.0 — Kernel Bypass Standby)"
             isBtActive -> "Bluetooth A2DP Audio Stream (${btDevice?.negotiatedCodec ?: "A2DP Sink"})"
             isAAudioBackendActive -> "AAudio Native C++ (${t?.actualSharingMode ?: "SHARED"} • ${t?.actualPerformanceMode ?: "LOW_LATENCY"})"
             isUsbConnected -> "AudioTrack + AudioMixerAttributes (${usbInfo.actualMixerBehavior})"
@@ -1951,6 +2061,8 @@ class AudioEngine(private val context: Context) {
         }
 
         val outTarget = when {
+            isGenericSelected && genDiag.isUsbDacAttached -> genDiag.deviceName
+            isGenericSelected -> "No USB DAC Connected (Generic Driver)"
             isBtActive -> "Bluetooth: ${btDevice?.name ?: "Connected Receiver"}"
             isUsbConnected && t != null && t.routedDeviceName.isNotBlank() -> t.routedDeviceName
             isUsbConnected -> usbInfo.productName
@@ -1959,6 +2071,12 @@ class AudioEngine(private val context: Context) {
         }
 
         val outSpec = when {
+            isGenericActive -> "libusb UAC Alt ${genDiag.activeAltSetting}: $actualRateKhz kHz / $actualFormatBits"
+            isGenericSelected -> if (genDiag.isUsbDacAttached) {
+                "libusb Standby: ${genDiag.uacVersionLabel} (${genDiag.vidPidFormatted})"
+            } else {
+                "Awaiting USB-C / OTG Audio DAC"
+            }
             isBtActive -> "A2DP Stream: ${btDevice?.negotiatedCodec ?: "SBC/AAC"} • ${(btDevice?.sampleRateHz ?: 44100) / 1000.0} kHz"
             isAAudioBackendActive -> "AAudio ${t?.actualSharingMode ?: "SHARED"} Sink: $actualRateKhz kHz / $actualFormatBits"
             isUsbConnected -> "USB DAC (${usbInfo.bitPerfectStatus.label}): $actualRateKhz kHz / $actualFormatBits"
@@ -2026,6 +2144,8 @@ class AudioEngine(private val context: Context) {
         } else {
             verifiedMmap = isAAudioBackendActive && isMmapInUse
             mmapReason = when {
+                isGenericActive ->
+                    "Bypassed: Userspace libusb UAC (${genDiag.uacVersionLabel}) writes directly to USB Isochronous IN/OUT endpoints without Android Audio HAL."
                 verifiedMmap && t?.mmapVerificationMode == 1 ->
                     "Verified: True • AAudio MMAP EXCLUSIVE verified via AAudioStream_isMMapUsed() (${t.framesPerBurst}f burst)."
                 verifiedMmap ->
@@ -2040,29 +2160,39 @@ class AudioEngine(private val context: Context) {
                     "False: MMAP direct stream not requested; AudioTrack SHARED pipeline active."
             }
 
-            verifiedMixerBypass = isExclusiveGranted || isUsbBitPerfectVerified
+            verifiedMixerBypass = isExclusiveGranted || isUsbBitPerfectVerified || isGenericActive
             mixerBypassReason = when {
+                isGenericActive ->
+                    "Verified: True • Userspace libusb claimed USB audio interface with snd-usb-audio kernel detach (zero Android AudioFlinger mixer)."
                 isUsbBitPerfectVerified ->
                     "Verified: True • Android AudioMixerAttributes (MIXER_BEHAVIOR_BIT_PERFECT) confirmed by listener & framework for USB DAC."
                 isExclusiveGranted ->
                     "Verified: True • AAudio EXCLUSIVE bypasses Android AudioFlinger shared mixer."
                 isAAudioBackendActive ->
                     "False: AAudio fell back to SHARED mode through AudioFlinger mixer."
+                isGenericSelected ->
+                    "Standby: Generic Driver bypasses Android mixer once playback starts (${genDiag.status.label})."
                 isUsbConnected ->
                     "False: ${usbInfo.statusReason}"
                 else ->
                     "False: AudioTrack routes through Android AudioFlinger shared mixer."
             }
 
-            verifiedDigitalVolumeBypass = if (isUsbConnected) isUnityVolume else (_analogVolumeFraction.value >= 0.999f)
-            digitalVolumeReason = if (verifiedDigitalVolumeBypass) {
-                if (isUsbConnected && st.bypassAndroidVolume) {
+            verifiedDigitalVolumeBypass = when {
+                isGenericActive && st.isGenericUsbHardwareVolumeEnabled -> true
+                isGenericActive -> isUnityVolume
+                isUsbConnected -> isUnityVolume
+                else -> (_analogVolumeFraction.value >= 0.999f)
+            }
+            digitalVolumeReason = when {
+                isGenericActive && st.isGenericUsbHardwareVolumeEnabled ->
+                    "Verified: True • USB Feature Unit hardware volume active (PCM sample words untouched)."
+                verifiedDigitalVolumeBypass && (isUsbConnected || isGenericActive) && st.bypassAndroidVolume ->
                     "Verified: True • USB Unity Bypass active (0.0 dBFS digital full-scale output)."
-                } else {
+                verifiedDigitalVolumeBypass ->
                     "Verified: True • Android stream volume at unity (100% / 0.0 dBFS)."
-                }
-            } else {
-                "False: Digital stream attenuation active (${_analogVolumeDb.value} dB)."
+                else ->
+                    "False: Digital stream attenuation active (${_analogVolumeDb.value} dB)."
             }
 
             verifiedDirectPcm = verifiedMixerBypass &&
@@ -2073,6 +2203,8 @@ class AudioEngine(private val context: Context) {
                 verifiedDigitalVolumeBypass
 
             directPcmReason = when {
+                isGenericActive && verifiedDirectPcm ->
+                    "Verified: True • Direct libusb ${genDiag.uacVersionLabel} bit-perfect PCM ($actualRateKhz kHz / $actualFormatBits) on ${genDiag.deviceName}."
                 isUsbBitPerfectVerified && verifiedDirectPcm ->
                     "Verified: True • Official Android USB BIT-PERFECT unmodified PCM ($actualRateKhz kHz / $actualFormatBits) verified via AudioMixerAttributes."
                 verifiedDirectPcm ->
@@ -2083,6 +2215,8 @@ class AudioEngine(private val context: Context) {
                     "False: 4-Stem Source Separation modifies PCM before output."
                 isDspActive ->
                     "False: In-app DSP modifies PCM before output."
+                isGenericSelected && !isGenericActive ->
+                    "Standby: ${genDiag.statusMessage}"
                 !isExclusiveGranted && isAAudioBackendActive ->
                     "False: Device HAL granted AAudio SHARED mode (AudioFlinger active)."
                 isUsbConnected ->
@@ -2119,13 +2253,14 @@ class AudioEngine(private val context: Context) {
         }
 
         val actualFrames = t?.bufferSizeInFrames?.takeIf { it > 0 } ?: halCap.nativeBurstFrames
-        val actualRate = t?.actualSampleRate?.takeIf { it > 0 } ?: (track?.sampleRate ?: 48000)
+        val actualRate = t?.actualSampleRate?.takeIf { it > 0 }
+            ?: if (isGenericActive && genDiag.activeSampleRateHz > 0) genDiag.activeSampleRateHz else (track?.sampleRate ?: 48000)
         val latencyMs = Math.round((actualFrames * 1000f / actualRate) * 10f) / 10f
 
         val decodedEncStr = when (t?.decoderOutputEncoding ?: AudioFormat.ENCODING_PCM_16BIT) {
             AudioFormat.ENCODING_PCM_FLOAT -> "32-bit Float PCM"
-            AudioFormat.ENCODING_PCM_24BIT_PACKED -> "24-bit Int PCM"
-            AudioFormat.ENCODING_PCM_32BIT -> "32-bit Int PCM"
+            21, AudioFormat.ENCODING_PCM_24BIT_PACKED -> "24-bit Int PCM"
+            22, AudioFormat.ENCODING_PCM_32BIT -> "32-bit Int PCM"
             else -> "16-bit Int PCM"
         }
         val decodedFormatSpecStr = if (track != null) {
@@ -2144,11 +2279,12 @@ class AudioEngine(private val context: Context) {
             String.format(java.util.Locale.US, "%.1f", actualRate / 1000.0)
         }
         val actualBitsNum = when (t?.actualEncoding ?: AudioFormat.ENCODING_PCM_16BIT) {
-            AudioFormat.ENCODING_PCM_24BIT_PACKED -> 24
-            AudioFormat.ENCODING_PCM_32BIT, AudioFormat.ENCODING_PCM_FLOAT -> 32
-            else -> 16
+            21, AudioFormat.ENCODING_PCM_24BIT_PACKED -> 24
+            22, AudioFormat.ENCODING_PCM_32BIT, AudioFormat.ENCODING_PCM_FLOAT -> 32
+            else -> if (isGenericActive && genDiag.activeBitResolution > 0) genDiag.activeBitResolution else 16
         }
         val verifiedOutputFormatSpecStr = when {
+            isGenericActive -> "${actualBitsNum}-bit / $actualRateKhzFormatted kHz ($actualFormatBits) • libusb ${genDiag.uacVersionLabel}"
             t == null -> "Idle (Awaiting active output stream)"
             isBtActive -> "${btDevice?.negotiatedCodec ?: "A2DP"} • ${(btDevice?.sampleRateHz ?: actualRate) / 1000.0} kHz Wireless"
             isAAudioBackendActive -> "${actualBitsNum}-bit / $actualRateKhzFormatted kHz ($actualFormatBits) • AAudio ${t.actualSharingMode}"
@@ -2158,6 +2294,7 @@ class AudioEngine(private val context: Context) {
         val srcConverted = t?.isSampleRateConverted == true || (t != null && track != null && track.sampleRate > 0 && t.actualSampleRate != track.sampleRate)
         val ditherOn = t?.isDitherActive == true
         val resamplerAndDitherNoteStr = when {
+            isGenericActive && !srcConverted && !ditherOn -> "1:1 Direct USB DAC Clock Lock (${actualRateKhzFormatted} kHz • Feedback ${if (genDiag.isAsyncFeedbackActive) "Async Active" else "Adaptive/Sync"})"
             t == null -> "Idle (Adapts to active output device capabilities)"
             srcConverted && ditherOn -> "Windowed-Sinc SRC + TPDF Dithering Active (Matched to device limits)"
             srcConverted -> "Windowed-Sinc Anti-Aliased SRC Active (${track?.sampleRate ?: 0} -> ${t.actualSampleRate} Hz)"
@@ -2165,14 +2302,17 @@ class AudioEngine(private val context: Context) {
             else -> "1:1 Direct Sample Rate & Bit-Depth Match (No SRC / No Dither)"
         }
 
-        val rawPcmRequested = st.isRawPcmEnabled
+        val rawPcmRequested = st.isRawPcmEnabled || isGenericSelected
         val verifiedRawPcm = when {
             !rawPcmRequested -> false
             isBtActive -> false
+            isGenericActive -> true
             t != null -> t.isRawPcmActive
             else -> false
         }
         val rawPcmReason = when {
+            isGenericActive ->
+                "Verified: True • Direct libusb integer PCM ($actualBitsNum-bit / $actualRateKhzFormatted kHz) to USB endpoint."
             !rawPcmRequested ->
                 "False: RAW PCM disabled by user; standard float/mixer output path allowed."
             isBtActive ->
@@ -2221,6 +2361,8 @@ class AudioEngine(private val context: Context) {
             dynamicRangeSource = track?.resolvedDynamicRangeSource ?: DynamicRangeSource.UNAVAILABLE,
             transportBadge = finalTransportBadge,
             halStatus = when {
+                isGenericActive -> "libusb ${genDiag.uacVersionLabel} Alt ${genDiag.activeAltSetting} • ${genDiag.isoCompleted} ISO pkts • ${genDiag.underrunCount} xruns • ${if (genDiag.isAsyncFeedbackActive) "Async Feedback" else "Sync"}"
+                isGenericSelected -> "Generic Driver (libusb) • ${genDiag.status.label} • ${dmaPlan.summary}"
                 isBtActive -> "Bluetooth A2DP Sink (${btDevice?.negotiatedCodec ?: "SBC"}) • ${dmaPlan.summary}"
                 isAAudioBackendActive -> "AAudio ${t?.actualSharingMode ?: "SHARED"} • Burst ${t?.framesPerBurst ?: halCap.nativeBurstFrames}f • Buf ${t?.bufferSizeInFrames ?: dmaPlan.effectiveTargetFrames}/${t?.bufferCapacityInFrames ?: 0}f • ${t?.underrunCount ?: halCap.totalUnderruns} xruns"
                 isUsbConnected -> "AudioTrack (${usbInfo.bitPerfectStatus.label}) • Burst ${t?.framesPerBurst ?: halCap.nativeBurstFrames}f • Buf ${t?.bufferSizeInFrames ?: dmaPlan.effectiveTargetFrames}/${t?.bufferCapacityInFrames ?: 0}f"
@@ -2625,6 +2767,7 @@ class AudioEngine(private val context: Context) {
             val target = (clamped * maxVol).toInt().coerceIn(0, maxVol)
             audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, target, 0)
         } catch (_: Exception) {}
+        mediaDecoder.setGenericUsbHardwareVolume(_settings.value.isGenericUsbHardwareVolumeEnabled, clamped)
         updateSignalPath()
     }
 
@@ -2656,6 +2799,7 @@ class AudioEngine(private val context: Context) {
                 audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, target, 0)
             }
         } catch (_: Exception) {}
+        mediaDecoder.setGenericUsbHardwareVolume(_settings.value.isGenericUsbHardwareVolumeEnabled, clamped)
         updateSignalPath()
     }
 
@@ -3396,8 +3540,9 @@ class AudioEngine(private val context: Context) {
         _playbackError.value = "${failedTrack.title}: $reason"
         val queue = _playbackQueue.value
         consecutivePlaybackErrors++
-        if (queue.size <= 1 || consecutivePlaybackErrors >= queue.size) {
-            // Stop cleanly rather than infinitely skipping through the queue
+        val isGenericUsbError = _settings.value.outputEngine == OutputEngineType.USB_GENERIC_LIBUSB
+        if (isGenericUsbError || queue.size <= 1 || consecutivePlaybackErrors >= queue.size) {
+            // Stop cleanly on Generic Driver USB DAC/permission failures or after a full queue error sweep
             _lifecycleState.value = PlaybackLifecycleState.ERROR
             _isPlaying.value = false
             spectralObservatory.markPlaybackActive(false)
@@ -3535,6 +3680,7 @@ class AudioEngine(private val context: Context) {
         mediaDecoder.clearPreloadedTrack()
         mediaDecoder.releaseWarmStream()
         mediaDecoder.stop()
+        usbGenericDriverManager.release()
         dspProcessor.resetAnalysis()
         dspProcessor.release()
         spectralObservatory.markPlaybackActive(false)

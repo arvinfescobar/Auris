@@ -63,6 +63,7 @@ class EnginePreferencesStore(context: Context) {
             isMmapExclusiveEnabled = defaults.isMmapExclusiveEnabled,
             bypassDeviceDsp = defaults.bypassDeviceDsp,
             bypassAndroidVolume = defaults.bypassAndroidVolume,
+            isGenericUsbHardwareVolumeEnabled = defaults.isGenericUsbHardwareVolumeEnabled,
             isStreamLockdownEnabled = defaults.isStreamLockdownEnabled,
             isLockdownMuteAlarms = defaults.isLockdownMuteAlarms
         ).also { saveSettings(it) }
@@ -96,6 +97,7 @@ class EnginePreferencesStore(context: Context) {
                 put("preBufferDurationSec", settings.preBufferDurationSec.toDouble())
                 put("sampleRateLock", settings.sampleRateLock)
                 put("bypassAndroidVolume", settings.bypassAndroidVolume)
+                put("isGenericUsbHardwareVolumeEnabled", settings.isGenericUsbHardwareVolumeEnabled)
                 put("themeMode", settings.themeMode.name)
                 put("isRawCoverArtEnabled", settings.isRawCoverArtEnabled)
                 put("isStreamLockdownEnabled", settings.isStreamLockdownEnabled)
@@ -135,6 +137,7 @@ class EnginePreferencesStore(context: Context) {
                     preBufferDurationSec = obj.optDouble("preBufferDurationSec", defaults.preBufferDurationSec.toDouble()).toFloat().coerceIn(0.5f, 10.0f),
                     sampleRateLock = obj.optBoolean("sampleRateLock", defaults.sampleRateLock),
                     bypassAndroidVolume = obj.optBoolean("bypassAndroidVolume", defaults.bypassAndroidVolume),
+                    isGenericUsbHardwareVolumeEnabled = obj.optBoolean("isGenericUsbHardwareVolumeEnabled", defaults.isGenericUsbHardwareVolumeEnabled),
                     themeMode = parseEnum(obj.optString("themeMode", defaults.themeMode.name), defaults.themeMode),
                     isRawCoverArtEnabled = obj.optBoolean("isRawCoverArtEnabled", defaults.isRawCoverArtEnabled),
                     isStreamLockdownEnabled = obj.optBoolean("isStreamLockdownEnabled", defaults.isStreamLockdownEnabled),
