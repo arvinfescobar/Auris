@@ -129,13 +129,25 @@ class MediaRepository(
     suspend fun discoverAndIndexLibrary(
         customFolders: List<String>? = null,
         safTreeUris: List<String> = emptyList(),
+        persistedSafTreeUrisForFullScan: List<String> = emptyList(),
         requireStoragePermissionCheck: Boolean = false,
         onHybridProgress: ((HybridScanProgress) -> Unit)? = null
     ): HybridLibraryScanner.DiscoveryIndexResult {
         return hybridScanner.runDiscoveryAndIndexing(
             customFolders = customFolders,
             safTreeUris = safTreeUris,
+            persistedSafTreeUrisForFullScan = persistedSafTreeUrisForFullScan,
             requireStoragePermissionCheck = requireStoragePermissionCheck,
+            onHybridProgress = onHybridProgress
+        )
+    }
+
+    suspend fun importDocumentUris(
+        documentUris: List<String>,
+        onHybridProgress: ((HybridScanProgress) -> Unit)? = null
+    ): HybridLibraryScanner.DiscoveryIndexResult {
+        return hybridScanner.importDocumentUris(
+            documentUris = documentUris,
             onHybridProgress = onHybridProgress
         )
     }
@@ -183,6 +195,7 @@ class MediaRepository(
     suspend fun scanMediaLibrary(
         customFolders: List<String>? = null,
         safTreeUris: List<String> = emptyList(),
+        persistedSafTreeUrisForFullScan: List<String> = emptyList(),
         requireStoragePermissionCheck: Boolean = false,
         onProgress: ((scanned: Int, currentPath: String) -> Unit)? = null
     ): ScanResult = withContext(Dispatchers.IO) {
@@ -190,6 +203,7 @@ class MediaRepository(
         val discIdx = hybridScanner.runDiscoveryAndIndexing(
             customFolders = customFolders,
             safTreeUris = safTreeUris,
+            persistedSafTreeUrisForFullScan = persistedSafTreeUrisForFullScan,
             requireStoragePermissionCheck = requireStoragePermissionCheck,
             onLegacyProgress = onProgress
         )

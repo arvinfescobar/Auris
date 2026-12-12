@@ -3,6 +3,8 @@
 
 #include "AurisAiffPcmReader.h"
 #include "AurisAlacDecoder.h"
+#include "AurisDsdDecoder.h"
+#include "AurisFlacDecoder.h"
 #include "AurisPcmSimd.h"
 #include "AurisWavPcmReader.h"
 
@@ -24,7 +26,9 @@ enum AndeDecodePath : int32_t {
     ANDE_PATH_DIRECT_WAV_PCM = 1,
     ANDE_PATH_NDK_MEDIACODEC = 2,
     ANDE_PATH_DIRECT_AIFF_PCM = 3,
-    ANDE_PATH_NATIVE_ALAC = 4
+    ANDE_PATH_NATIVE_ALAC = 4,
+    ANDE_PATH_NATIVE_FLAC = 5,
+    ANDE_PATH_NATIVE_DSD = 6
 };
 
 // Matches android.media.AudioFormat constants
@@ -32,6 +36,7 @@ constexpr int32_t kAndroidPcm16Bit = 2;
 constexpr int32_t kAndroidPcmFloat = 4;
 constexpr int32_t kAndroidPcm24BitPacked = 21;
 constexpr int32_t kAndroidPcm32Bit = 22;
+constexpr int32_t kAndroidEncodingDsd = 31;
 
 struct AndeOpenResult {
     bool success = false;
@@ -75,8 +80,8 @@ struct WavDirectBenchmarkResult {
 
 /**
  * Auris Native Decode Engine (ANDE).
- * Combines a zero-codec Direct RIFF/WAVE PCM reader with an NDK AMediaExtractor/AMediaCodec
- * asynchronous producer worker feeding preallocated lock-free SPSC packet slots.
+ * Combines direct RIFF/WAVE & AIFF PCM readers, native self-contained ALAC, FLAC, and DSD (DSF/DFF)
+ * decoders, and an NDK AMediaExtractor/AMediaCodec worker feeding preallocated SPSC packet slots.
  * Completely independent from AAudio's real-time audio callback thread.
  */
 class AurisNativeDecoder {
@@ -99,10 +104,26 @@ public:
         bool allowFloatOutputHint
     );
 
+    bool configureDsdOutput(
+        int32_t dsdOutputMode,
+        int32_t targetPcmSampleRateHz,
+        bool initialDopOddMarker,
+        int32_t* outSampleRateHz,
+        int32_t* outAndroidEncoding
+    );
+
+    bool getDsdStreamInfo(
+        int32_t* outDsdSampleRateHz,
+        int32_t* outDsdMultiplier,
+        bool* outIsDff
+    ) const;
+
+    bool getNextDopMarker() const { return dsdDecoder_.nextDopOddMarker(); }
+
     bool seekUs(int64_t targetUs);
 
     /**
-     * Reads next decoded PCM packet into caller's preallocated [outBuffer] (capacity >= [maxBytes]).
+     * Reads next decoded PCM/DSD packet into caller's preallocated [outBuffer] (capacity >= [maxBytes]).
      * Returns byte count (> 0), 0 on timeout/format-only transition, -1 on EOS, -2 on error.
      */
     int32_t readPacket(
@@ -151,6 +172,7 @@ private:
     static int32_t mapWavToAndroidEncoding(const WavStreamInfo& info);
     static int32_t mapAiffToAndroidEncoding(const AiffStreamInfo& info);
     static int32_t mapAlacToAndroidEncoding(const AlacStreamInfo& info);
+    static int32_t mapFlacToAndroidEncoding(const FlacStreamInfo& info);
     static int32_t mapMediaCodecPcmEncoding(int32_t ndkPcmEncoding);
 
     mutable std::mutex lifecycleMutex_;
@@ -160,6 +182,8 @@ private:
     AurisWavPcmReader wavReader_;
     AurisAiffPcmReader aiffReader_;
     AurisAlacDecoder alacDecoder_;
+    AurisFlacDecoder flacDecoder_;
+    AurisDsdDecoder dsdDecoder_;
     int ownedCodecFd_ = -1;
     AMediaExtractor* extractor_ = nullptr;
     AMediaCodec* codec_ = nullptr;

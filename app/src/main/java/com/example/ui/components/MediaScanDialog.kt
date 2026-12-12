@@ -28,6 +28,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AudioFile
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
@@ -81,6 +82,7 @@ fun MediaScanDialog(
     savedSafFolders: List<String> = emptyList(),
     onAddSafFolder: (String) -> Unit = {},
     onRemoveSafFolder: (String) -> Unit = {},
+    onImportAudioFiles: (List<Uri>) -> Unit = {},
     onStartScan: (customFolders: List<String>?, safTreeUris: List<String>) -> Unit,
     onCancelScan: () -> Unit = {},
     onDismiss: () -> Unit
@@ -101,6 +103,14 @@ fun MediaScanDialog(
             } catch (_: SecurityException) {
             } catch (_: Exception) {}
             onAddSafFolder(pickedUri.toString())
+        }
+    }
+
+    val safAudioFilesPicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenMultipleDocuments()
+    ) { pickedUris: List<Uri> ->
+        if (pickedUris.isNotEmpty()) {
+            onImportAudioFiles(pickedUris)
         }
     }
 
@@ -127,12 +137,14 @@ fun MediaScanDialog(
         list.add(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)?.absolutePath ?: "/storage/emulated/0/Download")
         list.add("/storage/emulated/0/Music")
         list.add("/storage/emulated/0/Download")
+        list.add("/storage/emulated/0/DSD")
         list.add("/storage/emulated/0/Audio")
         list.add("/storage/emulated/0/Hi-Res")
 
         storageRoots.forEach { root ->
             if (root != "/storage/emulated/0") {
                 list.add("$root/Music")
+                list.add("$root/DSD")
                 list.add("$root/Audio")
                 list.add("$root/Hi-Res")
                 list.add(root)
@@ -400,11 +412,77 @@ fun MediaScanDialog(
 
                     if (scanMode == 0) {
                         Text(
-                            text = "MediaStore-first incremental discovery with complementary filesystem scanning for unindexed audio and SD cards. Unchanged tracks are skipped automatically.",
+                            text = "MediaStore & non-standard file indexing (FLAC, WAV, AIFF, DSF, DFF) plus granted SAF folders and SD cards.",
                             color = palette.textSecondary,
                             fontSize = 12.sp,
                             fontFamily = PlusJakartaSans
                         )
+                        if (savedSafFolders.isNotEmpty()) {
+                            Text(
+                                text = "${savedSafFolders.size} SAF folder(s) included automatically in Full Scan.",
+                                color = palette.bitPerfectEmerald,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Medium,
+                                fontFamily = PlusJakartaSans
+                            )
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            OutlinedButton(
+                                onClick = { safFolderPicker.launch(null) },
+                                shape = RoundedCornerShape(10.dp),
+                                border = BorderStroke(1.dp, palette.electricCyan.copy(alpha = 0.45f)),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .heightIn(min = 48.dp)
+                                    .testTag("full_scan_grant_saf_folder_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.CreateNewFolder,
+                                    contentDescription = null,
+                                    tint = palette.electricCyan,
+                                    modifier = Modifier.size(15.dp)
+                                )
+                                Spacer(modifier = Modifier.width(5.dp))
+                                Text(
+                                    text = "Grant Folder",
+                                    color = palette.electricCyan,
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    fontFamily = PlusJakartaSans,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            OutlinedButton(
+                                onClick = { safAudioFilesPicker.launch(arrayOf("audio/*", "application/octet-stream", "*/*")) },
+                                shape = RoundedCornerShape(10.dp),
+                                border = BorderStroke(1.dp, palette.bitPerfectEmerald.copy(alpha = 0.45f)),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .heightIn(min = 48.dp)
+                                    .testTag("import_dsd_audio_files_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.AudioFile,
+                                    contentDescription = null,
+                                    tint = palette.bitPerfectEmerald,
+                                    modifier = Modifier.size(15.dp)
+                                )
+                                Spacer(modifier = Modifier.width(5.dp))
+                                Text(
+                                    text = "Import DSD/Files",
+                                    color = palette.bitPerfectEmerald,
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    fontFamily = PlusJakartaSans,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
                     } else {
                         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             Text(
@@ -543,6 +621,32 @@ fun MediaScanDialog(
                                 Text(
                                     text = "Choose Folder via System Picker (SAF)",
                                     color = palette.electricCyan,
+                                    fontSize = 11.5.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    fontFamily = PlusJakartaSans,
+                                    textAlign = TextAlign.Center
+                                )
+                            }
+
+                            OutlinedButton(
+                                onClick = { safAudioFilesPicker.launch(arrayOf("audio/*", "application/octet-stream", "*/*")) },
+                                shape = RoundedCornerShape(10.dp),
+                                border = BorderStroke(1.dp, palette.bitPerfectEmerald.copy(alpha = 0.5f)),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 48.dp)
+                                    .testTag("pick_dsd_files_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.AudioFile,
+                                    contentDescription = null,
+                                    tint = palette.bitPerfectEmerald,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(
+                                    text = "Import Audio / DSD Files (.dsf, .dff)",
+                                    color = palette.bitPerfectEmerald,
                                     fontSize = 11.5.sp,
                                     fontWeight = FontWeight.SemiBold,
                                     fontFamily = PlusJakartaSans,

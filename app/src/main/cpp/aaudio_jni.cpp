@@ -87,7 +87,53 @@ Java_com_example_audio_nativeengine_NativeAAudioEngine_nativeOpenStream(
         preferredDeviceId,
         allowHiResIntFormats == JNI_TRUE,
         isRawPcmEnabled == JNI_TRUE,
-        halNativeRate
+        halNativeRate,
+        false,
+        0
+    );
+    return ok ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT jboolean JNICALL
+Java_com_example_audio_nativeengine_NativeAAudioEngine_nativeOpenStreamEx(
+    JNIEnv* /*env*/,
+    jobject /*thiz*/,
+    jlong handle,
+    jint sampleRate,
+    jint channelCount,
+    jint aaudioFormat,
+    jboolean preferExclusive,
+    jboolean forceMmap,
+    jint perfMode,
+    jint burstMultiplier,
+    jint preferredDeviceId,
+    jboolean allowHiResIntFormats,
+    jboolean isRawPcmEnabled,
+    jint halNativeRate,
+    jboolean bypassProcessing,
+    jint dsdSilenceMode
+) {
+    auto* engine = fromHandle(handle);
+    if (!engine) return JNI_FALSE;
+
+    const auto sharing = preferExclusive ? AAUDIO_SHARING_MODE_EXCLUSIVE : AAUDIO_SHARING_MODE_SHARED;
+    const auto perf = static_cast<aaudio_performance_mode_t>(perfMode);
+    const auto fmt = static_cast<aaudio_format_t>(aaudioFormat);
+
+    const bool ok = engine->openStream(
+        sampleRate,
+        channelCount,
+        fmt,
+        sharing,
+        perf,
+        forceMmap == JNI_TRUE,
+        burstMultiplier,
+        preferredDeviceId,
+        allowHiResIntFormats == JNI_TRUE,
+        isRawPcmEnabled == JNI_TRUE,
+        halNativeRate,
+        bypassProcessing == JNI_TRUE,
+        dsdSilenceMode
     );
     return ok ? JNI_TRUE : JNI_FALSE;
 }
@@ -965,7 +1011,60 @@ Java_com_example_audio_nativeengine_NativeUsbDacEngine_nativeOpenAndStart(
         requestedChannels,
         requestedBits,
         hardwareVolumeMode == JNI_TRUE,
-        initialVolumeFraction
+        initialVolumeFraction,
+        auris::USB_STREAM_PCM,
+        false
+    );
+
+    if (descPtr != nullptr) {
+        env->ReleaseByteArrayElements(rawDescriptors, descPtr, JNI_ABORT);
+    }
+    return ok ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT jboolean JNICALL
+Java_com_example_audio_nativeengine_NativeUsbDacEngine_nativeOpenAndStartEx(
+    JNIEnv* env,
+    jobject /*thiz*/,
+    jlong handle,
+    jint sysFd,
+    jbyteArray rawDescriptors,
+    jint vendorId,
+    jint productId,
+    jint requestedSampleRate,
+    jint requestedChannels,
+    jint requestedBits,
+    jboolean hardwareVolumeMode,
+    jfloat initialVolumeFraction,
+    jint streamMode,
+    jboolean startPaused
+) {
+    auto* engine = fromUsbHandle(handle);
+    if (!engine || sysFd < 0) return JNI_FALSE;
+
+    jbyte* descPtr = nullptr;
+    jsize descLen = 0;
+    if (rawDescriptors != nullptr) {
+        descLen = env->GetArrayLength(rawDescriptors);
+        if (descLen > 0) {
+            jboolean isCopy = JNI_FALSE;
+            descPtr = env->GetByteArrayElements(rawDescriptors, &isCopy);
+        }
+    }
+
+    const bool ok = engine->openAndStart(
+        sysFd,
+        reinterpret_cast<const uint8_t*>(descPtr),
+        static_cast<int32_t>(descLen),
+        vendorId,
+        productId,
+        requestedSampleRate,
+        requestedChannels,
+        requestedBits,
+        hardwareVolumeMode == JNI_TRUE,
+        initialVolumeFraction,
+        streamMode,
+        startPaused == JNI_TRUE
     );
 
     if (descPtr != nullptr) {
@@ -1111,7 +1210,9 @@ Java_com_example_audio_nativeengine_NativeUsbDacEngine_nativeGetTelemetry(
         (t.hasFeedbackEndpoint ? 1 : 0) |
         (t.isAsyncMode ? 2 : 0) |
         (t.hasHardwareVolume ? 4 : 0) |
-        (t.isKtMicroQuirkApplied ? 8 : 0);
+        (t.isKtMicroQuirkApplied ? 8 : 0) |
+        (t.isRawDsdActive ? 16 : 0) |
+        (t.isDopActive ? 32 : 0);
 
     jint ints[23] = {
         t.isDeviceOpen ? 1 : 0,

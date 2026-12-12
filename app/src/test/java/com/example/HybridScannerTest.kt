@@ -697,4 +697,87 @@ class HybridScannerTest {
         assertEquals(thumbPath, reused)
         thumbFile.delete()
     }
+
+    @Test
+    fun `test dsf and dff discovery via local scan, MediaStore Files, and direct document import`() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        context.getSharedPreferences("auris_scanner_checkpoint", Context.MODE_PRIVATE).edit().clear().commit()
+
+        val dsdDir = File(context.cacheDir, "auris_dsd_scan_test").apply {
+            deleteRecursively()
+            mkdirs()
+        }
+        val dsfFile = File(dsdDir, "studio_master.dsf").apply { writeBytes(ByteArray(256) { 0x44 }) }
+        val dffFile = File(dsdDir, "dsdiff_sacd.dff").apply { writeBytes(ByteArray(256) { 0x46 }) }
+
+        val provider = FakeMediaStoreProvider().apply {
+            rows.add(
+                FakeMediaRow(
+                    id = 8801L,
+                    displayName = "ms_files_master.dsf",
+                    title = "ms_files_master",
+                    artist = "DSD Ensemble",
+                    album = "SACD Vault",
+                    albumId = 0L,
+                    durationMs = 0L,
+                    sizeBytes = 140_000_000L,
+                    dateModifiedSec = 1_700_000_000L,
+                    mimeType = "application/octet-stream",
+                    trackNumber = 1,
+                    dataPath = "/storage/emulated/0/DSD/ms_files_master.dsf",
+                    composer = null,
+                    year = null,
+                    relativePath = "DSD/"
+                )
+            )
+        }
+        ShadowContentResolver.registerProviderInternal("media", provider)
+
+        val db = Room.inMemoryDatabaseBuilder(context, AppDatabase::class.java)
+            .allowMainThreadQueries()
+            .build()
+        try {
+            val repo = MediaRepository(context, db.trackDao(), db.playlistDao(), db.trackBookmarkDao())
+
+            // 1. Scoped local folder scan picks up both .dsf and .dff as Hi-Res DSD64
+            val localRes = repo.discoverAndIndexLibrary(customFolders = listOf(dsdDir.absolutePath))
+            assertEquals(2, localRes.newAdded)
+
+            // 2. Full MediaStore scan discovers .dsf even when indexed as application/octet-stream
+            val fullRes = repo.discoverAndIndexLibrary()
+            assertTrue(fullRes.mediaStoreCandidates >= 1)
+
+            // 3. Direct SAF document URI import accepts picked .dsf file URI cleanly
+            val safAuthority = "com.auris.dsd.doc"
+            val docId = "primary:DSD/picked_single.dff"
+            val safProvider = FakeSafProvider().apply {
+                childrenByParent[docId] = mutableListOf(
+                    FakeSafProvider.SafDoc(
+                        docId = docId,
+                        name = "picked_single.dff",
+                        mimeType = "application/octet-stream",
+                        size = 95_000_000L,
+                        lastModified = 1_700_000_500_000L
+                    )
+                )
+            }
+            ShadowContentResolver.registerProviderInternal(safAuthority, safProvider)
+            val pickedUri = DocumentsContract.buildDocumentUri(safAuthority, docId).toString()
+            val importRes = repo.importDocumentUris(listOf(pickedUri))
+            assertEquals(1, importRes.newAdded)
+
+            val allTracks = db.trackDao().getAllTracksSnapshot()
+            val dsfTrack = allTracks.first { it.filePath == dsfFile.absolutePath }
+            val dffTrack = allTracks.first { it.filePath == dffFile.absolutePath }
+            assertEquals("DSD (DSF)", dsfTrack.format)
+            assertEquals("DSD (DFF)", dffTrack.format)
+            assertTrue(dsfTrack.isHiRes && dffTrack.isHiRes)
+            assertEquals(2_822_400, dsfTrack.sampleRate)
+            assertTrue(allTracks.any { it.filePath == "/storage/emulated/0/DSD/ms_files_master.dsf" && it.format == "DSD (DSF)" })
+            assertTrue(allTracks.any { it.uri == pickedUri && it.format == "DSD (DFF)" && it.isHiRes })
+        } finally {
+            dsdDir.deleteRecursively()
+            db.close()
+        }
+    }
 }

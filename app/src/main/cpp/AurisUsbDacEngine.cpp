@@ -362,32 +362,38 @@ bool AurisUsbDacEngine::parseRawConfigurationDescriptors(const uint8_t* raw, int
                         const uint8_t fmtType = d[5];
                         const uint32_t bmFormats = readLe32(d + 6);
                         curAlt.channels = d[10];
-                        // PCM bit (0x01) in Type I formats
-                        if (fmtType != 1 || (bmFormats & 0x01u) == 0) {
-                            // Non-PCM or Float/DSD (check PCM8 0x02 as fallback? Only Type I PCM needed)
-                            if (fmtType != 1 || (bmFormats & 0x01u) == 0) {
-                                hasActiveAsAlt = false;
-                            }
+                        if (fmtType == 1 && (bmFormats & 0x01u) != 0) {
+                            curAlt.isRawDsdFormat = false;
+                        } else if ((fmtType == 1 && (bmFormats & 0x80000000u) != 0) ||
+                                   (fmtType == 4)) {
+                            // UAC2/UAC3 TYPE_I_RAW_DATA (bit 31) or Type IV Raw DSD
+                            curAlt.isRawDsdFormat = true;
+                        } else {
+                            hasActiveAsAlt = false;
                         }
                     } else if (curAlt.uacVersion == 1 && dLen >= 7) {
                         curAlt.terminalLink = d[3];
                         const uint16_t wFormatTag = readLe16(d + 5);
-                        if (wFormatTag != 0x0001) { // PCM
+                        if (wFormatTag == 0x0001) {
+                            curAlt.isRawDsdFormat = false;
+                        } else if (wFormatTag == 0x0000 || wFormatTag == 0x1001 || wFormatTag == 0x1002) {
+                            curAlt.isRawDsdFormat = true;
+                        } else {
                             hasActiveAsAlt = false;
                         }
                     }
                 } else if (subType == AS_FORMAT_TYPE && hasActiveAsAlt) {
                     if (curAlt.uacVersion >= 2 && dLen >= 6) {
                         const uint8_t fmtType = d[3];
-                        if (fmtType == 1) {
-                            curAlt.subslotSize = d[4];
-                            curAlt.bitResolution = d[5];
+                        if (fmtType == 1 || fmtType == 4) {
+                            curAlt.subslotSize = (d[4] > 0) ? d[4] : 4;
+                            curAlt.bitResolution = (d[5] > 0) ? d[5] : 32;
                         } else {
                             hasActiveAsAlt = false;
                         }
                     } else if (curAlt.uacVersion == 1 && dLen >= 11) {
                         const uint8_t fmtType = d[3];
-                        if (fmtType == 1) {
+                        if (fmtType == 1 || fmtType == 4) {
                             curAlt.channels = d[4];
                             curAlt.subslotSize = d[5];
                             curAlt.bitResolution = d[6];
@@ -575,7 +581,7 @@ void AurisUsbDacEngine::queryUac2ClockRangesLocked(ParsedTopology& topo) {
     if (!devHandle_ || topo.acInterface < 0 || topo.uacVersion < 2) return;
 
     static const int32_t kStandardRates[] = {
-        44100, 48000, 88200, 96000, 176400, 192000, 352800, 384000
+        44100, 48000, 88200, 96000, 176400, 192000, 352800, 384000, 705600, 768000
     };
 
     for (auto& clk : topo.clocks) {
@@ -659,11 +665,13 @@ const UsbAltSettingProfile* AurisUsbDacEngine::selectBestProfile(
     int32_t reqRate,
     int32_t reqChannels,
     int32_t reqBits,
+    int32_t reqStreamMode,
     int32_t& outSelectedRate
 ) {
     const int32_t safeReqRate = std::max(8000, std::min(reqRate, MAX_PCM_SAMPLE_RATE));
     const int32_t safeReqBits = std::max(16, std::min(reqBits, 32));
     const int32_t safeReqCh = std::max(1, std::min(reqChannels, 2));
+    const bool wantRawDsd = (reqStreamMode == USB_STREAM_NATIVE_DSD);
 
     const UsbAltSettingProfile* bestProf = nullptr;
     int bestScore = -1000000;
@@ -671,6 +679,8 @@ const UsbAltSettingProfile* AurisUsbDacEngine::selectBestProfile(
 
     for (const auto& prof : topo.outProfiles) {
         if (prof.outEndpointAddr == 0 || prof.maxPacketBytes <= 0) continue;
+        if (wantRawDsd && !prof.isRawDsdFormat) continue;
+        if (!wantRawDsd && prof.isRawDsdFormat) continue;
 
         // Determine closest supported rate on this altSetting
         int32_t candidateRate = safeReqRate;
@@ -679,7 +689,7 @@ const UsbAltSettingProfile* AurisUsbDacEngine::selectBestProfile(
             candidateRate = safeReqRate;
             exactRate = true;
         } else if (!prof.discreteRates.empty()) {
-            // Prefer lowest rate >= reqRate, else highest rate <= 384k
+            // Prefer lowest rate >= reqRate, else highest rate <= 768k
             int32_t above = 0;
             int32_t below = 0;
             for (int32_t r : prof.discreteRates) {
@@ -711,7 +721,7 @@ const UsbAltSettingProfile* AurisUsbDacEngine::selectBestProfile(
 
         if (prof.bitResolution == safeReqBits) {
             score += 3000;
-            // For 24-bit source: slightly prefer native 3-byte subslot if available, else 4-byte container
+            // For 24-bit source / DoP-24: slightly prefer native 3-byte subslot if available, else 4-byte container
             if (safeReqBits == 24 && prof.subslotSize == 3) score += 200;
             else if (safeReqBits == 32 && prof.subslotSize == 4) score += 200;
         } else if (prof.bitResolution > safeReqBits) {
@@ -853,12 +863,44 @@ bool AurisUsbDacEngine::configureClockLocked(const UsbAltSettingProfile& prof, i
     return true;
 }
 
+void AurisUsbDacEngine::setFeatureUnitMuteLocked(bool mute, int32_t channels) {
+    if (!devHandle_ || featureUnitId_ <= 0 || claimedAcIntf_ < 0) {
+        featureUnitMuted_.store(false, std::memory_order_release);
+        return;
+    }
+    const uint16_t wIndex = (static_cast<uint16_t>(featureUnitId_) << 8) |
+                            static_cast<uint16_t>(claimedAcIntf_ & 0xFF);
+    const uint8_t reqSet = (uacVersion_.load() >= 2) ? UAC2_REQ_CUR : UAC_REQ_SET_CUR;
+    const int maxCh = isKtMicro_.load() ? std::max(2, channels) : std::max(1, channels);
+    for (int ch = 0; ch <= maxCh; ++ch) {
+        uint8_t muteVal = mute ? 1u : 0u;
+        const uint16_t wVal = (static_cast<uint16_t>(FU_MUTE_CONTROL) << 8) | static_cast<uint16_t>(ch);
+        int mr = libusb_control_transfer(
+            devHandle_,
+            LIBUSB_ENDPOINT_OUT | LIBUSB_REQUEST_TYPE_CLASS | LIBUSB_RECIPIENT_INTERFACE,
+            reqSet,
+            wVal,
+            wIndex,
+            &muteVal,
+            1,
+            350
+        );
+        if (!mute && (mr >= 0 || ch == 0)) {
+            appendLog("Feature Unit ID " + std::to_string(featureUnitId_) +
+                      " ch=" + std::to_string(ch) + " UNMUTE rc=" + std::to_string(mr));
+        }
+    }
+    featureUnitMuted_.store(mute, std::memory_order_release);
+}
+
 void AurisUsbDacEngine::configureFeatureUnitLocked(
     const UsbAltSettingProfile& prof,
     bool enableHwVolume,
     float hwVolFrac,
-    bool isKtMicro
+    bool isKtMicro,
+    bool startMuted
 ) {
+    (void)isKtMicro;
     if (!devHandle_ || claimedAcIntf_ < 0) return;
 
     // 1. Ensure Selector Unit (if any on Playback chain) is switched to USB Streaming pin
@@ -883,6 +925,8 @@ void AurisUsbDacEngine::configureFeatureUnitLocked(
     }
 
     if (prof.featureUnitId <= 0) {
+        featureUnitId_ = 0;
+        featureUnitMuted_.store(false, std::memory_order_release);
         appendLog("No Feature Unit on playback path (direct DAC output)");
         return;
     }
@@ -890,7 +934,6 @@ void AurisUsbDacEngine::configureFeatureUnitLocked(
     featureUnitId_ = prof.featureUnitId;
     const uint16_t wIndex = (static_cast<uint16_t>(prof.featureUnitId) << 8) |
                             static_cast<uint16_t>(claimedAcIntf_ & 0xFF);
-    const uint8_t reqSet = (prof.uacVersion >= 2) ? UAC2_REQ_CUR : UAC_REQ_SET_CUR;
 
     // 2. Query Volume Min/Max/Res (in 1/256 dB) before applying mute/volume
     bool foundRange = false;
@@ -935,32 +978,15 @@ void AurisUsbDacEngine::configureFeatureUnitLocked(
                   std::to_string(volMaxDb256_ / 256.0f) + " dB]");
     }
 
-    // 3. UNMUTE Master (ch=0) AND individual channels (1..ch) explicitly.
-    // KT02H20 (VID 0x31b2) and several USB-C codec bridges require explicit ch=0 and ch=1,2 unmute after snd-usb-audio detach.
-    const int maxCh = isKtMicro ? std::max(2, prof.channels) : prof.channels;
-    for (int ch = 0; ch <= maxCh; ++ch) {
-        uint8_t muteVal = 0;
-        const uint16_t wVal = (static_cast<uint16_t>(FU_MUTE_CONTROL) << 8) | static_cast<uint16_t>(ch);
-        int mr = libusb_control_transfer(
-            devHandle_,
-            LIBUSB_ENDPOINT_OUT | LIBUSB_REQUEST_TYPE_CLASS | LIBUSB_RECIPIENT_INTERFACE,
-            reqSet,
-            wVal,
-            wIndex,
-            &muteVal,
-            1,
-            400
-        );
-        if (mr >= 0 || ch == 0) {
-            appendLog("Feature Unit ID " + std::to_string(prof.featureUnitId) +
-                      " ch=" + std::to_string(ch) + " UNMUTE rc=" + std::to_string(mr));
-        }
-    }
+    // 3. Apply MUTE during interface/clock lock if requested (eliminates startup electrical pop),
+    // or UNMUTE immediately if resuming live playback.
+    setFeatureUnitMuteLocked(startMuted, prof.channels);
 
-    // 4. Set hardware volume: 0 dBFS unity (or clamped max <= 0 dB) for strict bit-perfect, or user fraction
-    hwVolumeEnabled_.store(enableHwVolume);
-    hwVolumeFraction_.store(std::max(0.0f, std::min(1.0f, hwVolFrac)));
-    setHardwareVolume(enableHwVolume ? hwVolFrac : 1.0f);
+    // 4. Set hardware volume: 0 dBFS unity for strict bit-perfect / DoP / Native DSD, or user fraction
+    const bool isDsdOrDop = activeStreamMode_.load() != USB_STREAM_PCM;
+    hwVolumeEnabled_.store(enableHwVolume && !isDsdOrDop);
+    hwVolumeFraction_.store(isDsdOrDop ? 1.0f : std::max(0.0f, std::min(1.0f, hwVolFrac)));
+    setHardwareVolume((enableHwVolume && !isDsdOrDop) ? hwVolFrac : 1.0f);
 }
 
 void AurisUsbDacEngine::setHardwareVolume(float fraction) {
@@ -1016,7 +1042,9 @@ bool AurisUsbDacEngine::openAndStart(
     int32_t requestedChannels,
     int32_t requestedBits,
     bool hardwareVolumeMode,
-    float initialVolumeFraction
+    float initialVolumeFraction,
+    int32_t streamMode,
+    bool startPaused
 ) {
     stopAndClose();
 
@@ -1031,18 +1059,24 @@ bool AurisUsbDacEngine::openAndStart(
         return false;
     }
 
+    const int32_t safeStreamMode = (streamMode == USB_STREAM_DOP || streamMode == USB_STREAM_NATIVE_DSD)
+        ? streamMode
+        : USB_STREAM_PCM;
+    activeStreamMode_.store(safeStreamMode, std::memory_order_release);
+    dopIdleOddFrame_.store(false, std::memory_order_release);
+
     vendorId_.store(vendorId);
     productId_.store(productId);
     const bool ktMicro = (static_cast<uint16_t>(vendorId) == VID_KTMICRO);
     isKtMicro_.store(ktMicro);
 
     {
-        char hdr[160];
+        char hdr[192];
         std::snprintf(hdr, sizeof(hdr),
-                      "Opening Generic Driver (libusb) VID=%04X PID=%04X fd=%d req=%dHz/%dch/%dbit%s",
+                      "Opening Generic Driver (libusb) VID=%04X PID=%04X fd=%d req=%dHz/%dch/%dbit mode=%d%s",
                       vendorId & 0xFFFF, productId & 0xFFFF, sysFd,
-                      requestedSampleRate, requestedChannels, requestedBits,
-                      ktMicro ? " [KT02H20/KTMicro Quirk Mode]" : "");
+                      requestedSampleRate, requestedChannels, requestedBits, safeStreamMode,
+                      ktMicro ? " [Extended DAC Quirk Mode]" : "");
         appendLog(hdr);
     }
 
@@ -1099,9 +1133,9 @@ bool AurisUsbDacEngine::openAndStart(
 
     int32_t chosenRate = 48000;
     const UsbAltSettingProfile* chosen = selectBestProfile(
-        topo, requestedSampleRate, requestedChannels, requestedBits, chosenRate);
+        topo, requestedSampleRate, requestedChannels, requestedBits, safeStreamMode, chosenRate);
     if (!chosen) {
-        appendLog("ERROR: No matching Playback AudioStreaming endpoint found");
+        appendLog("ERROR: No matching Playback AudioStreaming endpoint found for requested mode");
         libusb_close(devHandle_);
         devHandle_ = nullptr;
         libusb_exit(usbCtx_);
@@ -1126,11 +1160,12 @@ bool AurisUsbDacEngine::openAndStart(
     packetsPerTransfer_.store(std::max(4, std::min(32, pktsPerSec / 250)));
 
     {
-        char msg[220];
+        char msg[240];
         std::snprintf(msg, sizeof(msg),
-                      "Selected UAC%d AC#%d AS#%d Alt#%d • %dHz %dch %dbit (subslot=%dB) epOut=0x%02X epFb=0x%02X sync=%d maxPkt=%dB pkt/s=%d",
+                      "Selected UAC%d AC#%d AS#%d Alt#%d • %dHz %dch %dbit (subslot=%dB rawDsd=%d) epOut=0x%02X epFb=0x%02X sync=%d maxPkt=%dB pkt/s=%d",
                       profile.uacVersion, topo.acInterface, profile.interfaceNumber, profile.altSetting,
                       chosenRate, profile.channels, profile.bitResolution, profile.subslotSize,
+                      profile.isRawDsdFormat ? 1 : 0,
                       profile.outEndpointAddr, profile.fbEndpointAddr, profile.syncType,
                       profile.maxPacketBytes, pktsPerSec);
         appendLog(msg);
@@ -1142,17 +1177,17 @@ bool AurisUsbDacEngine::openAndStart(
         return false;
     }
 
-    // 2. Force zero-bandwidth alt 0 cleanly (without libusb_reset_device!)
+    // 2. Keep Feature Unit MUTED cleanly BEFORE touching altSetting or clock PLL (eliminates electrical startup pop)
+    configureFeatureUnitLocked(profile, hardwareVolumeMode, initialVolumeFraction, ktMicro, true);
+
+    // 3. Force zero-bandwidth alt 0 cleanly (without libusb_reset_device!)
     int zrc = libusb_set_interface_alt_setting(devHandle_, profile.interfaceNumber, 0);
     appendLog("Reset AS if#" + std::to_string(profile.interfaceNumber) + " alt=0 rc=" + std::to_string(zrc));
 
-    // 3. Configure UAC2/UAC3 Clock Source before switching active altSetting
+    // 4. Configure UAC2/UAC3 Clock Source before switching active altSetting
     if (profile.uacVersion >= 2) {
         configureClockLocked(profile, chosenRate);
     }
-
-    // 4. Unmute & configure Feature Unit on Headphone/Speaker playback chain
-    configureFeatureUnitLocked(profile, hardwareVolumeMode, initialVolumeFraction, ktMicro);
 
     // 5. Switch to active Isochronous AudioStreaming altSetting (> 0)
     int arc = libusb_set_interface_alt_setting(devHandle_, profile.interfaceNumber, profile.altSetting);
@@ -1166,12 +1201,11 @@ bool AurisUsbDacEngine::openAndStart(
     }
 
     // 6. UAC1 endpoint rate control (must run AFTER active altSetting is selected)
-    // For KT02H20 on UAC2, verify/re-confirm clock rate post-altSetting in case alt change latched clock state
-    if (profile.uacVersion == 1) {
-        configureClockLocked(profile, chosenRate);
-    } else if (ktMicro) {
+    if (profile.uacVersion == 1 || ktMicro) {
         configureClockLocked(profile, chosenRate);
     }
+    // Brief PLL clock lock settle before ISO streaming / unmuting
+    std::this_thread::sleep_for(std::chrono::milliseconds(20));
 
     // 7. Compute Q16.16 nominal feedback parameters
     const uint64_t nomQ16 = (static_cast<uint64_t>(chosenRate) << 16) / static_cast<uint64_t>(pktsPerSec);
@@ -1184,7 +1218,7 @@ bool AurisUsbDacEngine::openAndStart(
 
     ringBuffer_.reset();
     isOpen_.store(true);
-    isPaused_.store(false);
+    isPaused_.store(startPaused);
     isDisconnected_.store(false);
     abortWrites_.store(false);
     stopRequested_.store(false);
@@ -1201,8 +1235,12 @@ bool AurisUsbDacEngine::openAndStart(
         return false;
     }
 
+    if (!startPaused) {
+        setFeatureUnitMuteLocked(false, profile.channels);
+    }
+
     isStreaming_.store(true);
-    appendLog("Generic Driver ISO playback started cleanly");
+    appendLog("Generic Driver ISO playback started cleanly (startPaused=" + std::to_string(startPaused ? 1 : 0) + ")");
     return true;
 }
 
@@ -1296,16 +1334,32 @@ void AurisUsbDacEngine::eventLoopThreadFn() {
     pthread_setname_np(pthread_self(), "auris_usb_iso");
 #endif
     setpriority(PRIO_PROCESS, 0, -19);
+    int consecutiveErrors = 0;
     while (eventThreadRunning_.load(std::memory_order_acquire)) {
         if (!usbCtx_) break;
         struct timeval tv{0, 10000}; // 10 ms poll window
         int r = libusb_handle_events_timeout_completed(usbCtx_, &tv, nullptr);
-        if (r < 0 && r != LIBUSB_ERROR_INTERRUPTED) {
-            if (r == LIBUSB_ERROR_NO_DEVICE) {
+        if (r == LIBUSB_SUCCESS || r == LIBUSB_ERROR_INTERRUPTED) {
+            consecutiveErrors = 0;
+        } else {
+            if (r == LIBUSB_ERROR_NO_DEVICE || r == LIBUSB_ERROR_NOT_FOUND) {
                 isDisconnected_.store(true, std::memory_order_release);
+                lastLibusbError_.store(r);
+                break;
             }
+            if (stopRequested_.load(std::memory_order_acquire)) {
+                lastLibusbError_.store(r);
+                break;
+            }
+            consecutiveErrors++;
             lastLibusbError_.store(r);
-            break;
+            if (consecutiveErrors == 1) {
+                appendLog("WARN: transient libusb event error rc=" + std::to_string(r) + " (" + libusb_error_name(r) + ")");
+            }
+            if (consecutiveErrors > 15) {
+                break;
+            }
+            std::this_thread::sleep_for(std::chrono::milliseconds(5));
         }
         if (stopRequested_.load(std::memory_order_acquire) &&
             activeInflightTransfers_.load(std::memory_order_acquire) <= 0) {
@@ -1371,6 +1425,7 @@ void AurisUsbDacEngine::fillIsoOutPacket(uint8_t* dst, int32_t& outLenBytes) {
     const int32_t frameBytes = std::max(2, ch * subslot);
     const int32_t maxPkt = maxPacketBytes_.load(std::memory_order_relaxed);
     const int32_t maxFramesInPkt = (frameBytes > 0) ? (maxPkt / frameBytes) : 0;
+    const int32_t mode = activeStreamMode_.load(std::memory_order_relaxed);
 
     phaseAccumulatorQ16_ += q16Rate;
     int32_t framesNeeded = static_cast<int32_t>(phaseAccumulatorQ16_ >> 16);
@@ -1380,14 +1435,49 @@ void AurisUsbDacEngine::fillIsoOutPacket(uint8_t* dst, int32_t& outLenBytes) {
     const size_t wantedBytes = static_cast<size_t>(framesNeeded) * static_cast<size_t>(frameBytes);
     outLenBytes = static_cast<int32_t>(wantedBytes);
 
+    auto fillUsbSilence = [&](uint8_t* buf, size_t len) {
+        if (len == 0) return;
+        if (mode == USB_STREAM_NATIVE_DSD) {
+            std::memset(buf, 0x69, len);
+        } else if (mode == USB_STREAM_DOP) {
+            const size_t stride = static_cast<size_t>(std::max(1, ch)) * static_cast<size_t>(subslot);
+            bool odd = dopIdleOddFrame_.load(std::memory_order_relaxed);
+            size_t pos = 0;
+            while (pos + stride <= len) {
+                const uint8_t marker = odd ? 0xFAu : 0x05u;
+                odd = !odd;
+                for (int32_t c = 0; c < ch; ++c) {
+                    if (subslot >= 4) {
+                        buf[pos + 0] = 0x00u;
+                        buf[pos + 1] = 0x69u;
+                        buf[pos + 2] = 0x69u;
+                        buf[pos + 3] = marker;
+                    } else if (subslot == 3) {
+                        buf[pos + 0] = 0x69u;
+                        buf[pos + 1] = 0x69u;
+                        buf[pos + 2] = marker;
+                    } else {
+                        buf[pos + 0] = 0x69u;
+                        buf[pos + 1] = marker;
+                    }
+                    pos += static_cast<size_t>(subslot);
+                }
+            }
+            if (pos < len) std::memset(buf + pos, 0x69, len - pos);
+            dopIdleOddFrame_.store(odd, std::memory_order_relaxed);
+        } else {
+            std::memset(buf, 0, len);
+        }
+    };
+
     if (isPaused_.load(std::memory_order_acquire) || stopRequested_.load(std::memory_order_acquire)) {
-        std::memset(dst, 0, wantedBytes);
+        fillUsbSilence(dst, wantedBytes);
         return;
     }
 
     const size_t got = ringBuffer_.readAligned(dst, wantedBytes, static_cast<size_t>(frameBytes));
     if (got < wantedBytes) {
-        std::memset(dst + got, 0, wantedBytes - got);
+        fillUsbSilence(dst + got, wantedBytes - got);
         if (got == 0 && framesWrittenRing_.load(std::memory_order_relaxed) > 0) {
             underruns_.fetch_add(1, std::memory_order_relaxed);
         }
@@ -1467,10 +1557,14 @@ int32_t AurisUsbDacEngine::writeRawBytes(const uint8_t* data, int32_t byteCount)
             framesWrittenRing_.fetch_add(static_cast<uint64_t>(w / frameBytes), std::memory_order_relaxed);
             spinIdle = 0;
         } else {
-            spinIdle++;
-            if (spinIdle > 600) {
-                // 600 * 3ms = 1.8s stalled USB ring -> treat as disconnect/stall
-                return -110;
+            if (isPaused_.load(std::memory_order_acquire)) {
+                spinIdle = 0;
+            } else {
+                spinIdle++;
+                if (spinIdle > 1500) {
+                    // 1500 * 3ms = 4.5s stalled USB ring -> treat as disconnect/stall
+                    return -110;
+                }
             }
             std::this_thread::sleep_for(std::chrono::milliseconds(3));
         }
@@ -1484,6 +1578,12 @@ bool AurisUsbDacEngine::pause() {
 }
 
 bool AurisUsbDacEngine::resume() {
+    if (featureUnitMuted_.load(std::memory_order_acquire)) {
+        std::lock_guard<std::mutex> lock(apiMutex_);
+        if (featureUnitMuted_.load(std::memory_order_acquire)) {
+            setFeatureUnitMuteLocked(false, actualChannels_.load(std::memory_order_relaxed));
+        }
+    }
     isPaused_.store(false, std::memory_order_release);
     return true;
 }
@@ -1615,6 +1715,10 @@ UsbDacTelemetrySnapshot AurisUsbDacEngine::getTelemetry() {
     s.framesWrittenToRing = framesWrittenRing_.load(std::memory_order_relaxed);
     s.framesSentToUsb = framesSentUsb_.load(std::memory_order_relaxed);
     s.lastLibusbError = lastLibusbError_.load(std::memory_order_relaxed);
+
+    const int32_t mode = activeStreamMode_.load(std::memory_order_relaxed);
+    s.isRawDsdActive = (mode == USB_STREAM_NATIVE_DSD);
+    s.isDopActive = (mode == USB_STREAM_DOP);
 
     const int32_t frameBytes = std::max(2, s.channels * s.subslotBytes);
     s.ringFilledFrames = static_cast<int32_t>(ringBuffer_.availableRead() / static_cast<size_t>(frameBytes));

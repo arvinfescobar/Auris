@@ -29,6 +29,7 @@ import com.example.audio.usb.GenericDriverDiagnostics
 import com.example.audio.usb.UsbAudioDeviceInfo
 import com.example.data.art.RawArtworkCapabilityReport
 import android.content.Context
+import android.content.Intent
 import android.net.Uri
 import com.example.audio.spatial.SpatialRuntimeState
 import com.example.data.db.AppDatabase
@@ -566,7 +567,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     private fun normalizeFormat(fmt: String): String {
         return when {
+            fmt.contains("DSF", ignoreCase = true) -> "DSF"
+            fmt.contains("DFF", ignoreCase = true) -> "DFF"
+            fmt.contains("DSD", ignoreCase = true) -> "DSD"
             fmt.contains("FLAC", ignoreCase = true) -> "FLAC"
+            fmt.contains("ALAC", ignoreCase = true) -> "ALAC"
+            fmt.contains("AIFF", ignoreCase = true) -> "AIFF"
             fmt.contains("WAV", ignoreCase = true) -> "WAV"
             fmt.contains("M4A", ignoreCase = true) || fmt.contains("AAC", ignoreCase = true) -> "AAC/M4A"
             fmt.contains("MP3", ignoreCase = true) -> "MP3"
@@ -994,6 +1000,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 val discIdx = repository.discoverAndIndexLibrary(
                     customFolders = customFolders,
                     safTreeUris = safTreeUris,
+                    persistedSafTreeUrisForFullScan = if (!isScoped) _safTreeUris.value else emptyList(),
                     requireStoragePermissionCheck = !isScoped,
                     onHybridProgress = { p ->
                         _hybridScanProgress.value = p
@@ -1097,6 +1104,80 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun cancelMediaScan() {
         activeScanJob?.cancel()
+    }
+
+    fun importAudioDocumentUris(uris: List<Uri>) {
+        if (uris.isEmpty()) return
+        val appContext = getApplication<Application>()
+        uris.forEach { uri ->
+            try {
+                appContext.contentResolver.takePersistableUriPermission(
+                    uri,
+                    Intent.FLAG_GRANT_READ_URI_PERMISSION
+                )
+            } catch (_: SecurityException) {
+            } catch (_: Exception) {}
+        }
+
+        activeScanJob?.cancel()
+        activeScanJob = viewModelScope.launch {
+            val totalStartMs = System.currentTimeMillis()
+            _isScanning.value = true
+            _scanBannerText.value = "Importing ${uris.size} audio file(s)..."
+            _scanProgress.value = ScanProgressState(
+                isScanning = true,
+                filesScanned = 0,
+                currentFile = "Inspecting selected files..."
+            )
+            try {
+                val discIdx = repository.importDocumentUris(
+                    documentUris = uris.map { it.toString() },
+                    onHybridProgress = { p -> _hybridScanProgress.value = p }
+                )
+                _isScanning.value = false
+                if (discIdx.discoveredCount == 0) {
+                    _scanBannerText.value = "No supported audio or DSD (.dsf/.dff) files detected in selection"
+                    return@launch
+                }
+                val afterStageB = HybridScanProgress(
+                    isScanning = false,
+                    isBackgroundEnriching = true,
+                    isFullyComplete = false,
+                    activeStage = ScanStage.METADATA,
+                    discoveryStatus = StageStatus.DONE,
+                    discoveredCount = discIdx.discoveredCount,
+                    indexingStatus = StageStatus.DONE,
+                    indexedCount = discIdx.newAdded,
+                    indexingTotal = discIdx.newAdded
+                )
+                _hybridScanProgress.value = afterStageB
+                val timings = repository.runPendingEnrichment(
+                    initialProgress = afterStageB,
+                    onHybridProgress = { p ->
+                        _hybridScanProgress.value = p
+                        _scanProgress.value = ScanProgressState(
+                            isScanning = p.isScanning || p.isBackgroundEnriching,
+                            filesScanned = p.discoveredCount,
+                            currentFile = p.currentDetail
+                        )
+                    }
+                )
+                val totalWallMs = System.currentTimeMillis() - totalStartMs
+                val finalNew = (discIdx.newAdded - timings.duplicatesRemoved).coerceAtLeast(0)
+                _scanProgress.value = ScanProgressState(
+                    isScanning = false,
+                    filesScanned = discIdx.discoveredCount,
+                    currentFile = "Completed"
+                )
+                _scanBannerText.value = "Imported $finalNew new track(s) (${discIdx.alreadyIndexedSkipped} already in library, ${totalWallMs}ms)"
+                startBackgroundDynamicRangeWorker()
+            } catch (_: CancellationException) {
+                _isScanning.value = false
+            } catch (t: Throwable) {
+                _isScanning.value = false
+                _scanBannerText.value = "File import encountered an issue: ${t.message ?: "unknown error"}"
+            }
+        }
     }
 
     fun dismissScanBanner() {
@@ -1257,6 +1338,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun toggleStreamLockdownMuteAlarms(muteAlarms: Boolean) = audioEngine.toggleStreamLockdownMuteAlarms(muteAlarms)
     fun refreshStreamLockdownPermission() = audioEngine.refreshStreamLockdownPermission()
     fun setLyricsAutoMmapSync(enabled: Boolean) = audioEngine.setLyricsAutoMmapSync(enabled)
+    fun setDsdPlaybackMode(mode: com.example.audio.engine.DsdPlaybackMode) = audioEngine.setDsdPlaybackMode(mode)
     fun adjustLyricsManualOffsetMs(deltaMs: Long) = audioEngine.adjustLyricsManualOffsetMs(deltaMs)
     fun resetLyricsManualOffset() = audioEngine.resetLyricsManualOffset()
     fun adjustLyricsFontSizeSp(deltaSp: Float) = audioEngine.adjustLyricsFontSizeSp(deltaSp)

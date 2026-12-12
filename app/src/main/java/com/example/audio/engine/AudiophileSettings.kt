@@ -59,6 +59,13 @@ enum class ShakeSensitivity(val title: String, val thresholdG: Float) {
     FIRM("Firm", 3.25f)
 }
 
+enum class DsdPlaybackMode(val title: String, val subtitle: String) {
+    AUTO("Auto (Native / DoP / PCM)", "Prefer Native DSD or DoP v1.1 when bit-perfect; auto-convert to high-res PCM if DSP is active"),
+    NATIVE_DSD("Native DSD Raw", "Bit-exact raw 1-bit stream for UAC2/3 DACs and hardware DSD endpoints"),
+    DOP("DoP v1.1 (DSD over PCM)", "Encapsulate native DSD inside 24-bit/32-bit PCM frames with zero conversion"),
+    PCM_DECIMATION("DSD-to-PCM (+6 dB Calibrated)", "High-precision 64-tap LUT decimation for EQ, DSP, and universal compatibility")
+}
+
 data class AudiophileSettings(
     val outputEngine: OutputEngineType = OutputEngineType.AAUDIO_MMAP_EXCLUSIVE,
     val isTransferEngineEnabled: Boolean = true,
@@ -69,6 +76,7 @@ data class AudiophileSettings(
     val isMmapExclusiveEnabled: Boolean = true,
     val bypassDeviceDsp: Boolean = true,
     val isGaplessEnabled: Boolean = true,
+    val dsdPlaybackMode: DsdPlaybackMode = DsdPlaybackMode.AUTO,
     val latencyProfile: LatencyProfile = LatencyProfile.ULTRA_LOW,
     val isAdaptiveDmaBufferEnabled: Boolean = true,
     val preBufferDurationSec: Float = 2.0f,

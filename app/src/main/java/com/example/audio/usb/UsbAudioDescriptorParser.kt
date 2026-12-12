@@ -30,6 +30,7 @@ data class UsbDescriptorCapabilities(
     val supportsPcm: Boolean = false,
     val supportsFloat: Boolean = false,
     val supportsDsdOrRawData: Boolean = false,
+    val rawDsdRatesHz: List<Int> = emptyList(),
     val clockSourceCount: Int = 0,
     val notes: String = ""
 ) {
@@ -342,6 +343,7 @@ object UsbAudioDescriptorParser {
         val clockSourceIds = linkedSetOf<Int>()
 
         val sampleRates = linkedSetOf<Int>()
+        val rawDsdRates = linkedSetOf<Int>()
         val bitDepths = linkedSetOf<Int>()
         val channelCounts = linkedSetOf<Int>()
         var hasContinuous = false
@@ -350,6 +352,7 @@ object UsbAudioDescriptorParser {
         var supportsPcm = false
         var supportsFloat = false
         var supportsDsdOrRaw = false
+        var currentAltIsRawDsd = false
 
         while (pos + 2 <= raw.size) {
             val bLength = raw[pos].toInt() and 0xFF
@@ -368,6 +371,9 @@ object UsbAudioDescriptorParser {
                         currentClass = intfClass
                         currentSubClass = intfSubClass
                         currentProtocol = intfProtocol
+                        if (intfSubClass == USB_SUBCLASS_AUDIOSTREAMING) {
+                            currentAltIsRawDsd = false
+                        }
                         uniqueInterfaceNums.add(intfNum)
 
                         if (intfClass == UsbConstants.USB_CLASS_AUDIO) {
@@ -412,21 +418,32 @@ object UsbAudioDescriptorParser {
                                         when (formatTag) {
                                             0x0001 -> supportsPcm = true
                                             0x0003 -> supportsFloat = true
-                                            0x0000, 0x0006, 0x1001, 0x1002 -> supportsDsdOrRaw = true
+                                            0x0000, 0x0006, 0x1001, 0x1002 -> {
+                                                supportsDsdOrRaw = true
+                                                currentAltIsRawDsd = true
+                                            }
                                         }
                                     } else if (currentProtocol >= UAC_PROTOCOL_2_0 && bLength >= 11) {
                                         val bmFormats = u32le(raw, pos + 6)
+                                        val formatType = raw[pos + 5].toInt() and 0xFF
                                         val ch = raw[pos + 10].toInt() and 0xFF
                                         if ((bmFormats and 0x01L) != 0L) supportsPcm = true
                                         if ((bmFormats and 0x04L) != 0L) supportsFloat = true
-                                        if ((bmFormats and 0x80000000L) != 0L) supportsDsdOrRaw = true
+                                        if ((bmFormats and 0x80000000L) != 0L || formatType == 4) {
+                                            supportsDsdOrRaw = true
+                                            currentAltIsRawDsd = true
+                                        }
                                         if (ch in 1..32) channelCounts.add(ch)
                                     }
                                 }
                                 UAC_AS_FORMAT_TYPE -> {
                                     if (bLength >= 6) {
                                         val formatType = raw[pos + 3].toInt() and 0xFF
-                                        if (formatType == 1) {
+                                        if (formatType == 1 || formatType == 4) {
+                                            if (formatType == 4) {
+                                                supportsDsdOrRaw = true
+                                                currentAltIsRawDsd = true
+                                            }
                                             if (currentProtocol == UAC_PROTOCOL_1_0 && bLength >= 8) {
                                                 val ch = raw[pos + 4].toInt() and 0xFF
                                                 val bitRes = raw[pos + 6].toInt() and 0xFF
@@ -442,16 +459,26 @@ object UsbAudioDescriptorParser {
                                                         continuousMin = if (continuousMin == 0) minHz else minOf(continuousMin, minHz)
                                                         continuousMax = maxOf(continuousMax, maxHz)
                                                         val stdMatches = STANDARD_AUDIOPHILE_RATES.filter { it in minHz..maxHz }
-                                                        stdMatches.forEach { sampleRates.add(it) }
+                                                        stdMatches.forEach { r ->
+                                                            sampleRates.add(r)
+                                                            if (currentAltIsRawDsd) rawDsdRates.add(r)
+                                                        }
                                                         sampleRates.add(minHz)
                                                         sampleRates.add(maxHz)
+                                                        if (currentAltIsRawDsd) {
+                                                            rawDsdRates.add(minHz)
+                                                            rawDsdRates.add(maxHz)
+                                                        }
                                                     }
                                                 } else if (samFreqType > 0) {
                                                     for (i in 0 until samFreqType) {
                                                         val fOff = pos + 8 + i * 3
                                                         if (fOff + 3 > pos + bLength) break
                                                         val hz = u24le(raw, fOff)
-                                                        if (hz in 8000..1_536_000) sampleRates.add(hz)
+                                                        if (hz in 8000..1_536_000) {
+                                                            sampleRates.add(hz)
+                                                            if (currentAltIsRawDsd) rawDsdRates.add(hz)
+                                                        }
                                                     }
                                                 }
                                             } else if (currentProtocol >= UAC_PROTOCOL_2_0) {
@@ -468,13 +495,20 @@ object UsbAudioDescriptorParser {
                                                             continuousMax = maxOf(continuousMax, maxHz)
                                                             sampleRates.add(minHz)
                                                             sampleRates.add(maxHz)
+                                                            if (currentAltIsRawDsd) {
+                                                                rawDsdRates.add(minHz)
+                                                                rawDsdRates.add(maxHz)
+                                                            }
                                                         }
                                                     } else if (samFreqType > 0) {
                                                         for (i in 0 until samFreqType) {
                                                             val fOff = pos + 7 + i * 3
                                                             if (fOff + 3 > pos + bLength) break
                                                             val hz = u24le(raw, fOff)
-                                                            if (hz in 8000..1_536_000) sampleRates.add(hz)
+                                                            if (hz in 8000..1_536_000) {
+                                                                sampleRates.add(hz)
+                                                                if (currentAltIsRawDsd) rawDsdRates.add(hz)
+                                                            }
                                                         }
                                                     }
                                                 }
@@ -530,6 +564,7 @@ object UsbAudioDescriptorParser {
             supportsPcm = supportsPcm || bitsSorted.isNotEmpty(),
             supportsFloat = supportsFloat,
             supportsDsdOrRawData = supportsDsdOrRaw,
+            rawDsdRatesHz = rawDsdRates.toList().sorted(),
             clockSourceCount = clockSourceIds.size,
             notes = note
         )

@@ -137,7 +137,9 @@ add_library(auris_aaudio SHARED
     AurisAAudioEngine.cpp
     AurisAiffPcmReader.cpp
     AurisAlacDecoder.cpp
+    AurisDsdDecoder.cpp
     AurisFirConvolver.cpp
+    AurisFlacDecoder.cpp
     AurisNativeDecoder.cpp
     AurisPcmSimd.cpp
     AurisSofaReader.cpp

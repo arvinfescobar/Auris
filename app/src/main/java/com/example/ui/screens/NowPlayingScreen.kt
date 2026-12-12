@@ -299,17 +299,27 @@ fun NowPlayingScreen(
         showDedicatedLyricsScreen = false
     }
 
-    val lyricsList = remember(currentTrack) {
+    val lyricsList = remember(currentTrack?.id, currentTrack?.lyricsRaw) {
         currentTrack?.parseLyrics() ?: emptyList()
     }
     val lyricsListState = rememberLazyListState()
 
-    val autoMmapLatencyCompMs = if (lyricsAutoMmapSyncEnabled && signalPath.isMmapExclusiveVerified) {
+    // AurisMediaDecoder already compensates active sink queue delay when reporting positionMs.
+    // Subtract only uncompensated downstream wireless latency (Bluetooth A2DP codec/air delay) so
+    // latency is never double-subtracted across MMAP Exclusive, AudioTrack, USB DAC, or Generic Driver.
+    val autoMmapLatencyCompMs = if (lyricsAutoMmapSyncEnabled) {
         signalPath.effectiveOutputLatencyMs.coerceAtLeast(0).toLong()
     } else {
         0L
     }
-    val effectiveLyricPositionMs = (positionMs - autoMmapLatencyCompMs + lyricsManualOffsetMs).coerceAtLeast(0L)
+    val extraDownstreamCompMs = if (lyricsAutoMmapSyncEnabled && signalPath.isBluetoothActive) {
+        (signalPath.effectiveOutputLatencyMs - signalPath.bufferLatencyMs.roundToInt())
+            .coerceIn(0, 350)
+            .toLong()
+    } else {
+        0L
+    }
+    val effectiveLyricPositionMs = (positionMs - extraDownstreamCompMs + lyricsManualOffsetMs).coerceAtLeast(0L)
 
     val activeLyricIndex = remember(effectiveLyricPositionMs, lyricsList) {
         val firstSyncedIdx = lyricsList.indexOfFirst { it.timeMs >= 0L }

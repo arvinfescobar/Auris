@@ -91,17 +91,33 @@ data class Track(
     val dynamicRangeBadgeText: String?
         get() = dynamicRangeScore?.takeIf { it in 1..40 }?.let { "DR$it" }
 
+    val isDsdFormat: Boolean
+        get() = format.contains("DSD", ignoreCase = true) ||
+            format.equals("DSF", ignoreCase = true) ||
+            format.equals("DFF", ignoreCase = true) ||
+            filePath.endsWith(".dsf", ignoreCase = true) ||
+            filePath.endsWith(".dff", ignoreCase = true) ||
+            uri.endsWith(".dsf", ignoreCase = true) ||
+            uri.endsWith(".dff", ignoreCase = true) ||
+            sampleRate >= 2_000_000
+
+    val dsdMultiplier: Int
+        get() = if (sampleRate >= 2_000_000) (sampleRate / 44_100).coerceAtLeast(64) else 0
+
     val sampleRateFormatted: String
         get() = when {
+            sampleRate >= 2_000_000 -> String.format(java.util.Locale.US, "%.2f MHz", sampleRate / 1_000_000.0)
             sampleRate >= 1000 -> "${sampleRate / 1000.0} kHz".replace(".0", "")
             else -> "$sampleRate Hz"
         }
 
     val bitDepthFormatted: String
-        get() = "$bitDepth-bit"
+        get() = if (isDsdFormat || bitDepth == 1) "1-bit" else "$bitDepth-bit"
 
     val audioBadgeLabel: String
         get() = when {
+            isDsdFormat && dsdMultiplier > 0 -> "DSD$dsdMultiplier"
+            isDsdFormat -> "DSD"
             sampleRate >= 705600 -> "DXD $bitDepth/768"
             sampleRate >= 352800 -> "HI-RES $bitDepth/384"
             sampleRate >= 192000 -> "HI-RES 24/192"
@@ -126,7 +142,7 @@ data class Track(
         val normalized = lyricsRaw.removePrefix("\uFEFF")
         val timedLines = mutableListOf<LyricLine>()
         val unsyncedLines = mutableListOf<LyricLine>()
-        val timestampRegex = Regex("""\[(?:(\d{1,2}):)?(\d{1,3}):(\d{2})(?:[.:,](\d{1,3}))?]""")
+        val timestampRegex = Regex("""\[\s*(?:(\d{1,2}):)?(\d{1,3}):(\d{2})(?:[.:,](\d{1,3}))?\s*]""")
         val metadataTagRegex = Regex("""^\[[a-zA-Z]{1,12}:.*]$""")
 
         normalized.lineSequence().forEach { rawLine ->

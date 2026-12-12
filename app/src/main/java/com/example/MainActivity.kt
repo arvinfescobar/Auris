@@ -632,6 +632,7 @@ fun MainAppScreen(
             savedSafFolders = safTreeUris,
             onAddSafFolder = { viewModel.addSafTreeUri(it) },
             onRemoveSafFolder = { viewModel.removeSafTreeUri(it) },
+            onImportAudioFiles = { uris -> viewModel.importAudioDocumentUris(uris) },
             onStartScan = { folders, safUris -> viewModel.startMediaScan(folders, safUris) },
             onCancelScan = { viewModel.cancelMediaScan() },
             onDismiss = {
@@ -963,6 +964,7 @@ fun MainAppScreen(
                         onToggleMmapExclusive = { viewModel.toggleMmapExclusive(it) },
                         onToggleBypassDsp = { viewModel.toggleBypassDsp(it) },
                         onToggleGapless = { viewModel.toggleGapless(it) },
+                        onDsdPlaybackModeChange = { viewModel.setDsdPlaybackMode(it) },
                         onLatencyProfileChange = { viewModel.setLatencyProfile(it) },
                         adaptiveDmaPlanSummary = adaptiveDmaPlan.summary,
                         onToggleAdaptiveDmaBuffer = { viewModel.toggleAdaptiveDmaBuffer(it) },

@@ -92,6 +92,7 @@ class EnginePreferencesStore(context: Context) {
                 put("isMmapExclusiveEnabled", settings.isMmapExclusiveEnabled)
                 put("bypassDeviceDsp", settings.bypassDeviceDsp)
                 put("isGaplessEnabled", settings.isGaplessEnabled)
+                put("dsdPlaybackMode", settings.dsdPlaybackMode.name)
                 put("latencyProfile", settings.latencyProfile.name)
                 put("isAdaptiveDmaBufferEnabled", settings.isAdaptiveDmaBufferEnabled)
                 put("preBufferDurationSec", settings.preBufferDurationSec.toDouble())
@@ -132,6 +133,7 @@ class EnginePreferencesStore(context: Context) {
                     isMmapExclusiveEnabled = obj.optBoolean("isMmapExclusiveEnabled", defaults.isMmapExclusiveEnabled),
                     bypassDeviceDsp = obj.optBoolean("bypassDeviceDsp", defaults.bypassDeviceDsp),
                     isGaplessEnabled = obj.optBoolean("isGaplessEnabled", defaults.isGaplessEnabled),
+                    dsdPlaybackMode = parseEnum(obj.optString("dsdPlaybackMode", defaults.dsdPlaybackMode.name), defaults.dsdPlaybackMode),
                     latencyProfile = parseEnum(obj.optString("latencyProfile", defaults.latencyProfile.name), defaults.latencyProfile),
                     isAdaptiveDmaBufferEnabled = obj.optBoolean("isAdaptiveDmaBufferEnabled", defaults.isAdaptiveDmaBufferEnabled),
                     preBufferDurationSec = obj.optDouble("preBufferDurationSec", defaults.preBufferDurationSec.toDouble()).toFloat().coerceIn(0.5f, 10.0f),

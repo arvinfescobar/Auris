@@ -17,7 +17,7 @@ import java.util.concurrent.ConcurrentHashMap
 object ScanPathNormalizer {
 
     private val SUPPORTED_EXTENSIONS = setOf(
-        "flac", "wav", "aiff", "aif", "aifc", "alac", "mp3", "aac", "ogg", "opus", "m4a"
+        "flac", "wav", "aiff", "aif", "aifc", "alac", "dsf", "dff", "mp3", "aac", "ogg", "opus", "m4a"
     )
 
     private val SUPPORTED_MIME_PREFIXES = setOf(
@@ -25,6 +25,7 @@ object ScanPathNormalizer {
         "audio/wav", "audio/x-wav", "audio/wave",
         "audio/aiff", "audio/x-aiff",
         "audio/alac", "audio/x-alac",
+        "audio/dsd", "audio/x-dsd", "audio/dsf", "audio/x-dsf", "audio/dff", "audio/x-dff",
         "audio/mpeg", "audio/mp3",
         "audio/aac", "audio/aac-adts",
         "audio/mp4", "audio/m4a",

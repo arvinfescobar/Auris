@@ -10,6 +10,7 @@ import android.hardware.usb.UsbDevice
 import android.hardware.usb.UsbDeviceConnection
 import android.hardware.usb.UsbManager
 import android.os.Build
+import android.os.PowerManager
 import android.util.Log
 import androidx.core.content.ContextCompat
 import com.example.audio.nativeengine.NativeUsbDacEngine
@@ -54,6 +55,8 @@ data class GenericDriverDiagnostics(
     val isoErrors: Long = 0L,
     val underrunCount: Long = 0L,
     val estimatedLatencyMs: Int = 0,
+    val isRawDsdActive: Boolean = false,
+    val isDopActive: Boolean = false,
     val diagnosticTraceLog: String = ""
 ) {
     val vidPidFormatted: String
@@ -74,6 +77,13 @@ class UsbGenericDriverManager(context: Context) {
     private val appContext = context.applicationContext
     private val usbManager: UsbManager? = try {
         appContext.getSystemService(Context.USB_SERVICE) as? UsbManager
+    } catch (_: Throwable) {
+        null
+    }
+    private val usbStreamWakeLock: PowerManager.WakeLock? = try {
+        (appContext.getSystemService(Context.POWER_SERVICE) as? PowerManager)
+            ?.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "Auris:UsbGenericStreaming")
+            ?.apply { setReferenceCounted(false) }
     } catch (_: Throwable) {
         null
     }
@@ -232,12 +242,23 @@ class UsbGenericDriverManager(context: Context) {
         data class Failed(val reason: String, val isNoDevice: Boolean = false) : OpenOutcome()
     }
 
+    fun inspectCapabilitiesForConnectedDac(): UsbDescriptorCapabilities? {
+        val dev = findAudioUsbDevice() ?: return null
+        return try {
+            UsbAudioDescriptorParser.inspectUsbDevice(usbManager, dev)
+        } catch (_: Throwable) {
+            null
+        }
+    }
+
     fun openAndStartSession(
         requestedSampleRate: Int,
         requestedChannels: Int,
         requestedBits: Int,
         hardwareVolumeMode: Boolean,
-        initialVolumeFraction: Float
+        initialVolumeFraction: Float,
+        streamMode: Int = NativeUsbDacEngine.USB_STREAM_PCM,
+        startPaused: Boolean = false
     ): OpenOutcome {
         synchronized(lock) {
             closeActiveSessionLocked()
@@ -311,11 +332,13 @@ class UsbGenericDriverManager(context: Context) {
                 rawDescriptors = rawDesc,
                 vendorId = device.vendorId,
                 productId = device.productId,
-                requestedSampleRate = requestedSampleRate.coerceIn(8000, 384000),
+                requestedSampleRate = requestedSampleRate.coerceIn(8000, 768000),
                 requestedChannels = requestedChannels.coerceIn(1, 2),
                 requestedBits = requestedBits.coerceIn(16, 32),
                 hardwareVolumeMode = hardwareVolumeMode,
-                initialVolumeFraction = initialVolumeFraction.coerceIn(0f, 1f)
+                initialVolumeFraction = initialVolumeFraction.coerceIn(0f, 1f),
+                streamMode = streamMode,
+                startPaused = startPaused
             )
 
             val nativeLog = nativeEngine.getDiagnosticLog()
@@ -343,17 +366,27 @@ class UsbGenericDriverManager(context: Context) {
             activeDevice = device
             activeConnection = conn
             activeNativeEngine = nativeEngine
+            try {
+                if (usbStreamWakeLock?.isHeld != true) {
+                    usbStreamWakeLock?.acquire(6 * 3600 * 1000L)
+                }
+            } catch (_: Throwable) {}
 
             val sr = telemetry?.sampleRate?.takeIf { it > 0 } ?: requestedSampleRate
             val ch = telemetry?.channels?.takeIf { it > 0 } ?: 2
             val subslot = telemetry?.subslotBytes?.takeIf { it in 2..4 } ?: 2
             val bits = telemetry?.bitResolution?.takeIf { it > 0 } ?: 16
 
+            val modeTag = when {
+                telemetry?.isRawDsdActive == true -> "Native DSD"
+                telemetry?.isDopActive == true -> "DoP v1.1"
+                else -> "PCM"
+            }
             updateStateLocked(
                 status = GenericDriverConnectionStatus.STREAMING_BIT_PERFECT,
                 device = device,
                 hasPerm = true,
-                message = "Direct libusb ${telemetry?.uacLabel ?: "UAC"} streaming • ${sr}Hz ${bits}-bit (${subslot}B/ch)",
+                message = "Direct libusb ${telemetry?.uacLabel ?: "UAC"} $modeTag streaming • ${sr}Hz ${bits}-bit (${subslot}B/ch)",
                 telemetry = telemetry
             )
 
@@ -374,6 +407,11 @@ class UsbGenericDriverManager(context: Context) {
     fun updateRuntimeTelemetry(isDspBypassed: Boolean) {
         synchronized(lock) {
             val eng = activeNativeEngine ?: return
+            try {
+                if (usbStreamWakeLock?.isHeld != true) {
+                    usbStreamWakeLock?.acquire(6 * 3600 * 1000L)
+                }
+            } catch (_: Throwable) {}
             val dev = activeDevice ?: findAudioUsbDevice()
             val t = eng.getTelemetry()
             val log = eng.getDiagnosticLog()
@@ -444,6 +482,11 @@ class UsbGenericDriverManager(context: Context) {
                 conn.close()
             } catch (_: Throwable) {}
         }
+        try {
+            if (usbStreamWakeLock?.isHeld == true) {
+                usbStreamWakeLock.release()
+            }
+        } catch (_: Throwable) {}
     }
 
     fun refreshDeviceState() {
@@ -551,6 +594,8 @@ class UsbGenericDriverManager(context: Context) {
             isoErrors = telemetry?.isoTransferErrors ?: 0L,
             underrunCount = telemetry?.underrunEvents ?: 0L,
             estimatedLatencyMs = telemetry?.estimatedLatencyMs ?: 0,
+            isRawDsdActive = telemetry?.isRawDsdActive == true,
+            isDopActive = telemetry?.isDopActive == true,
             diagnosticTraceLog = lastPreservedLog
         )
     }

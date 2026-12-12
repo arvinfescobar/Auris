@@ -998,7 +998,7 @@ class DeviceAudioCapabilitiesInspector(private val context: Context) {
                 stageNumber = 9,
                 stageName = "Kernel USB Isochronous & DAC Silicon",
                 value = if (telemetry?.isUsbGenericActive == true) {
-                    "libusb Userspace ISO Active (${telemetry.usbGenericIsoCompleted} pkts, ${telemetry.usbGenericIsoErrors} err${if (telemetry.usbGenericIsKtMicro) ", KT02H20 Quirk" else ""})"
+                    "libusb Userspace ISO Active (${telemetry.usbGenericIsoCompleted} pkts, ${telemetry.usbGenericIsoErrors} err)"
                 } else {
                     "Not Exposed (Kernel ALSA / DAC analog stage uninspectable by Android apps)"
                 },

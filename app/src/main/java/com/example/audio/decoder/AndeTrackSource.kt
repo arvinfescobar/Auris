@@ -20,14 +20,18 @@ data class AndeOpenedSource(
     val androidEncoding: Int,
     val durationUs: Long,
     val pathLabel: String,
-    val neonActive: Boolean
+    val neonActive: Boolean,
+    val pathCode: Int = NativeDecodeEngine.PATH_NONE,
+    val dsdSampleRateHz: Int = 0,
+    val dsdMultiplier: Int = 0,
+    val isDff: Boolean = false
 )
 
 /**
  * Unified track source backed by the Auris Native Decode Engine (ANDE):
- *  1) Native C++ Direct RIFF/WAVE PCM reader (zero codec)
+ *  1) Native C++ Direct RIFF/WAVE & AIFF PCM readers, Native ALAC, Native FLAC, Native DSD (DSF/DFF)
  *  2) Native C++ NDK MediaExtractor + MediaCodec with dedicated producer thread & SPSC packets
- *  3) Kotlin Direct RIFF/WAVE PCM reader fallback when native .so is unavailable
+ *  3) Kotlin Direct RIFF/WAVE & AIFF PCM reader fallback when native .so is unavailable
  */
 class AndeTrackSource private constructor(
     private val nativeDecoder: NativeDecodeEngine?,
@@ -36,12 +40,19 @@ class AndeTrackSource private constructor(
     private val pfdToClose: ParcelFileDescriptor?,
     private val afdToClose: AssetFileDescriptor?,
     val pathLabel: String,
+    val pathCode: Int,
     val neonActive: Boolean,
     initialSampleRate: Int,
     initialChannelCount: Int,
     initialEncoding: Int,
-    val durationUs: Long
+    val durationUs: Long,
+    val dsdSampleRateHz: Int = 0,
+    val dsdMultiplier: Int = 0,
+    val isDff: Boolean = false
 ) {
+    val isDsdSource: Boolean
+        get() = pathCode == NativeDecodeEngine.PATH_NATIVE_DSD
+
     @Volatile
     var currentPtsUs: Long = 0L
         private set
@@ -60,6 +71,24 @@ class AndeTrackSource private constructor(
 
     private val metaLongs = LongArray(1)
     private val formatInts = IntArray(3)
+
+    fun configureDsdOutput(
+        dsdOutputMode: Int,
+        targetPcmSampleRateHz: Int,
+        initialDopOddMarker: Boolean = false
+    ): com.example.audio.nativeengine.DsdConfiguredFormat? {
+        val dec = nativeDecoder ?: return null
+        val configured = dec.configureDsdOutput(dsdOutputMode, targetPcmSampleRateHz, initialDopOddMarker)
+        if (configured != null) {
+            currentSampleRate = configured.sampleRateHz
+            currentEncoding = configured.androidEncoding
+        }
+        return configured
+    }
+
+    fun getNextDopMarker(): Boolean {
+        return nativeDecoder?.getNextDopMarker() == true
+    }
 
     fun seekUs(targetUs: Long): Long {
         val safeUs = targetUs.coerceIn(0L, durationUs.coerceAtLeast(targetUs))
@@ -205,6 +234,9 @@ class AndeTrackSource private constructor(
                         allowFloatOutputHint = allowFloatOutputHint
                     )
                     if (openInfo.success) {
+                        val dsdInfo = if (openInfo.pathCode == NativeDecodeEngine.PATH_NATIVE_DSD) {
+                            nativeDec.getDsdStreamInfo()
+                        } else null
                         val src = AndeTrackSource(
                             nativeDecoder = nativeDec,
                             kotlinWavReader = null,
@@ -212,11 +244,15 @@ class AndeTrackSource private constructor(
                             pfdToClose = pfd,
                             afdToClose = afd,
                             pathLabel = openInfo.pathLabel,
+                            pathCode = openInfo.pathCode,
                             neonActive = openInfo.neonActive,
                             initialSampleRate = openInfo.sampleRate,
                             initialChannelCount = openInfo.channelCount,
                             initialEncoding = openInfo.androidEncoding,
-                            durationUs = if (openInfo.durationUs > 0L) openInfo.durationUs else (track.durationMs * 1000L)
+                            durationUs = if (openInfo.durationUs > 0L) openInfo.durationUs else (track.durationMs * 1000L),
+                            dsdSampleRateHz = dsdInfo?.dsdSampleRateHz ?: 0,
+                            dsdMultiplier = dsdInfo?.dsdMultiplier ?: 0,
+                            isDff = dsdInfo?.isDff ?: false
                         )
                         return AndeOpenedSource(
                             source = src,
@@ -225,7 +261,11 @@ class AndeTrackSource private constructor(
                             androidEncoding = openInfo.androidEncoding,
                             durationUs = src.durationUs,
                             pathLabel = openInfo.pathLabel,
-                            neonActive = openInfo.neonActive
+                            neonActive = openInfo.neonActive,
+                            pathCode = openInfo.pathCode,
+                            dsdSampleRateHz = src.dsdSampleRateHz,
+                            dsdMultiplier = src.dsdMultiplier,
+                            isDff = src.isDff
                         )
                     }
                 }
@@ -250,6 +290,7 @@ class AndeTrackSource private constructor(
                         pfdToClose = null,
                         afdToClose = null,
                         pathLabel = "ANDE Direct WAV/PCM",
+                        pathCode = NativeDecodeEngine.PATH_DIRECT_WAV_PCM,
                         neonActive = caps.hasNeon,
                         initialSampleRate = hdr.sampleRate,
                         initialChannelCount = hdr.channelCount,
@@ -263,7 +304,8 @@ class AndeTrackSource private constructor(
                         androidEncoding = hdr.androidEncoding,
                         durationUs = src.durationUs,
                         pathLabel = src.pathLabel,
-                        neonActive = caps.hasNeon
+                        neonActive = caps.hasNeon,
+                        pathCode = NativeDecodeEngine.PATH_DIRECT_WAV_PCM
                     )
                 }
             }
@@ -294,6 +336,7 @@ class AndeTrackSource private constructor(
                         pfdToClose = pfd,
                         afdToClose = afd,
                         pathLabel = "ANDE Direct AIFF/PCM",
+                        pathCode = NativeDecodeEngine.PATH_DIRECT_AIFF_PCM,
                         neonActive = caps.hasNeon,
                         initialSampleRate = hdr.sampleRate,
                         initialChannelCount = hdr.channelCount,
@@ -307,7 +350,8 @@ class AndeTrackSource private constructor(
                         androidEncoding = hdr.androidEncoding,
                         durationUs = src.durationUs,
                         pathLabel = src.pathLabel,
-                        neonActive = caps.hasNeon
+                        neonActive = caps.hasNeon,
+                        pathCode = NativeDecodeEngine.PATH_DIRECT_AIFF_PCM
                     )
                 }
             }

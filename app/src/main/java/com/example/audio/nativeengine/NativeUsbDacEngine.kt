@@ -30,6 +30,8 @@ data class NativeUsbDacTelemetry(
     val lastLibusbError: Int = 0,
     val ringFilledFrames: Int = 0,
     val estimatedLatencyMs: Int = 0,
+    val isRawDsdActive: Boolean = false,
+    val isDopActive: Boolean = false,
     val isoTransfersSubmitted: Long = 0L,
     val isoTransfersCompleted: Long = 0L,
     val isoTransferErrors: Long = 0L,
@@ -58,9 +60,12 @@ data class NativeUsbDacTelemetry(
         }
 
     val pcmEncodingLabel: String
-        get() = when (subslotBytes) {
-            4 -> if (bitResolution == 24) "24-bit in 32-bit LE (S32_LE)" else "32-bit LE PCM (S32_LE)"
-            3 -> "24-bit Packed LE (S24_3LE)"
+        get() = when {
+            isRawDsdActive -> "Native DSD Raw (${subslotBytes * 8}-bit packed)"
+            isDopActive && subslotBytes == 4 -> "DoP v1.1 (24-bit DSD-over-PCM in 32-bit LE)"
+            isDopActive -> "DoP v1.1 (24-bit Packed DSD-over-PCM)"
+            subslotBytes == 4 -> if (bitResolution == 24) "24-bit in 32-bit LE (S32_LE)" else "32-bit LE PCM (S32_LE)"
+            subslotBytes == 3 -> "24-bit Packed LE (S24_3LE)"
             else -> "16-bit LE PCM (S16_LE)"
         }
 }
@@ -96,11 +101,13 @@ class NativeUsbDacEngine {
         requestedChannels: Int,
         requestedBits: Int,
         hardwareVolumeMode: Boolean,
-        initialVolumeFraction: Float
+        initialVolumeFraction: Float,
+        streamMode: Int = USB_STREAM_PCM,
+        startPaused: Boolean = false
     ): Boolean = synchronized(handleLock) {
         if (!isAvailable() || sysFd < 0) return false
         return try {
-            nativeOpenAndStart(
+            nativeOpenAndStartEx(
                 handle = nativeHandle,
                 sysFd = sysFd,
                 rawDescriptors = rawDescriptors,
@@ -110,10 +117,12 @@ class NativeUsbDacEngine {
                 requestedChannels = requestedChannels,
                 requestedBits = requestedBits,
                 hardwareVolumeMode = hardwareVolumeMode,
-                initialVolumeFraction = initialVolumeFraction.coerceIn(0f, 1f)
+                initialVolumeFraction = initialVolumeFraction.coerceIn(0f, 1f),
+                streamMode = streamMode,
+                startPaused = startPaused
             )
         } catch (t: Throwable) {
-            Log.e(TAG, "nativeOpenAndStart error", t)
+            Log.e(TAG, "nativeOpenAndStartEx error", t)
             false
         }
     }
@@ -217,6 +226,8 @@ class NativeUsbDacEngine {
             isAsyncMode = (flags and 2) != 0,
             hasHardwareVolume = (flags and 4) != 0,
             isKtMicroQuirkApplied = (flags and 8) != 0,
+            isRawDsdActive = (flags and 16) != 0,
+            isDopActive = (flags and 32) != 0,
             featureUnitId = ints[18],
             hardwareVolumeRaw16 = ints[19],
             hardwareVolumeFraction = floats[0],
@@ -271,6 +282,21 @@ class NativeUsbDacEngine {
         initialVolumeFraction: Float
     ): Boolean
 
+    private external fun nativeOpenAndStartEx(
+        handle: Long,
+        sysFd: Int,
+        rawDescriptors: ByteArray?,
+        vendorId: Int,
+        productId: Int,
+        requestedSampleRate: Int,
+        requestedChannels: Int,
+        requestedBits: Int,
+        hardwareVolumeMode: Boolean,
+        initialVolumeFraction: Float,
+        streamMode: Int,
+        startPaused: Boolean
+    ): Boolean
+
     private external fun nativePause(handle: Long): Boolean
     private external fun nativeResume(handle: Long): Boolean
     private external fun nativeFlush(handle: Long): Boolean
@@ -291,5 +317,8 @@ class NativeUsbDacEngine {
 
     companion object {
         private const val TAG = "NativeUsbDacEngine"
+        const val USB_STREAM_PCM = 0
+        const val USB_STREAM_DOP = 1
+        const val USB_STREAM_NATIVE_DSD = 2
     }
 }

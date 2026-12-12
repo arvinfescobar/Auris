@@ -100,27 +100,48 @@ class NativeAAudioEngine {
         burstMultiplier: Int = 2,
         preferredDeviceId: Int = 0,
         isRawPcmEnabled: Boolean = true,
-        halNativeRate: Int = 48000
+        halNativeRate: Int = 48000,
+        bypassProcessing: Boolean = false,
+        dsdSilenceMode: Int = 0
     ): Boolean {
         synchronized(handleLock) {
             if (!isAvailable()) return false
             val aaudioFmt = androidEncodingToAAudioFormat(androidEncoding)
             val allowHiResIntFormats = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
             return try {
-                nativeOpenStream(
-                    handle = nativeHandle,
-                    sampleRate = sampleRate,
-                    channelCount = channelCount,
-                    aaudioFormat = aaudioFmt,
-                    preferExclusive = preferExclusive,
-                    forceMmap = forceMmap,
-                    perfMode = performanceMode,
-                    burstMultiplier = burstMultiplier,
-                    preferredDeviceId = preferredDeviceId,
-                    allowHiResIntFormats = allowHiResIntFormats,
-                    isRawPcmEnabled = isRawPcmEnabled,
-                    halNativeRate = halNativeRate
-                )
+                if (bypassProcessing || dsdSilenceMode != 0) {
+                    nativeOpenStreamEx(
+                        handle = nativeHandle,
+                        sampleRate = sampleRate,
+                        channelCount = channelCount,
+                        aaudioFormat = aaudioFmt,
+                        preferExclusive = preferExclusive,
+                        forceMmap = forceMmap,
+                        perfMode = performanceMode,
+                        burstMultiplier = burstMultiplier,
+                        preferredDeviceId = preferredDeviceId,
+                        allowHiResIntFormats = allowHiResIntFormats,
+                        isRawPcmEnabled = isRawPcmEnabled,
+                        halNativeRate = halNativeRate,
+                        bypassProcessing = bypassProcessing,
+                        dsdSilenceMode = dsdSilenceMode
+                    )
+                } else {
+                    nativeOpenStream(
+                        handle = nativeHandle,
+                        sampleRate = sampleRate,
+                        channelCount = channelCount,
+                        aaudioFormat = aaudioFmt,
+                        preferExclusive = preferExclusive,
+                        forceMmap = forceMmap,
+                        perfMode = performanceMode,
+                        burstMultiplier = burstMultiplier,
+                        preferredDeviceId = preferredDeviceId,
+                        allowHiResIntFormats = allowHiResIntFormats,
+                        isRawPcmEnabled = isRawPcmEnabled,
+                        halNativeRate = halNativeRate
+                    )
+                }
             } catch (t: Throwable) {
                 Log.e(TAG, "nativeOpenStream error", t)
                 false
@@ -280,6 +301,23 @@ class NativeAAudioEngine {
         halNativeRate: Int
     ): Boolean
 
+    private external fun nativeOpenStreamEx(
+        handle: Long,
+        sampleRate: Int,
+        channelCount: Int,
+        aaudioFormat: Int,
+        preferExclusive: Boolean,
+        forceMmap: Boolean,
+        perfMode: Int,
+        burstMultiplier: Int,
+        preferredDeviceId: Int,
+        allowHiResIntFormats: Boolean,
+        isRawPcmEnabled: Boolean,
+        halNativeRate: Int,
+        bypassProcessing: Boolean,
+        dsdSilenceMode: Int
+    ): Boolean
+
     private external fun nativeStartStream(handle: Long): Boolean
     private external fun nativePauseStream(handle: Long): Boolean
     private external fun nativeFlushStream(handle: Long): Boolean
@@ -315,10 +353,15 @@ class NativeAAudioEngine {
         const val PERFORMANCE_MODE_POWER_SAVING = 11
         const val PERFORMANCE_MODE_LOW_LATENCY = 12
 
+        const val DSD_SILENCE_PCM = 0
+        const val DSD_SILENCE_NATIVE = 1
+        const val DSD_SILENCE_DOP = 2
+
         const val FORMAT_PCM_I16 = 1
         const val FORMAT_PCM_FLOAT = 2
         const val FORMAT_PCM_I24_PACKED = 3
         const val FORMAT_PCM_I32 = 4
+        const val FORMAT_DSD = 5 // Maps Android ENCODING_DSD -> native AAUDIO_FORMAT_PCM_I32 / packed 32-bit container when passed through
 
         @Volatile
         private var libraryLoaded: Boolean? = null
@@ -350,6 +393,7 @@ class NativeAAudioEngine {
 
         fun androidEncodingToAAudioFormat(encoding: Int): Int {
             return when {
+                encoding == NativeDecodeEngine.ENCODING_DSD -> FORMAT_PCM_I32
                 encoding == AudioFormat.ENCODING_PCM_FLOAT -> FORMAT_PCM_FLOAT
                 Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
                     encoding == AudioFormat.ENCODING_PCM_24BIT_PACKED -> FORMAT_PCM_I24_PACKED

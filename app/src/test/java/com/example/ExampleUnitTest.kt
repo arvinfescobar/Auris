@@ -29,8 +29,9 @@ class ExampleUnitTest {
         assertEquals(AudioFormatType.OGG, AudioFormatType.fromFileName("track.ogg"))
         assertEquals(AudioFormatType.OPUS, AudioFormatType.fromFileName("track.opus"))
         assertEquals(AudioFormatType.MP3, AudioFormatType.fromFileName("song.mp3"))
-        assertEquals(AudioFormatType.UNKNOWN, AudioFormatType.fromFileName("unsupported.dsf"))
-        assertEquals(AudioFormatType.UNKNOWN, AudioFormatType.fromFileName("unsupported.dff"))
+        assertEquals(AudioFormatType.DSF, AudioFormatType.fromFileName("studio.dsf"))
+        assertEquals(AudioFormatType.DFF, AudioFormatType.fromFileName("studio.dff"))
+        assertEquals(AudioFormatType.UNKNOWN, AudioFormatType.fromFileName("unsupported.xyz"))
     }
 
     @Test
@@ -297,6 +298,7 @@ class ExampleUnitTest {
         assertTrue(com.example.data.scanner.ScanPathNormalizer.isSupportedAudioCandidate("/music/album/02.alac", "audio/alac"))
         assertFalse(com.example.data.scanner.ScanPathNormalizer.isExplicitExcludedExtension("/music/album/01.aiff"))
         assertFalse(com.example.data.scanner.ScanPathNormalizer.isExplicitExcludedExtension("/music/album/02.alac"))
-        assertFalse(com.example.data.scanner.ScanPathNormalizer.isSupportedAudioCandidate("/music/album/03.dsf", null))
+        assertTrue(com.example.data.scanner.ScanPathNormalizer.isSupportedAudioCandidate("/music/album/03.dsf", null))
+        assertTrue(com.example.data.scanner.ScanPathNormalizer.isSupportedAudioCandidate("/music/album/04.dff", "audio/dsd"))
     }
 }

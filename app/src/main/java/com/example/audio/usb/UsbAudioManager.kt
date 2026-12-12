@@ -182,16 +182,19 @@ class UsbAudioManager(private val context: Context) {
             val encs = usbDev?.encodings?.distinct()
                 ?: listOf(AudioFormat.ENCODING_PCM_16BIT, 21, 22)
             val encLabels = encs.map { formatEncodingName(it) }.distinct()
-            val activeEnc = when (genDiag.activeSubslotBytes) {
-                4 -> 22
-                3 -> 21
-                2 -> AudioFormat.ENCODING_PCM_16BIT
+            val activeEnc = when {
+                genDiag.isRawDsdActive -> com.example.audio.nativeengine.NativeDecodeEngine.ENCODING_DSD
+                genDiag.activeSubslotBytes == 4 -> 22
+                genDiag.activeSubslotBytes == 3 -> 21
+                genDiag.activeSubslotBytes == 2 -> AudioFormat.ENCODING_PCM_16BIT
                 else -> runtime.activeEncoding
             }
-            val activeEncLabel = when (genDiag.activeSubslotBytes) {
-                4 -> "PCM 32-bit (libusb)"
-                3 -> "PCM 24-bit Packed (libusb)"
-                2 -> "PCM 16-bit (libusb)"
+            val activeEncLabel = when {
+                genDiag.isRawDsdActive -> "Native DSD Raw (libusb)"
+                genDiag.isDopActive -> "DoP v1.1 (libusb)"
+                genDiag.activeSubslotBytes == 4 -> "PCM 32-bit (libusb)"
+                genDiag.activeSubslotBytes == 3 -> "PCM 24-bit Packed (libusb)"
+                genDiag.activeSubslotBytes == 2 -> "PCM 16-bit (libusb)"
                 else -> if (activeEnc != 0) formatEncodingName(activeEnc) else "—"
             }
             val matchedUsb = findAudioUsbHostDevice()
@@ -226,7 +229,7 @@ class UsbAudioManager(private val context: Context) {
                 activeOutputSampleRate = genDiag.activeSampleRateHz,
                 activeOutputEncoding = activeEnc,
                 activeOutputEncodingLabel = activeEncLabel,
-                activeOutputBitDepth = genDiag.activeBitResolution,
+                activeOutputBitDepth = if (genDiag.isRawDsdActive) 1 else genDiag.activeBitResolution,
                 activeOutputChannels = genDiag.activeChannels,
                 isDspBypassed = runtime.isDspBypassed,
                 isSoftwareVolumeBypassed = runtime.isSoftwareVolumeBypassed,
@@ -481,6 +484,7 @@ class UsbAudioManager(private val context: Context) {
     companion object {
         fun formatEncodingName(encoding: Int): String {
             return when {
+                encoding == com.example.audio.nativeengine.NativeDecodeEngine.ENCODING_DSD -> "Native DSD 1-bit"
                 encoding == AudioFormat.ENCODING_PCM_16BIT -> "PCM 16-bit"
                 encoding == AudioFormat.ENCODING_PCM_FLOAT -> "PCM 32-bit Float"
                 Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
@@ -496,6 +500,7 @@ class UsbAudioManager(private val context: Context) {
 
         fun encodingBitDepth(encoding: Int): Int {
             return when {
+                encoding == com.example.audio.nativeengine.NativeDecodeEngine.ENCODING_DSD -> 1
                 encoding == AudioFormat.ENCODING_PCM_FLOAT -> 32
                 encoding == AudioFormat.ENCODING_PCM_32BIT -> 32
                 encoding == AudioFormat.ENCODING_PCM_24BIT_PACKED -> 24

@@ -27,9 +27,22 @@ data class AndeOpenInfo(
             NativeDecodeEngine.PATH_NDK_MEDIACODEC -> "ANDE NDK MediaCodec"
             NativeDecodeEngine.PATH_DIRECT_AIFF_PCM -> "ANDE Direct AIFF/PCM"
             NativeDecodeEngine.PATH_NATIVE_ALAC -> "ANDE Native ALAC"
+            NativeDecodeEngine.PATH_NATIVE_FLAC -> "ANDE Native FLAC"
+            NativeDecodeEngine.PATH_NATIVE_DSD -> "ANDE Native DSD"
             else -> "Android MediaCodec"
         }
 }
+
+data class DsdStreamDetails(
+    val dsdSampleRateHz: Int,
+    val dsdMultiplier: Int,
+    val isDff: Boolean
+)
+
+data class DsdConfiguredFormat(
+    val sampleRateHz: Int,
+    val androidEncoding: Int
+)
 
 data class AndePacketReadResult(
     val byteCount: Int, // >0 decoded bytes, 0 timeout, -1 EOS, -2 error
@@ -149,6 +162,62 @@ class NativeDecodeEngine {
         }
     }
 
+    fun configureDsdOutput(
+        dsdOutputMode: Int,
+        targetPcmSampleRateHz: Int,
+        initialDopOddMarker: Boolean = false
+    ): DsdConfiguredFormat? = synchronized(handleLock) {
+        if (!isAvailable()) return null
+        val outInts = IntArray(2)
+        return try {
+            if (nativeConfigureDsdOutput(
+                    nativeHandle,
+                    dsdOutputMode,
+                    targetPcmSampleRateHz,
+                    initialDopOddMarker,
+                    outInts
+                )
+            ) {
+                DsdConfiguredFormat(
+                    sampleRateHz = outInts[0].coerceAtLeast(8000),
+                    androidEncoding = outInts[1]
+                )
+            } else {
+                null
+            }
+        } catch (_: Throwable) {
+            null
+        }
+    }
+
+    fun getDsdStreamInfo(): DsdStreamDetails? = synchronized(handleLock) {
+        if (!isAvailable()) return null
+        val outInts = IntArray(3)
+        return try {
+            if (nativeGetDsdStreamInfo(nativeHandle, outInts)) {
+                DsdStreamDetails(
+                    dsdSampleRateHz = outInts[0],
+                    dsdMultiplier = outInts[1],
+                    isDff = outInts[2] != 0
+                )
+            } else {
+                null
+            }
+        } catch (_: Throwable) {
+            null
+        }
+    }
+
+    fun getNextDopMarker(): Boolean {
+        val h = nativeHandle
+        if (!NativeAAudioEngine.isNativeLoaded() || h == 0L) return false
+        return try {
+            nativeGetNextDopMarker(h)
+        } catch (_: Throwable) {
+            false
+        }
+    }
+
     fun readPacket(
         outBytes: ByteArray,
         metaLongs: LongArray,
@@ -239,6 +308,15 @@ class NativeDecodeEngine {
     ): String
 
     private external fun nativeSeekUs(handle: Long, targetUs: Long): Boolean
+    private external fun nativeConfigureDsdOutput(
+        handle: Long,
+        dsdOutputMode: Int,
+        targetPcmSampleRateHz: Int,
+        initialDopOddMarker: Boolean,
+        outInts: IntArray
+    ): Boolean
+    private external fun nativeGetDsdStreamInfo(handle: Long, outInts: IntArray): Boolean
+    private external fun nativeGetNextDopMarker(handle: Long): Boolean
     private external fun nativeReadPacket(
         handle: Long,
         outBytes: ByteArray,
@@ -273,6 +351,15 @@ class NativeDecodeEngine {
         const val PATH_NDK_MEDIACODEC = 2
         const val PATH_DIRECT_AIFF_PCM = 3
         const val PATH_NATIVE_ALAC = 4
+        const val PATH_NATIVE_FLAC = 5
+        const val PATH_NATIVE_DSD = 6
+
+        const val DSD_MODE_NATIVE_U32 = 0
+        const val DSD_MODE_DOP_24 = 1
+        const val DSD_MODE_DOP_32 = 2
+        const val DSD_MODE_PCM_DECIMATION = 3
+
+        const val ENCODING_DSD = 31
         const val MAX_PACKET_BYTES = 32768
 
         fun queryCapabilities(): AndeCapabilities {

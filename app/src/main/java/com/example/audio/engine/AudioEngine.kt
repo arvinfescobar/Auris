@@ -42,6 +42,7 @@ import com.example.audio.dsp.NativeFirConvolver
 import com.example.audio.hal.AdaptiveDmaBufferPlan
 import com.example.audio.hal.DirectHalManager
 import com.example.audio.nativeengine.NativeAAudioEngine
+import com.example.audio.nativeengine.NativeDecodeEngine
 import com.example.audio.service.AurisPlaybackService
 import com.example.audio.spatial.HeadOrientationEuler
 import com.example.audio.spatial.HeadTrackingSensorManager
@@ -871,11 +872,19 @@ class AudioEngine(private val context: Context) {
             st.outputEngine == OutputEngineType.AAUDIO_MMAP_EXCLUSIVE && st.isMmapExclusiveEnabled -> "EXCLUSIVE (Requested)"
             else -> "SHARED"
         }
-        val pcmFmtName = when (t?.actualEncoding ?: AudioFormat.ENCODING_PCM_16BIT) {
-            AudioFormat.ENCODING_PCM_FLOAT -> "PCM_FLOAT (32-bit)"
-            21, AudioFormat.ENCODING_PCM_24BIT_PACKED -> "PCM_I24_PACKED (24-bit)"
-            22, AudioFormat.ENCODING_PCM_32BIT -> "PCM_I32 (32-bit)"
-            else -> "PCM_I16 (16-bit)"
+        val pcmFmtName = when {
+            t?.isNativeDsdActive == true || t?.actualEncoding == NativeDecodeEngine.ENCODING_DSD ->
+                "DSD_RAW (1-bit)"
+            t?.isDopActive == true -> when (t.actualEncoding) {
+                21, AudioFormat.ENCODING_PCM_24BIT_PACKED -> "DoP_PCM (24-bit Carrier)"
+                else -> "DoP_PCM (32-bit Carrier)"
+            }
+            else -> when (t?.actualEncoding ?: AudioFormat.ENCODING_PCM_16BIT) {
+                AudioFormat.ENCODING_PCM_FLOAT -> "PCM_FLOAT (32-bit)"
+                21, AudioFormat.ENCODING_PCM_24BIT_PACKED -> "PCM_I24_PACKED (24-bit)"
+                22, AudioFormat.ENCODING_PCM_32BIT -> "PCM_I32 (32-bit)"
+                else -> "PCM_I16 (16-bit)"
+            }
         }
         val mmapTelemetryStr = when {
             isGenericActive ->
@@ -907,8 +916,12 @@ class AudioEngine(private val context: Context) {
         }
         val usbInfo = usbAudioManager.usbDeviceState.value
         val effectiveLatency = t?.outputLatencyMs?.takeIf { it > 0 }
-            ?: (((t?.bufferSizeInFrames ?: halCap.nativeBurstFrames).coerceAtLeast(1) * 1000f) /
-                (t?.actualSampleRate?.takeIf { it > 0 } ?: _currentTrack.value?.sampleRate ?: 48000)).roundToInt()
+            ?: if (isGenericSelected && genDiag.estimatedLatencyMs > 0) {
+                genDiag.estimatedLatencyMs
+            } else {
+                (((t?.bufferSizeInFrames ?: halCap.nativeBurstFrames).coerceAtLeast(1) * 1000f) /
+                    (t?.actualSampleRate?.takeIf { it > 0 } ?: _currentTrack.value?.sampleRate ?: 48000)).roundToInt()
+            }
         val andeCaps = com.example.audio.nativeengine.NativeDecodeEngine.queryCapabilities()
         val neonStatusStr = when {
             andeCaps.isNativeLoaded && andeCaps.hasNeon -> "Active (${andeCaps.architecture}, ${andeCaps.cpuCores} cores, NEON SIMD)"
@@ -1242,6 +1255,12 @@ class AudioEngine(private val context: Context) {
 
     fun setLyricsAutoMmapSync(enabled: Boolean) {
         updateSettings(_settings.value.copy(lyricsAutoMmapSyncEnabled = enabled))
+    }
+
+    fun setDsdPlaybackMode(mode: DsdPlaybackMode) {
+        updateSettings(_settings.value.copy(dsdPlaybackMode = mode))
+        preloadNextTrackForGapless()
+        updateSignalPath()
     }
 
     fun adjustLyricsManualOffsetMs(deltaMs: Long) {
@@ -1990,7 +2009,7 @@ class AudioEngine(private val context: Context) {
         }
         val usbReason = when {
             isGenericSelected && genDiag.isUsbDacAttached ->
-                "${genDiag.deviceName} (${genDiag.vidPidFormatted}, ${genDiag.uacVersionLabel}${if (genDiag.isKtMicroChipDetected) " • KT02H20" else ""}) — ${genDiag.statusMessage}"
+                "${genDiag.deviceName} (${genDiag.vidPidFormatted}, ${genDiag.uacVersionLabel}) — ${genDiag.statusMessage}"
             isUsbConnected ->
                 "${usbInfo.productName} (${usbInfo.usbIdsFormatted}, up to $usbCapLabel) — ${usbInfo.statusReason}"
             else -> null
@@ -2034,7 +2053,21 @@ class AudioEngine(private val context: Context) {
                 ).badgeText
         }
 
-        val sourceFmt = track?.format ?: "Idle"
+        val isDsdTrack = track?.isDsdFormat == true
+        val isDsdPassthrough = t?.isDsdPassthroughActive == true
+        val isDopActive = t?.isDopActive == true
+        val isNativeDsdActive = t?.isNativeDsdActive == true
+        val dsdBadgeLabel = when {
+            track?.isDsdFormat == true -> track.audioBadgeLabel
+            (t?.dsdMultiplier ?: 0) > 0 -> "DSD${t!!.dsdMultiplier}"
+            else -> "DSD"
+        }
+
+        val sourceFmt = if (isDsdTrack && track != null) {
+            "${track.format} (${track.audioBadgeLabel})"
+        } else {
+            track?.format ?: "Idle"
+        }
         val sampleRateStr = track?.sampleRateFormatted ?: "48.0 kHz"
         val bitDepthStr = track?.bitDepthFormatted ?: "16-bit"
         val sourceSpec = if (track != null) {
@@ -2044,15 +2077,25 @@ class AudioEngine(private val context: Context) {
         }
 
         val actualRateKhz = ((t?.actualSampleRate ?: if (isGenericActive && genDiag.activeSampleRateHz > 0) genDiag.activeSampleRateHz else track?.sampleRate ?: 48000) / 1000.0)
-        val actualFormatBits = when (t?.actualEncoding ?: AudioFormat.ENCODING_PCM_16BIT) {
-            AudioFormat.ENCODING_PCM_FLOAT -> "32-bit Float"
-            21, AudioFormat.ENCODING_PCM_24BIT_PACKED -> "24-bit Packed"
-            22, AudioFormat.ENCODING_PCM_32BIT -> "32-bit Int"
-            else -> "16-bit PCM"
+        val actualFormatBits = when {
+            isNativeDsdActive || t?.actualEncoding == NativeDecodeEngine.ENCODING_DSD -> "1-bit Native DSD"
+            isDopActive -> if (t?.actualEncoding == 21 || t?.actualEncoding == AudioFormat.ENCODING_PCM_24BIT_PACKED) {
+                "DoP v1.1 (24-bit)"
+            } else {
+                "DoP v1.1 (32-bit)"
+            }
+            else -> when (t?.actualEncoding ?: AudioFormat.ENCODING_PCM_16BIT) {
+                AudioFormat.ENCODING_PCM_FLOAT -> "32-bit Float"
+                21, AudioFormat.ENCODING_PCM_24BIT_PACKED -> "24-bit Packed"
+                22, AudioFormat.ENCODING_PCM_32BIT -> "32-bit Int"
+                else -> "16-bit PCM"
+            }
         }
 
         val engineStr = when {
-            isGenericActive -> "libusb ${genDiag.uacVersionLabel} Direct Isochronous Driver (${genDiag.usbSpeedLabel}${if (genDiag.isKtMicroChipDetected) " • KT02H20" else ""})"
+            isGenericActive && isNativeDsdActive -> "libusb ${genDiag.uacVersionLabel} Raw DSD Isochronous (${genDiag.usbSpeedLabel})"
+            isGenericActive && isDopActive -> "libusb ${genDiag.uacVersionLabel} DoP v1.1 Isochronous (${genDiag.usbSpeedLabel})"
+            isGenericActive -> "libusb ${genDiag.uacVersionLabel} Direct Isochronous Driver (${genDiag.usbSpeedLabel})"
             isGenericSelected -> "Generic Driver (libusb UAC 1.0/2.0/3.0 — Kernel Bypass Standby)"
             isBtActive -> "Bluetooth A2DP Audio Stream (${btDevice?.negotiatedCodec ?: "A2DP Sink"})"
             isAAudioBackendActive -> "AAudio Native C++ (${t?.actualSharingMode ?: "SHARED"} • ${t?.actualPerformanceMode ?: "LOW_LATENCY"})"
@@ -2071,6 +2114,10 @@ class AudioEngine(private val context: Context) {
         }
 
         val outSpec = when {
+            isGenericActive && isNativeDsdActive ->
+                "libusb Native $dsdBadgeLabel (Alt ${genDiag.activeAltSetting}): $actualRateKhz kHz Raw"
+            isGenericActive && isDopActive ->
+                "libusb DoP $dsdBadgeLabel (Alt ${genDiag.activeAltSetting}): $actualRateKhz kHz Carrier"
             isGenericActive -> "libusb UAC Alt ${genDiag.activeAltSetting}: $actualRateKhz kHz / $actualFormatBits"
             isGenericSelected -> if (genDiag.isUsbDacAttached) {
                 "libusb Standby: ${genDiag.uacVersionLabel} (${genDiag.vidPidFormatted})"
@@ -2119,7 +2166,7 @@ class AudioEngine(private val context: Context) {
 
         // REAL-TIME AUDIO PATH TRUTH AUDIT (Never report requested settings as granted hardware state)
         val isExclusiveGranted = isAAudioBackendActive && t?.actualSharingMode == "EXCLUSIVE"
-        val isSampleRateMatched = t != null && (track == null || track.sampleRate <= 0 || t.actualSampleRate == track.sampleRate)
+        val isSampleRateMatched = t != null && (track == null || track.sampleRate <= 0 || isDsdPassthrough || t.actualSampleRate == track.sampleRate)
 
         val verifiedDirectPcm: Boolean
         val directPcmReason: String
@@ -2203,10 +2250,18 @@ class AudioEngine(private val context: Context) {
                 verifiedDigitalVolumeBypass
 
             directPcmReason = when {
+                isGenericActive && isNativeDsdActive && verifiedDirectPcm ->
+                    "Verified: True • Bit-exact Native $dsdBadgeLabel ($actualRateKhz kHz Raw) via libusb ${genDiag.uacVersionLabel} on ${genDiag.deviceName}."
+                isGenericActive && isDopActive && verifiedDirectPcm ->
+                    "Verified: True • Bit-exact DoP v1.1 ($dsdBadgeLabel over $actualRateKhz kHz) via libusb ${genDiag.uacVersionLabel} on ${genDiag.deviceName}."
                 isGenericActive && verifiedDirectPcm ->
                     "Verified: True • Direct libusb ${genDiag.uacVersionLabel} bit-perfect PCM ($actualRateKhz kHz / $actualFormatBits) on ${genDiag.deviceName}."
+                isUsbBitPerfectVerified && isDopActive && verifiedDirectPcm ->
+                    "Verified: True • Bit-exact DoP v1.1 ($dsdBadgeLabel) via Android 14+ USB BIT-PERFECT mixer bypass."
                 isUsbBitPerfectVerified && verifiedDirectPcm ->
                     "Verified: True • Official Android USB BIT-PERFECT unmodified PCM ($actualRateKhz kHz / $actualFormatBits) verified via AudioMixerAttributes."
+                isNativeDsdActive && verifiedDirectPcm ->
+                    "Verified: True • Bit-exact Native Hardware $dsdBadgeLabel passthrough."
                 verifiedDirectPcm ->
                     "Verified: True • Bit-perfect unmodified PCM ($actualRateKhz kHz / $actualFormatBits) direct to AAudio EXCLUSIVE."
                 isAurisSoundActive ->
@@ -2241,10 +2296,13 @@ class AudioEngine(private val context: Context) {
             isAurisSoundActive -> transportBadgeText
             isStemsModifyingPcm && isDspActive -> "ACOUSTICS ACTIVE"
             isStemsModifyingPcm -> "STEMS ACTIVE"
+            isNativeDsdActive && isUsbBitPerfectVerified -> "NATIVE $dsdBadgeLabel"
+            isDopActive && isUsbBitPerfectVerified -> "DoP $dsdBadgeLabel"
             else -> transportBadgeText
         }
 
         val finalDspSummary = when {
+            isDsdPassthrough -> "Strict DSD Bit-Exact Bypass (${t?.dsdSignalLabel ?: dsdBadgeLabel})"
             isStemsModifyingPcm && isDspActive && isAurisSoundActive -> "DSP + 4-Stem Separation + Auris Sound"
             isStemsModifyingPcm && isDspActive -> "DSP + 4-Stem Separation Active"
             isStemsModifyingPcm && isAurisSoundActive -> "4-Stem Separation + Auris Sound"
@@ -2258,42 +2316,66 @@ class AudioEngine(private val context: Context) {
         val latencyMs = Math.round((actualFrames * 1000f / actualRate) * 10f) / 10f
 
         val decodedEncStr = when (t?.decoderOutputEncoding ?: AudioFormat.ENCODING_PCM_16BIT) {
+            NativeDecodeEngine.ENCODING_DSD -> "1-bit Native DSD"
             AudioFormat.ENCODING_PCM_FLOAT -> "32-bit Float PCM"
             21, AudioFormat.ENCODING_PCM_24BIT_PACKED -> "24-bit Int PCM"
             22, AudioFormat.ENCODING_PCM_32BIT -> "32-bit Int PCM"
             else -> "16-bit Int PCM"
         }
         val decodedFormatSpecStr = if (track != null) {
-            if (t != null) "${track.sampleRateFormatted} / $decodedEncStr (${t.decoderChannelCount}ch)" else "$sampleRateStr / $bitDepthStr"
+            when {
+                t != null && (t.isDsdPassthroughActive || t.dsdMultiplier > 0) ->
+                    "${t.dsdSignalLabel.ifBlank { dsdBadgeLabel }} (${t.decoderChannelCount}ch)"
+                t != null -> "${track.sampleRateFormatted} / $decodedEncStr (${t.decoderChannelCount}ch)"
+                else -> "$sampleRateStr / $bitDepthStr"
+            }
         } else {
-            "Idle (MediaCodec inactive)"
+            "Idle (Codec inactive)"
         }
-        val dspInternalPrecisionStr = if (dsp.is64BitProcessingEnabled) {
-            "64-bit Double / 32-bit Float Internal DSP (Not 32-bit hardware output)"
-        } else {
-            "32-bit Float Internal DSP (Not 32-bit hardware output)"
+        val dspInternalPrecisionStr = when {
+            isDsdPassthrough -> "Bypassed (1-bit DSD words unmodified)"
+            dsp.is64BitProcessingEnabled -> "64-bit Double / 32-bit Float Internal DSP (Not 32-bit hardware output)"
+            else -> "32-bit Float Internal DSP (Not 32-bit hardware output)"
         }
         val actualRateKhzFormatted = if (actualRate % 1000 == 0) {
             "${actualRate / 1000}"
         } else {
             String.format(java.util.Locale.US, "%.1f", actualRate / 1000.0)
         }
-        val actualBitsNum = when (t?.actualEncoding ?: AudioFormat.ENCODING_PCM_16BIT) {
-            21, AudioFormat.ENCODING_PCM_24BIT_PACKED -> 24
-            22, AudioFormat.ENCODING_PCM_32BIT, AudioFormat.ENCODING_PCM_FLOAT -> 32
-            else -> if (isGenericActive && genDiag.activeBitResolution > 0) genDiag.activeBitResolution else 16
+        val actualBitsNum = when {
+            isNativeDsdActive || t?.actualEncoding == NativeDecodeEngine.ENCODING_DSD -> 1
+            else -> when (t?.actualEncoding ?: AudioFormat.ENCODING_PCM_16BIT) {
+                21, AudioFormat.ENCODING_PCM_24BIT_PACKED -> 24
+                22, AudioFormat.ENCODING_PCM_32BIT, AudioFormat.ENCODING_PCM_FLOAT -> 32
+                else -> if (isGenericActive && genDiag.activeBitResolution > 0) genDiag.activeBitResolution else 16
+            }
         }
         val verifiedOutputFormatSpecStr = when {
+            isGenericActive && isNativeDsdActive ->
+                "1-bit Native $dsdBadgeLabel ($actualRateKhzFormatted kHz Raw) • libusb ${genDiag.uacVersionLabel}"
+            isGenericActive && isDopActive ->
+                "DoP v1.1 $dsdBadgeLabel ($actualBitsNum-bit / $actualRateKhzFormatted kHz) • libusb ${genDiag.uacVersionLabel}"
             isGenericActive -> "${actualBitsNum}-bit / $actualRateKhzFormatted kHz ($actualFormatBits) • libusb ${genDiag.uacVersionLabel}"
             t == null -> "Idle (Awaiting active output stream)"
+            isNativeDsdActive -> "1-bit Native $dsdBadgeLabel ($actualRateKhzFormatted kHz) • HAL DSD"
+            isDopActive -> "DoP v1.1 $dsdBadgeLabel ($actualBitsNum-bit / $actualRateKhzFormatted kHz)"
             isBtActive -> "${btDevice?.negotiatedCodec ?: "A2DP"} • ${(btDevice?.sampleRateHz ?: actualRate) / 1000.0} kHz Wireless"
             isAAudioBackendActive -> "${actualBitsNum}-bit / $actualRateKhzFormatted kHz ($actualFormatBits) • AAudio ${t.actualSharingMode}"
             isUsbConnected -> "${actualBitsNum}-bit / $actualRateKhzFormatted kHz ($actualFormatBits) • AudioTrack (${usbInfo.bitPerfectStatus.label})"
             else -> "${actualBitsNum}-bit / $actualRateKhzFormatted kHz ($actualFormatBits) • AudioTrack Shared"
         }
-        val srcConverted = t?.isSampleRateConverted == true || (t != null && track != null && track.sampleRate > 0 && t.actualSampleRate != track.sampleRate)
+        val srcConverted = !isDsdPassthrough && (
+            t?.isSampleRateConverted == true ||
+                (t != null && track != null && track.sampleRate > 0 && !track.isDsdFormat && t.actualSampleRate != track.sampleRate)
+            )
         val ditherOn = t?.isDitherActive == true
         val resamplerAndDitherNoteStr = when {
+            isNativeDsdActive ->
+                "1:1 Bit-Exact Native DSD Passthrough (Zero DSP / Zero SRC / Zero Dither)"
+            isDopActive ->
+                "1:1 Bit-Exact DoP v1.1 0x05/0xFA Marker Lock (Zero Conversion / Zero Dither)"
+            t != null && isDsdTrack && !isDsdPassthrough ->
+                t.dsdPlanReason.ifBlank { "Calibrated +6 dB 64-tap LUT DSD-to-PCM Decimation ($actualRateKhzFormatted kHz)" }
             isGenericActive && !srcConverted && !ditherOn -> "1:1 Direct USB DAC Clock Lock (${actualRateKhzFormatted} kHz • Feedback ${if (genDiag.isAsyncFeedbackActive) "Async Active" else "Adaptive/Sync"})"
             t == null -> "Idle (Adapts to active output device capabilities)"
             srcConverted && ditherOn -> "Windowed-Sinc SRC + TPDF Dithering Active (Matched to device limits)"
@@ -2302,8 +2384,9 @@ class AudioEngine(private val context: Context) {
             else -> "1:1 Direct Sample Rate & Bit-Depth Match (No SRC / No Dither)"
         }
 
-        val rawPcmRequested = st.isRawPcmEnabled || isGenericSelected
+        val rawPcmRequested = st.isRawPcmEnabled || isGenericSelected || isDsdTrack
         val verifiedRawPcm = when {
+            isDsdPassthrough -> true
             !rawPcmRequested -> false
             isBtActive -> false
             isGenericActive -> true
@@ -2311,6 +2394,10 @@ class AudioEngine(private val context: Context) {
             else -> false
         }
         val rawPcmReason = when {
+            isNativeDsdActive ->
+                "Verified: True • Bit-exact 1-bit Native DSD ($dsdBadgeLabel) passthrough to hardware endpoint."
+            isDopActive ->
+                "Verified: True • Bit-exact DoP v1.1 ($dsdBadgeLabel) stream over unmodified $actualBitsNum-bit carrier."
             isGenericActive ->
                 "Verified: True • Direct libusb integer PCM ($actualBitsNum-bit / $actualRateKhzFormatted kHz) to USB endpoint."
             !rawPcmRequested ->
@@ -2323,7 +2410,11 @@ class AudioEngine(private val context: Context) {
         }
 
         val effectiveLatencyMs = t?.outputLatencyMs?.takeIf { it > 0 }
-            ?: if (isBtActive) (btDevice?.latencyMs ?: 150) else latencyMs.roundToInt()
+            ?: when {
+                isBtActive -> (btDevice?.latencyMs ?: 150)
+                isGenericSelected && genDiag.estimatedLatencyMs > 0 -> genDiag.estimatedLatencyMs
+                else -> latencyMs.roundToInt().coerceAtLeast(1)
+            }
 
         val dmaPlan = computeAdaptiveDmaPlanSnapshot()
         _adaptiveDmaPlan.value = dmaPlan
@@ -3321,6 +3412,22 @@ class AudioEngine(private val context: Context) {
         preloadNextTrackForGapless()
 
         syncPlaybackUiTargets(posOverrideMs = safeStartMs, durOverrideMs = track.durationMs)
+
+        if (track.lyricsRaw.isNullOrBlank() && !track.uri.startsWith("demo://")) {
+            audioScope.launch(Dispatchers.IO) {
+                val foundLyrics = try {
+                    BackgroundEnrichmentEngine.extractLyricsForTrack(context, track)
+                } catch (_: Throwable) {
+                    null
+                }
+                if (!foundLyrics.isNullOrBlank()) {
+                    val cur = _currentTrack.value
+                    if (cur != null && cur.id == track.id && playbackGeneration.get() == myGeneration) {
+                        _currentTrack.value = cur.copy(lyricsRaw = foundLyrics)
+                    }
+                }
+            }
+        }
 
         if (!canStartNow) {
             spectralObservatory.markPlaybackActive(false)

@@ -12,6 +12,12 @@
 
 namespace auris {
 
+enum UsbStreamMode : int32_t {
+    USB_STREAM_PCM = 0,
+    USB_STREAM_DOP = 1,
+    USB_STREAM_NATIVE_DSD = 2
+};
+
 struct UsbAltSettingProfile {
     int32_t interfaceNumber = -1;
     int32_t altSetting = 0;
@@ -29,12 +35,13 @@ struct UsbAltSettingProfile {
     int32_t channels = 2;
     int32_t subslotSize = 4;
     int32_t bitResolution = 24;
+    bool isRawDsdFormat = false;
     std::vector<int32_t> discreteRates;
     int32_t continuousMinRate = 0;
     int32_t continuousMaxRate = 0;
 
     bool supportsRate(int32_t sr) const {
-        if (sr <= 0 || sr > 384000) return false;
+        if (sr <= 0 || sr > 768000) return false;
         if (continuousMaxRate > 0 && sr >= continuousMinRate && sr <= continuousMaxRate) return true;
         for (int32_t r : discreteRates) {
             if (r == sr) return true;
@@ -82,6 +89,8 @@ struct UsbDacTelemetrySnapshot {
     int32_t lastLibusbError = 0;
     int32_t ringFilledFrames = 0;
     int32_t estimatedLatencyMs = 0;
+    bool isRawDsdActive = false;
+    bool isDopActive = false;
 
     std::string diagnosticSummary;
 };
@@ -95,7 +104,7 @@ class AurisUsbDacEngine {
 public:
     static constexpr int32_t NUM_ISO_OUT_TRANSFERS = 16;
     static constexpr int32_t NUM_ISO_FB_TRANSFERS = 4;
-    static constexpr int32_t MAX_PCM_SAMPLE_RATE = 384000;
+    static constexpr int32_t MAX_PCM_SAMPLE_RATE = 768000;
 
     AurisUsbDacEngine();
     ~AurisUsbDacEngine();
@@ -104,9 +113,9 @@ public:
     AurisUsbDacEngine& operator=(const AurisUsbDacEngine&) = delete;
 
     /**
-     * Wraps open Android USB FD, parses UAC topology & descriptors (up to 384 kHz / 32-bit),
-     * claims AC + Playback AS interfaces (detaching snd-usb-audio), unmutes Feature Unit,
-     * configures clocking, selects alternate setting, and starts ISO transfers.
+     * Wraps open Android USB FD, parses UAC topology & descriptors (up to 768 kHz / Native DSD / DoP),
+     * claims AC + Playback AS interfaces, keeps DAC muted while switching alt-setting & settling clock,
+     * configures Feature Unit cleanly, and starts ISO transfers.
      */
     bool openAndStart(
         int32_t sysFd,
@@ -118,7 +127,9 @@ public:
         int32_t requestedChannels,
         int32_t requestedBits,
         bool hardwareVolumeMode,
-        float initialVolumeFraction
+        float initialVolumeFraction,
+        int32_t streamMode = USB_STREAM_PCM,
+        bool startPaused = false
     );
 
     bool pause();
@@ -189,12 +200,14 @@ private:
         int32_t reqRate,
         int32_t reqChannels,
         int32_t reqBits,
+        int32_t reqStreamMode,
         int32_t& outSelectedRate
     );
 
     bool claimAudioInterfacesLocked(int32_t acIf, int32_t asIf);
     bool configureClockLocked(const UsbAltSettingProfile& prof, int32_t sampleRate);
-    void configureFeatureUnitLocked(const UsbAltSettingProfile& prof, bool enableHwVolume, float hwVolFrac, bool isKtMicro);
+    void configureFeatureUnitLocked(const UsbAltSettingProfile& prof, bool enableHwVolume, float hwVolFrac, bool isKtMicro, bool startMuted);
+    void setFeatureUnitMuteLocked(bool mute, int32_t channels);
     bool startIsoTransfersLocked();
     void stopIsoTransfersAndThreads();
 
@@ -278,6 +291,9 @@ private:
     std::atomic<uint64_t> framesWrittenRing_{0};
     std::atomic<uint64_t> framesSentUsb_{0};
     std::atomic<int32_t> lastLibusbError_{0};
+    std::atomic<int32_t> activeStreamMode_{USB_STREAM_PCM};
+    std::atomic<bool> dopIdleOddFrame_{false};
+    std::atomic<bool> featureUnitMuted_{false};
 
     std::vector<uint8_t> scratchChunk_;
 };

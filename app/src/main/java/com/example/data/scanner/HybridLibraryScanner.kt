@@ -48,6 +48,7 @@ class HybridLibraryScanner(
     suspend fun runDiscoveryAndIndexing(
         customFolders: List<String>? = null,
         safTreeUris: List<String> = emptyList(),
+        persistedSafTreeUrisForFullScan: List<String> = emptyList(),
         requireStoragePermissionCheck: Boolean = false,
         onLegacyProgress: ((scanned: Int, currentPath: String) -> Unit)? = null,
         onHybridProgress: ((HybridScanProgress) -> Unit)? = null
@@ -191,7 +192,7 @@ class HybridLibraryScanner(
                 }
             )
         } else {
-            filesystemSource.discoverComplementaryUnindexed(
+            val compFs = filesystemSource.discoverComplementaryUnindexed(
                 alreadyCoveredNormalizedPaths = coveredNormPaths,
                 onDiscoveredProgress = { added, label ->
                     val totalNow = msBatch.candidates.size + added
@@ -200,6 +201,25 @@ class HybridLibraryScanner(
                     onLegacyProgress?.invoke(totalNow, label)
                 }
             )
+            if (persistedSafTreeUrisForFullScan.isNotEmpty()) {
+                for (c in compFs) {
+                    if (c.normalizedPath.isNotEmpty()) coveredNormPaths.add(c.normalizedPath)
+                }
+                val safExtra = filesystemSource.discoverSelectedLocations(
+                    localFolderPaths = emptyList(),
+                    safTreeUris = persistedSafTreeUrisForFullScan,
+                    alreadyCoveredNormalizedPaths = coveredNormPaths,
+                    onDiscoveredProgress = { added, label ->
+                        val totalNow = msBatch.candidates.size + compFs.size + added
+                        progress = progress.copy(discoveredCount = totalNow, currentDetail = label)
+                        onHybridProgress?.invoke(progress)
+                        onLegacyProgress?.invoke(totalNow, label)
+                    }
+                )
+                compFs + safExtra
+            } else {
+                compFs
+            }
         }
 
         val allCandidates = ArrayList<DiscoveredAudioCandidate>(msBatch.candidates.size + fsCandidates.size)
@@ -294,6 +314,128 @@ class HybridLibraryScanner(
             filesystemCandidates = fsCandidates.size,
             permissionMissing = false,
             albumIdHintsByUri = albumIdHints
+        )
+    }
+
+    suspend fun importDocumentUris(
+        documentUris: List<String>,
+        onHybridProgress: ((HybridScanProgress) -> Unit)? = null
+    ): DiscoveryIndexResult = withContext(Dispatchers.IO) {
+        val startMs = System.currentTimeMillis()
+        val picked = filesystemSource.buildCandidatesFromDocumentUris(documentUris)
+        val dbEntries = trackDao.getTrackIndexEntries()
+        val existingByUri = HashMap<String, TrackIndexEntry>(dbEntries.size * 2)
+        val existingByNormPath = HashMap<String, TrackIndexEntry>(dbEntries.size * 2)
+        val existingByMediaStoreId = HashMap<Long, TrackIndexEntry>(dbEntries.size * 2)
+        val existingHashes = HashSet<String>(dbEntries.size * 2)
+        val existingMeaningfulMetaSigs = HashSet<String>(dbEntries.size * 2)
+
+        for (entry in dbEntries) {
+            if (entry.uri.startsWith("demo://")) continue
+            existingByUri[entry.uri] = entry
+            existingHashes.add(entry.signatureHash)
+            entry.mediaStoreId?.let { existingByMediaStoreId[it] = entry }
+            val normFile = ScanPathNormalizer.normalizePathFast(entry.filePath)
+            if (normFile.isNotEmpty()) existingByNormPath[normFile] = entry
+            if (entry.metadataStatus == Track.METADATA_EXTRACTED &&
+                ScanPathNormalizer.isMeaningfulMetadataForDedup(entry.title, entry.artist, entry.album, entry.durationMs)
+            ) {
+                existingMeaningfulMetaSigs.add(
+                    ScanPathNormalizer.buildMetadataSignature(entry.title, entry.artist, entry.album, entry.durationMs)
+                )
+            }
+        }
+
+        val inserts = ArrayList<Track>()
+        var dupCount = 0
+        var existingCount = 0
+        for (cand in picked) {
+            currentCoroutineContext().ensureActive()
+            val already = existingByUri[cand.uri]
+                ?: cand.normalizedPath.takeIf { it.isNotEmpty() }?.let { existingByNormPath[it] }
+            if (already != null) {
+                existingCount++
+                continue
+            }
+            if (!existingHashes.add(cand.signatureHash)) {
+                dupCount++
+                continue
+            }
+            val formatType = AudioFormatType.fromFileName(cand.filePath.ifBlank { cand.displayName })
+            val estSampleRate = when (formatType) {
+                AudioFormatType.DSF, AudioFormatType.DFF -> 2822400
+                AudioFormatType.FLAC, AudioFormatType.WAV, AudioFormatType.AIFF, AudioFormatType.ALAC -> 48000
+                else -> 44100
+            }
+            val estBitDepth = formatType.defaultBitDepth
+            val estHiRes = estBitDepth >= 24 || formatType == AudioFormatType.DSF || formatType == AudioFormatType.DFF
+            inserts.add(
+                Track(
+                    uri = cand.uri,
+                    filePath = cand.filePath.ifBlank { cand.uri },
+                    title = cand.title,
+                    artist = cand.artist,
+                    album = cand.album,
+                    albumArtist = cand.albumArtist,
+                    durationMs = 1000L,
+                    sampleRate = estSampleRate,
+                    bitDepth = estBitDepth,
+                    channels = 2,
+                    bitrateKbps = if (formatType == AudioFormatType.DSF || formatType == AudioFormatType.DFF) 5644 else if (estHiRes) 4608 else 1411,
+                    format = formatType.displayName,
+                    fileSizeBytes = cand.sizeBytes,
+                    signatureHash = cand.signatureHash,
+                    dynamicRangeScore = null,
+                    dynamicRangeSource = com.example.data.model.DynamicRangeSource.UNAVAILABLE.name,
+                    dynamicRangeStatus = Track.DR_PENDING,
+                    artworkDrawable = null,
+                    artworkUri = null,
+                    isHiRes = estHiRes,
+                    trackNumber = cand.trackNumber,
+                    discNumber = cand.discNumber,
+                    year = cand.year,
+                    genre = cand.genre,
+                    lyricsRaw = null,
+                    composer = cand.composer,
+                    mediaStoreId = null,
+                    lastModifiedMs = cand.lastModifiedMs,
+                    metadataStatus = Track.METADATA_PENDING,
+                    artworkStatus = Track.ARTWORK_PENDING
+                )
+            )
+        }
+        val idxStart = System.currentTimeMillis()
+        if (inserts.isNotEmpty()) {
+            trackDao.upsertTracksChunked(inserts = inserts, updates = emptyList(), chunkSize = 400)
+        }
+        val idxMs = System.currentTimeMillis() - idxStart
+        onHybridProgress?.invoke(
+            HybridScanProgress(
+                isScanning = false,
+                isBackgroundEnriching = true,
+                activeStage = ScanStage.METADATA,
+                discoveryStatus = StageStatus.DONE,
+                discoveredCount = picked.size,
+                indexingStatus = StageStatus.DONE,
+                indexedCount = inserts.size,
+                indexingTotal = inserts.size,
+                currentDetail = "Imported ${inserts.size} audio file(s)"
+            )
+        )
+        DiscoveryIndexResult(
+            discoveredCount = picked.size,
+            newAdded = inserts.size,
+            updatedCount = 0,
+            alreadyIndexedSkipped = existingCount,
+            duplicatesSkipped = dupCount,
+            ghostFilesPruned = 0,
+            discoveryMs = idxStart - startMs,
+            indexingMs = idxMs,
+            usedIncrementalFastPath = false,
+            mediaStoreCandidates = 0,
+            filesystemCandidates = picked.size,
+            permissionMissing = false,
+            albumIdHintsByUri = emptyMap()
         )
     }
 
@@ -454,11 +596,12 @@ class HybridLibraryScanner(
             existingHashes.add(cand.signatureHash)
             val formatType = AudioFormatType.fromFileName(cand.filePath.ifBlank { cand.displayName })
             val estSampleRate = when (formatType) {
+                AudioFormatType.DSF, AudioFormatType.DFF -> 2822400
                 AudioFormatType.FLAC, AudioFormatType.WAV, AudioFormatType.AIFF, AudioFormatType.ALAC -> 48000
                 else -> 44100
             }
             val estBitDepth = formatType.defaultBitDepth
-            val estHiRes = estBitDepth >= 24
+            val estHiRes = estBitDepth >= 24 || formatType == AudioFormatType.DSF || formatType == AudioFormatType.DFF
 
             inserts.add(
                 Track(

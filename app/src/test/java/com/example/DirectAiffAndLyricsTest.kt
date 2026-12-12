@@ -192,11 +192,33 @@ class DirectAiffAndLyricsTest {
         }
         composeTestRule.waitForIdle()
         composeTestRule.onNodeWithTag("dedicated_fullscreen_lyrics_screen").assertIsDisplayed()
-        composeTestRule.onNodeWithTag("lyrics_timestamp_1", useUnmergedTree = true).assertIsDisplayed()
-        composeTestRule.onNodeWithText("1:05").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("lyrics_timestamp_1", useUnmergedTree = true).assertDoesNotExist()
+        composeTestRule.onNodeWithText("1:05").assertDoesNotExist()
         composeTestRule.onNodeWithTag("lyrics_line_1").performClick()
         composeTestRule.waitForIdle()
         assertEquals(65_000L, seekTarget)
+
+        val parsed = Track(
+            id = 2L,
+            uri = "content://track/2",
+            filePath = "/music/lyrics_test.flac",
+            title = "Track Two",
+            artist = "Artist",
+            album = "Album",
+            durationMs = 200_000L,
+            sampleRate = 48000,
+            bitDepth = 24,
+            bitrateKbps = 2400,
+            format = "FLAC",
+            fileSizeBytes = 10_000_000L,
+            signatureHash = "h2",
+            lyricsRaw = "[ 00:05.250 ] Intro line\n[01:12.50]Chorus rises"
+        ).parseLyrics()
+        assertEquals(2, parsed.size)
+        assertEquals(5_250L, parsed[0].timeMs)
+        assertEquals("Intro line", parsed[0].text)
+        assertEquals(72_500L, parsed[1].timeMs)
+        assertEquals("Chorus rises", parsed[1].text)
     }
 
     private fun buildIffFile(

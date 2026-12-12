@@ -751,14 +751,11 @@ fun UsbAudioSheet(
                         )
                         HorizontalDivider(color = palette.glassBorder)
                         UsbInfoRow(
-                            label = "USB Device / Chipset",
+                            label = "USB Device",
                             value = buildString {
                                 append(genericDiagnostics.deviceName)
                                 if (genericDiagnostics.vidPidFormatted != "—") {
                                     append(" (${genericDiagnostics.vidPidFormatted})")
-                                }
-                                if (genericDiagnostics.isKtMicroChipDetected) {
-                                    append(" • KT02H20 Quirk Active")
                                 }
                             }
                         )

@@ -210,6 +210,13 @@ object ArtworkExtractor {
                 magicStr == "FORM" || lowerName.endsWith(".aiff") || lowerName.endsWith(".aif") || lowerName.endsWith(".aifc") -> {
                     parseAiffId3ApicFromChannel(channel, length)
                 }
+                magicStr == "DSD " || lowerName.endsWith(".dsf") -> {
+                    parseDsfId3ApicFromChannel(channel, length)
+                }
+                (magicStr == "FRM8" && read >= 12 && String(magicBytes, 8, 4, Charsets.ISO_8859_1) == "DSD ") ||
+                    lowerName.endsWith(".dff") -> {
+                    parseDffId3ApicFromChannel(channel, length)
+                }
                 else -> {
                     val buf = readChannelUpTo(channel, minOf(length, MAX_SCAN_HEADER_BYTES.toLong()).toInt())
                     parseContainerHeaderBytes(buf)
@@ -247,6 +254,11 @@ object ArtworkExtractor {
                     magicStr.startsWith("ID3") || lowerName.endsWith(".mp3") -> parseId3v2Apic(raf)
                     magicStr == "FORM" || lowerName.endsWith(".aiff") || lowerName.endsWith(".aif") || lowerName.endsWith(".aifc") ->
                         parseAiffId3ApicFromChannel(raf.channel, raf.length())
+                    magicStr == "DSD " || lowerName.endsWith(".dsf") ->
+                        parseDsfId3ApicFromChannel(raf.channel, raf.length())
+                    (magicStr == "FRM8" && magicRead >= 12 && String(magic, 8, 4, Charsets.ISO_8859_1) == "DSD ") ||
+                        lowerName.endsWith(".dff") ->
+                        parseDffId3ApicFromChannel(raf.channel, raf.length())
                     magicStr == "OggS" || lowerName.endsWith(".ogg") || lowerName.endsWith(".opus") -> {
                         val header = ByteArray(minOf(file.length(), MAX_SCAN_HEADER_BYTES.toLong()).toInt())
                         raf.readFully(header)
@@ -341,6 +353,78 @@ object ArtworkExtractor {
             val next = chunkStart + (chunkLen + (chunkLen and 1L))
             if (next <= pos || next > Int.MAX_VALUE.toLong()) break
             pos = next.toInt()
+        }
+        return null
+    }
+
+    private fun parseDsfId3ApicFromChannel(channel: java.nio.channels.FileChannel, fileLength: Long): ByteArray? {
+        if (fileLength < 28L) return null
+        channel.position(0L)
+        val hdr = ByteBuffer.allocate(28).order(ByteOrder.LITTLE_ENDIAN)
+        var r = 0
+        while (r < 28) {
+            val n = channel.read(hdr)
+            if (n <= 0) return null
+            r += n
+        }
+        hdr.flip()
+        val id = ByteArray(4)
+        hdr.get(id)
+        if (String(id, Charsets.ISO_8859_1) != "DSD ") return null
+        hdr.long // chunkSize (28)
+        hdr.long // totalFileSize
+        val metadataOffset = hdr.long
+        if (metadataOffset <= 28L || metadataOffset + 10L > fileLength) return null
+        val avail = minOf(fileLength - metadataOffset, MAX_ARTWORK_BYTES.toLong()).toInt()
+        channel.position(metadataOffset)
+        val id3Bytes = readChannelUpTo(channel, avail)
+        return parseId3v2FromBuffer(id3Bytes)
+    }
+
+    private fun parseDffId3ApicFromChannel(channel: java.nio.channels.FileChannel, fileLength: Long): ByteArray? {
+        if (fileLength < 16L) return null
+        channel.position(0L)
+        val hdr = ByteBuffer.allocate(16).order(ByteOrder.BIG_ENDIAN)
+        var r = 0
+        while (r < 16) {
+            val n = channel.read(hdr)
+            if (n <= 0) return null
+            r += n
+        }
+        hdr.flip()
+        val formId = ByteArray(4)
+        hdr.get(formId)
+        if (String(formId, Charsets.ISO_8859_1) != "FRM8") return null
+        hdr.long // formDataSize
+        val formType = ByteArray(4)
+        hdr.get(formType)
+        if (String(formType, Charsets.ISO_8859_1) != "DSD ") return null
+
+        var pos = 16L
+        val chunkHdr = ByteBuffer.allocate(12).order(ByteOrder.BIG_ENDIAN)
+        while (pos + 12L <= fileLength) {
+            channel.position(pos)
+            chunkHdr.clear()
+            var cr = 0
+            while (cr < 12) {
+                val n = channel.read(chunkHdr)
+                if (n <= 0) return null
+                cr += n
+            }
+            chunkHdr.flip()
+            val cIdBytes = ByteArray(4)
+            chunkHdr.get(cIdBytes)
+            val chunkId = String(cIdBytes, Charsets.ISO_8859_1)
+            val chunkLen = chunkHdr.long
+            val chunkStart = pos + 12L
+            if (chunkLen < 0L || chunkStart + chunkLen > fileLength) break
+            if (chunkId.equals("ID3 ", ignoreCase = true) && chunkLen in 10L..MAX_ARTWORK_BYTES.toLong()) {
+                channel.position(chunkStart)
+                val id3Bytes = readChannelUpTo(channel, chunkLen.toInt())
+                return parseId3v2FromBuffer(id3Bytes)
+            }
+            val padded = chunkLen + (chunkLen and 1L)
+            pos = chunkStart + padded
         }
         return null
     }

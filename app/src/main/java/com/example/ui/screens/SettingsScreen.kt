@@ -94,6 +94,7 @@ import com.example.audio.engine.AppThemeMode
 import com.example.audio.engine.AudioEngineDiagnostics
 import com.example.audio.engine.AudioRoutingPreference
 import com.example.audio.engine.AudiophileSettings
+import com.example.audio.engine.DsdPlaybackMode
 import com.example.audio.engine.LatencyProfile
 import com.example.audio.engine.OutputEngineType
 import com.example.audio.engine.PlaybackStatusPresentation
@@ -146,6 +147,7 @@ fun SettingsScreen(
     onToggleMmapExclusive: (Boolean) -> Unit,
     onToggleBypassDsp: (Boolean) -> Unit,
     onToggleGapless: (Boolean) -> Unit,
+    onDsdPlaybackModeChange: (DsdPlaybackMode) -> Unit = {},
     onLatencyProfileChange: (LatencyProfile) -> Unit,
     adaptiveDmaPlanSummary: String = "",
     onToggleAdaptiveDmaBuffer: (Boolean) -> Unit = {},
@@ -707,7 +709,6 @@ fun SettingsScreen(
                 genericDriverDiagnostics.status == GenericDriverConnectionStatus.PERMISSION_REQUIRED ||
                     genericDriverDiagnostics.status == GenericDriverConnectionStatus.PERMISSION_DENIED -> "PERMISSION"
                 genericDriverDiagnostics.status == GenericDriverConnectionStatus.OPEN_ERROR -> "USB ERROR"
-                genericDriverDiagnostics.isKtMicroChipDetected -> "KT02H20 • UAC"
                 genericDriverDiagnostics.isUsbDacAttached -> genericDriverDiagnostics.uacVersionLabel
                 else -> "LIBUSB 32/384K"
             }
@@ -715,7 +716,7 @@ fun SettingsScreen(
                 isGenericSelected && genericDriverDiagnostics.isUsbDacAttached ->
                     "5. ${genericDriverDiagnostics.deviceName} (${genericDriverDiagnostics.vidPidFormatted}) — ${genericDriverDiagnostics.statusMessage}"
                 else ->
-                    "5. Userspace libusb UAC1/UAC2/UAC3 driver up to 32-bit / 384 kHz. Completely bypasses Android AudioMixer (ideal when phone lacks native USB bit-perfect or uses KT02H20)."
+                    "5. Userspace libusb UAC1/UAC2/UAC3 driver up to 32-bit / 384 kHz. Completely bypasses Android AudioMixer for direct bit-perfect USB DAC output."
             }
             OutputEngineOption(
                 title = "Generic Driver (libusb Bit-Perfect)",
@@ -763,22 +764,6 @@ fun SettingsScreen(
                                 fontFamily = PlusJakartaSans,
                                 modifier = Modifier.weight(1f)
                             )
-                            if (genericDriverDiagnostics.isKtMicroChipDetected) {
-                                Box(
-                                    modifier = Modifier
-                                        .clip(RoundedCornerShape(100.dp))
-                                        .background(palette.electricCyan.copy(alpha = 0.18f))
-                                        .padding(horizontal = 8.dp, vertical = 2.dp)
-                                ) {
-                                    Text(
-                                        text = "KT02H20 Quirk",
-                                        color = palette.electricCyan,
-                                        fontSize = 9.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        fontFamily = PlusJakartaSans
-                                    )
-                                }
-                            }
                         }
 
                         Text(
@@ -1234,6 +1219,58 @@ fun SettingsScreen(
                 onCheckedChange = onToggleBypassVolume,
                 testTag = "toggle_bypass_volume"
             )
+        }
+
+        // Section: Native DSD Playback Engine (.dsf / .dff)
+        SettingsSection(title = "DSD PLAYBACK ENGINE (DSF / DFF)") {
+            DsdPlaybackMode.entries.forEachIndexed { idx, mode ->
+                if (idx > 0) HorizontalDivider(color = palette.glassBorder)
+                val selected = settings.dsdPlaybackMode == mode
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .minimumInteractiveComponentSize()
+                        .clip(RoundedCornerShape(12.dp))
+                        .clickable { onDsdPlaybackModeChange(mode) }
+                        .background(if (selected) palette.electricCyan.copy(alpha = 0.12f) else Color.Transparent)
+                        .border(1.dp, if (selected) palette.electricCyan.copy(alpha = 0.35f) else Color.Transparent, RoundedCornerShape(12.dp))
+                        .padding(10.dp)
+                        .testTag("dsd_mode_option_${mode.name.lowercase()}"),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Row(
+                        modifier = Modifier.weight(1f),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.HighQuality,
+                            contentDescription = null,
+                            tint = if (selected) palette.electricCyan else palette.textTertiary,
+                            modifier = Modifier.size(20.dp)
+                        )
+                        Column {
+                            Text(
+                                text = mode.title,
+                                color = if (selected) palette.electricCyan else palette.textPrimary,
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                fontFamily = PlusJakartaSans
+                            )
+                            Text(
+                                text = mode.subtitle,
+                                color = palette.textSecondary,
+                                fontSize = 11.sp,
+                                fontFamily = PlusJakartaSans
+                            )
+                        }
+                    }
+                    if (selected) {
+                        Icon(Icons.Default.Check, contentDescription = "Selected", tint = palette.electricCyan, modifier = Modifier.size(18.dp))
+                    }
+                }
+            }
         }
 
         // Section: Device Audio Capabilities & Output Configuration Inspector

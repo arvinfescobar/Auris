@@ -5,10 +5,13 @@ import android.media.AudioDeviceInfo
 import android.media.AudioManager
 import android.media.AudioTrack
 import android.os.Build
+import com.example.audio.engine.DsdPlaybackMode
 import com.example.audio.engine.LatencyProfile
 import com.example.audio.engine.OutputEngineType
 import com.example.audio.engine.TransferEngineMode
 import com.example.audio.nativeengine.NativeAAudioEngine
+import com.example.audio.nativeengine.NativeDecodeEngine
+import com.example.audio.nativeengine.NativeUsbDacEngine
 import com.example.data.model.Track
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -229,6 +232,19 @@ class DirectHalManager(private val context: Context) {
         underrunCount++
         _halCapabilities.value = _halCapabilities.value.copy(totalUnderruns = underrunCount)
     }
+
+    data class DsdOutputPlan(
+        val andeDsdMode: Int,
+        val usbStreamMode: Int,
+        val targetSampleRateHz: Int,
+        val targetAndroidEncoding: Int,
+        val isPassthrough: Boolean,
+        val isDop: Boolean,
+        val isNativeDsd: Boolean,
+        val aaudioSilenceMode: Int,
+        val signalLabel: String,
+        val reason: String
+    )
 
     companion object {
         fun isLinearIntegerEncoding(
@@ -730,6 +746,201 @@ class DirectHalManager(private val context: Context) {
                 audioTrackPerformanceModeInt = atPerf,
                 isAdaptiveApplied = true,
                 summary = "Auto ${alignedFrames}f (~${String.format(java.util.Locale.US, "%.1f", latMs)} ms) • $routeLabel • $srKhzLabel$dspNote$xrunNote"
+            )
+        }
+
+        /**
+         * Plans the cleanest, click-free DSD output path for any DSD64–DSD512 track across:
+         *  - USB Generic Driver (libusb UAC1/2/3: Native Raw DSD -> DoP v1.1 -> +6dB Calibrated PCM)
+         *  - Android 14+ Native USB DAC / AAudio / AudioTrack (Native ENCODING_DSD if supported -> DoP -> PCM Decimation)
+         * Automatically falls back to calibrated +6dB 64-tap FIR decimation whenever DSP, EQ, Stems,
+         * speed scaling, software volume attenuation, or hardware capability limits require PCM.
+         */
+        @JvmStatic
+        fun planDsdOutput(
+            dsdSampleRateHz: Int,
+            dsdMultiplier: Int,
+            preferredMode: DsdPlaybackMode,
+            outputEngine: OutputEngineType,
+            isProcessingActive: Boolean,
+            isSoftwareVolumeUnity: Boolean,
+            usbSupportsRawDsd: Boolean,
+            usbRawDsdRatesHz: IntArray,
+            usbPcmRatesHz: IntArray,
+            usbMaxPcmBitDepth: Int,
+            deviceEncodings: IntArray,
+            deviceSampleRatesHz: IntArray,
+            isBluetoothRoute: Boolean,
+            isUsbRoute: Boolean,
+            halNativeRateHz: Int = 48000,
+            apiLevel: Int = Build.VERSION.SDK_INT
+        ): DsdOutputPlan {
+            val safeDsdRate = if (dsdSampleRateHz > 0) dsdSampleRateHz else 2_822_400
+            val mult = if (dsdMultiplier > 0) dsdMultiplier else (safeDsdRate / 44_100).coerceAtLeast(64)
+            val dsdBadge = "DSD$mult"
+            val nativeU32Rate = (safeDsdRate / 32).coerceAtLeast(88_200)
+            val dopCarrierRate = (safeDsdRate / 16).coerceAtLeast(176_400)
+
+            val allPcmRates = (deviceSampleRatesHz.toList() + usbPcmRatesHz.toList())
+                .filter { it > 0 }.distinct().sorted()
+            val canGenericUsb = outputEngine == OutputEngineType.USB_GENERIC_LIBUSB
+            val canNativeDsdAndroid = !isBluetoothRoute &&
+                deviceEncodings.contains(NativeDecodeEngine.ENCODING_DSD) &&
+                (deviceSampleRatesHz.isEmpty() || deviceSampleRatesHz.contains(nativeU32Rate) || deviceSampleRatesHz.contains(safeDsdRate))
+
+            val canGenericRawDsd = canGenericUsb && usbSupportsRawDsd &&
+                (usbRawDsdRatesHz.isEmpty() || usbRawDsdRatesHz.contains(nativeU32Rate) || usbRawDsdRatesHz.contains(safeDsdRate))
+
+            val canDopOnGenericUsb = canGenericUsb &&
+                usbMaxPcmBitDepth >= 24 &&
+                (allPcmRates.isEmpty() || allPcmRates.contains(dopCarrierRate))
+
+            val canDopOnAndroidSink = !isBluetoothRoute && isUsbRoute &&
+                (apiLevel >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) &&
+                (allPcmRates.contains(dopCarrierRate)) &&
+                (deviceEncodings.contains(android.media.AudioFormat.ENCODING_PCM_24BIT_PACKED) ||
+                    deviceEncodings.contains(android.media.AudioFormat.ENCODING_PCM_32BIT) ||
+                    deviceEncodings.isEmpty())
+
+            val canPassthrough = !isProcessingActive && isSoftwareVolumeUnity && !isBluetoothRoute
+
+            fun buildDecimationPlan(why: String): DsdOutputPlan {
+                val targetRates = if (allPcmRates.isNotEmpty()) allPcmRates.toIntArray() else intArrayOf(halNativeRateHz)
+                val idealPcmRate = when {
+                    targetRates.contains(176400) && !isBluetoothRoute -> 176400
+                    targetRates.contains(352800) && isUsbRoute && !isBluetoothRoute && mult >= 128 -> 352800
+                    targetRates.contains(88200) && !isBluetoothRoute -> 88200
+                    targetRates.contains(96000) && !isBluetoothRoute -> 96000
+                    else -> selectBestSampleRateForDevice(
+                        requestedRate = 88200,
+                        deviceRates = targetRates
+                    ).let { if (it > 192000 && !isUsbRoute) 48000 else it }
+                }
+                val enc = when {
+                    isBluetoothRoute -> android.media.AudioFormat.ENCODING_PCM_16BIT
+                    isUsbRoute || usbMaxPcmBitDepth >= 24 -> selectBestOutputEncodingForDevice(
+                        sourceBitDepth = 32,
+                        decodedEncoding = android.media.AudioFormat.ENCODING_PCM_32BIT,
+                        deviceEncodings = deviceEncodings,
+                        isUsbDevice = true,
+                        apiLevel = apiLevel,
+                        preferRawPcm = true
+                    )
+                    else -> selectSourceMatchedEncoding(
+                        sourceBitDepth = 24,
+                        decodedEncoding = android.media.AudioFormat.ENCODING_PCM_32BIT,
+                        apiLevel = apiLevel
+                    )
+                }
+                val khz = if (idealPcmRate % 1000 == 0) "${idealPcmRate / 1000} kHz" else "${idealPcmRate / 1000.0} kHz"
+                return DsdOutputPlan(
+                    andeDsdMode = NativeDecodeEngine.DSD_MODE_PCM_DECIMATION,
+                    usbStreamMode = NativeUsbDacEngine.USB_STREAM_PCM,
+                    targetSampleRateHz = idealPcmRate,
+                    targetAndroidEncoding = enc,
+                    isPassthrough = false,
+                    isDop = false,
+                    isNativeDsd = false,
+                    aaudioSilenceMode = NativeAAudioEngine.DSD_SILENCE_PCM,
+                    signalLabel = "$dsdBadge -> PCM ($khz +6dB)",
+                    reason = why
+                )
+            }
+
+            if (preferredMode == DsdPlaybackMode.PCM_DECIMATION) {
+                return buildDecimationPlan("User selected DSD-to-PCM (+6 dB Calibrated 64-tap FIR)")
+            }
+
+            if (!canPassthrough) {
+                val why = when {
+                    isBluetoothRoute -> "Bluetooth A2DP requires PCM transport ($dsdBadge -> PCM)"
+                    isProcessingActive -> "DSP / EQ / Stems / Speed active — routed to calibrated +6 dB DSD-to-PCM"
+                    else -> "Software volume attenuation active — routed to calibrated +6 dB DSD-to-PCM"
+                }
+                return buildDecimationPlan(why)
+            }
+
+            if (preferredMode == DsdPlaybackMode.NATIVE_DSD || preferredMode == DsdPlaybackMode.AUTO) {
+                if (canGenericRawDsd) {
+                    return DsdOutputPlan(
+                        andeDsdMode = NativeDecodeEngine.DSD_MODE_NATIVE_U32,
+                        usbStreamMode = NativeUsbDacEngine.USB_STREAM_NATIVE_DSD,
+                        targetSampleRateHz = nativeU32Rate,
+                        targetAndroidEncoding = android.media.AudioFormat.ENCODING_PCM_32BIT,
+                        isPassthrough = true,
+                        isDop = false,
+                        isNativeDsd = true,
+                        aaudioSilenceMode = NativeAAudioEngine.DSD_SILENCE_NATIVE,
+                        signalLabel = "Native $dsdBadge (USB Raw)",
+                        reason = "Bit-exact Native DSD ($dsdBadge) via USB TYPE_I_RAW_DATA"
+                    )
+                }
+                if (canNativeDsdAndroid && (preferredMode == DsdPlaybackMode.NATIVE_DSD || !canDopOnAndroidSink)) {
+                    return DsdOutputPlan(
+                        andeDsdMode = NativeDecodeEngine.DSD_MODE_NATIVE_U32,
+                        usbStreamMode = NativeUsbDacEngine.USB_STREAM_NATIVE_DSD,
+                        targetSampleRateHz = nativeU32Rate,
+                        targetAndroidEncoding = NativeDecodeEngine.ENCODING_DSD,
+                        isPassthrough = true,
+                        isDop = false,
+                        isNativeDsd = true,
+                        aaudioSilenceMode = NativeAAudioEngine.DSD_SILENCE_NATIVE,
+                        signalLabel = "Native $dsdBadge (HAL DSD)",
+                        reason = "Hardware ENCODING_DSD ($dsdBadge) endpoint"
+                    )
+                }
+            }
+
+            if (preferredMode == DsdPlaybackMode.DOP || preferredMode == DsdPlaybackMode.AUTO) {
+                if (canDopOnGenericUsb) {
+                    val use24Packed = usbMaxPcmBitDepth == 24 && !deviceEncodings.contains(android.media.AudioFormat.ENCODING_PCM_32BIT)
+                    val andeDop = if (use24Packed) NativeDecodeEngine.DSD_MODE_DOP_24 else NativeDecodeEngine.DSD_MODE_DOP_32
+                    val enc = if (use24Packed && apiLevel >= Build.VERSION_CODES.S) {
+                        android.media.AudioFormat.ENCODING_PCM_24BIT_PACKED
+                    } else {
+                        android.media.AudioFormat.ENCODING_PCM_32BIT
+                    }
+                    return DsdOutputPlan(
+                        andeDsdMode = andeDop,
+                        usbStreamMode = NativeUsbDacEngine.USB_STREAM_DOP,
+                        targetSampleRateHz = dopCarrierRate,
+                        targetAndroidEncoding = enc,
+                        isPassthrough = true,
+                        isDop = true,
+                        isNativeDsd = false,
+                        aaudioSilenceMode = NativeAAudioEngine.DSD_SILENCE_DOP,
+                        signalLabel = "DoP $dsdBadge (${dopCarrierRate / 1000.0}kHz)",
+                        reason = "DoP v1.1 ($dsdBadge) over bit-perfect libusb PCM carrier"
+                    )
+                }
+                if (canDopOnAndroidSink) {
+                    val use32 = apiLevel >= Build.VERSION_CODES.S &&
+                        (deviceEncodings.contains(android.media.AudioFormat.ENCODING_PCM_32BIT) || deviceEncodings.isEmpty())
+                    val andeDop = if (use32) NativeDecodeEngine.DSD_MODE_DOP_32 else NativeDecodeEngine.DSD_MODE_DOP_24
+                    val enc = if (use32) android.media.AudioFormat.ENCODING_PCM_32BIT else android.media.AudioFormat.ENCODING_PCM_24BIT_PACKED
+                    return DsdOutputPlan(
+                        andeDsdMode = andeDop,
+                        usbStreamMode = NativeUsbDacEngine.USB_STREAM_DOP,
+                        targetSampleRateHz = dopCarrierRate,
+                        targetAndroidEncoding = enc,
+                        isPassthrough = true,
+                        isDop = true,
+                        isNativeDsd = false,
+                        aaudioSilenceMode = NativeAAudioEngine.DSD_SILENCE_DOP,
+                        signalLabel = "DoP $dsdBadge (USB HAL)",
+                        reason = "DoP v1.1 ($dsdBadge) over Android 14+ Bit-Perfect USB sink"
+                    )
+                }
+            }
+
+            return buildDecimationPlan(
+                if (preferredMode == DsdPlaybackMode.NATIVE_DSD) {
+                    "Connected output does not expose raw DSD endpoint — safe fallback to calibrated +6 dB PCM"
+                } else if (preferredMode == DsdPlaybackMode.DOP) {
+                    "Connected output lacks ${dopCarrierRate / 1000} kHz 24/32-bit bit-perfect carrier — safe fallback to calibrated +6 dB PCM"
+                } else {
+                    "Calibrated +6 dB 64-tap DSD-to-PCM decimation for active sink"
+                }
             )
         }
     }

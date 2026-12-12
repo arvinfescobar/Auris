@@ -87,12 +87,18 @@ class MediaStoreDiscoverySource(private val context: Context) {
             }
         }
 
-        return queryAllAudioCursor(
+        val fullBatch = queryAllAudioCursor(
             currentVersion = currentVersion,
             selection = null,
             selectionArgs = null,
             onDiscoveredProgress = onDiscoveredProgress
         )
+        val nonStdFiles = queryMediaStoreFilesForNonStandardAudio(
+            folderPathsFilter = null,
+            alreadyCoveredUris = fullBatch.aliveContentUris,
+            alreadyCoveredNormPaths = fullBatch.candidates.mapNotNull { it.normalizedPath.ifBlank { null } }.toSet()
+        )
+        return mergeDiscoveryBatches(fullBatch, nonStdFiles, usedIncremental = false)
     }
 
     /**
@@ -127,12 +133,24 @@ class MediaStoreDiscoverySource(private val context: Context) {
             onDiscoveredProgress = null
         )
 
-        val scopedCandidates = sqlMatchedBatch.candidates.filter { candidate ->
+        val scopedAudioCandidates = sqlMatchedBatch.candidates.filter { candidate ->
             val p = candidate.normalizedPath
             if (p.isBlank()) return@filter false
             cleanFolders.any { folder ->
                 p == folder || p.startsWith("$folder/")
             }
+        }
+        val coveredUris = scopedAudioCandidates.map { it.uri }.toSet()
+        val coveredPaths = scopedAudioCandidates.mapNotNull { it.normalizedPath.ifBlank { null } }.toSet()
+        val scopedNonStd = queryMediaStoreFilesForNonStandardAudio(
+            folderPathsFilter = cleanFolders,
+            alreadyCoveredUris = coveredUris,
+            alreadyCoveredNormPaths = coveredPaths
+        )
+
+        val scopedCandidates = ArrayList<DiscoveredAudioCandidate>(scopedAudioCandidates.size + scopedNonStd.candidates.size).apply {
+            addAll(scopedAudioCandidates)
+            addAll(scopedNonStd.candidates)
         }
         scopedCandidates.forEachIndexed { idx, c ->
             if (idx % 64 == 0 || idx == scopedCandidates.lastIndex) {
@@ -148,7 +166,7 @@ class MediaStoreDiscoverySource(private val context: Context) {
             aliveContentUris = scopedUris,
             usedIncrementalDelta = false,
             currentVersion = sqlMatchedBatch.currentVersion,
-            highestGenerationSeen = sqlMatchedBatch.highestGenerationSeen
+            highestGenerationSeen = maxOf(sqlMatchedBatch.highestGenerationSeen, scopedNonStd.highestGenerationSeen)
         )
     }
 
@@ -187,14 +205,222 @@ class MediaStoreDiscoverySource(private val context: Context) {
             onDiscoveredProgress = onDiscoveredProgress
         )
 
-        val highestGen = maxOf(sinceGeneration, deltaBatch.highestGenerationSeen)
+        // 3. Always include MediaStore.Files check for .dsf / .dff / .aiff / .alac (MediaProvider omits DSD from Audio.Media)
+        val nonStdBatch = queryMediaStoreFilesForNonStandardAudio(
+            folderPathsFilter = null,
+            alreadyCoveredUris = aliveUris,
+            alreadyCoveredNormPaths = emptySet()
+        )
+        aliveUris.addAll(nonStdBatch.aliveContentUris)
+        val mergedCandidates = ArrayList<DiscoveredAudioCandidate>(deltaBatch.candidates.size + nonStdBatch.candidates.size).apply {
+            addAll(deltaBatch.candidates)
+            addAll(nonStdBatch.candidates)
+        }
+
+        val highestGen = maxOf(sinceGeneration, deltaBatch.highestGenerationSeen, nonStdBatch.highestGenerationSeen)
         return MediaStoreDiscoveryBatch(
-            candidates = deltaBatch.candidates,
+            candidates = mergedCandidates,
             aliveMediaStoreIds = aliveIds,
             aliveContentUris = aliveUris,
             usedIncrementalDelta = true,
             currentVersion = currentVersion,
             highestGenerationSeen = highestGen
+        )
+    }
+
+    /**
+     * Queries MediaStore.Files.getContentUri("external") for audiophile containers like DSD (.dsf / .dff)
+     * that Android's MediaProvider typically indexes as generic Files rather than MediaStore.Audio.
+     */
+    private suspend fun queryMediaStoreFilesForNonStandardAudio(
+        folderPathsFilter: List<String>?,
+        alreadyCoveredUris: Set<String>,
+        alreadyCoveredNormPaths: Set<String>
+    ): MediaStoreDiscoveryBatch {
+        val filesUri: Uri = try {
+            MediaStore.Files.getContentUri("external")
+        } catch (_: Throwable) {
+            return MediaStoreDiscoveryBatch(
+                candidates = emptyList(),
+                aliveMediaStoreIds = emptySet(),
+                aliveContentUris = emptySet(),
+                usedIncrementalDelta = false,
+                currentVersion = null,
+                highestGenerationSeen = 0L
+            )
+        }
+
+        val candidates = ArrayList<DiscoveredAudioCandidate>(64)
+        val aliveUris = HashSet<String>(64)
+        val seenNorm = HashSet<String>(alreadyCoveredNormPaths)
+        var highestGen = 0L
+
+        val projection = buildList {
+            add(MediaStore.Files.FileColumns._ID)
+            add(MediaStore.MediaColumns.DISPLAY_NAME)
+            add(MediaStore.MediaColumns.TITLE)
+            add(MediaStore.MediaColumns.SIZE)
+            add(MediaStore.MediaColumns.DATE_MODIFIED)
+            add(MediaStore.MediaColumns.MIME_TYPE)
+            add(MediaStore.MediaColumns.DATA)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                add(MediaStore.MediaColumns.RELATIVE_PATH)
+                add(MediaStore.MediaColumns.IS_PENDING)
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                add(MediaStore.MediaColumns.GENERATION_MODIFIED)
+                add(MediaStore.MediaColumns.IS_TRASHED)
+            }
+        }.toTypedArray()
+
+        val extSelection = "(${MediaStore.MediaColumns.DATA} LIKE '%.dsf' OR " +
+            "${MediaStore.MediaColumns.DATA} LIKE '%.dff' OR " +
+            "${MediaStore.MediaColumns.DISPLAY_NAME} LIKE '%.dsf' OR " +
+            "${MediaStore.MediaColumns.DISPLAY_NAME} LIKE '%.dff' OR " +
+            "${MediaStore.MediaColumns.DATA} LIKE '%.aiff' OR " +
+            "${MediaStore.MediaColumns.DATA} LIKE '%.aif' OR " +
+            "${MediaStore.MediaColumns.DATA} LIKE '%.aifc' OR " +
+            "${MediaStore.MediaColumns.DATA} LIKE '%.alac')"
+
+        val cursor: Cursor? = try {
+            contentResolver.query(filesUri, projection, extSelection, null, null)
+        } catch (_: Throwable) {
+            null
+        }
+
+        cursor?.use { c ->
+            val idCol = c.getColumnIndex(MediaStore.Files.FileColumns._ID)
+            val nameCol = c.getColumnIndex(MediaStore.MediaColumns.DISPLAY_NAME)
+            val titleCol = c.getColumnIndex(MediaStore.MediaColumns.TITLE)
+            val sizeCol = c.getColumnIndex(MediaStore.MediaColumns.SIZE)
+            val modCol = c.getColumnIndex(MediaStore.MediaColumns.DATE_MODIFIED)
+            val mimeCol = c.getColumnIndex(MediaStore.MediaColumns.MIME_TYPE)
+            val dataCol = c.getColumnIndex(MediaStore.MediaColumns.DATA)
+            val relPathCol = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) c.getColumnIndex(MediaStore.MediaColumns.RELATIVE_PATH) else -1
+            val pendingCol = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) c.getColumnIndex(MediaStore.MediaColumns.IS_PENDING) else -1
+            val trashedCol = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) c.getColumnIndex(MediaStore.MediaColumns.IS_TRASHED) else -1
+            val genCol = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) c.getColumnIndex(MediaStore.MediaColumns.GENERATION_MODIFIED) else -1
+
+            while (c.moveToNext()) {
+                currentCoroutineContext().ensureActive()
+                if (pendingCol >= 0 && c.getInt(pendingCol) != 0) continue
+                if (trashedCol >= 0 && c.getInt(trashedCol) != 0) continue
+
+                val fileId = if (idCol >= 0) c.getLong(idCol) else continue
+                if (fileId <= 0L) continue
+                val contentUri = "$filesUri/$fileId"
+
+                val rawPath = if (dataCol >= 0) c.getString(dataCol) ?: "" else ""
+                val displayName = (if (nameCol >= 0) c.getString(nameCol) else null)
+                    ?.takeIf { it.isNotBlank() }
+                    ?: rawPath.substringAfterLast('/').takeIf { it.isNotBlank() }
+                    ?: "track_$fileId"
+                val mimeType = if (mimeCol >= 0) c.getString(mimeCol) else null
+                val relPath = if (relPathCol >= 0) c.getString(relPathCol) ?: "" else ""
+                val effectivePath = when {
+                    rawPath.isNotBlank() -> rawPath
+                    relPath.isNotBlank() -> "/storage/emulated/0/${relPath.trimEnd('/')}/$displayName"
+                    else -> ""
+                }
+
+                val ext = displayName.substringAfterLast('.', "").lowercase()
+                if (ext !in setOf("dsf", "dff", "aiff", "aif", "aifc", "alac") &&
+                    !ScanPathNormalizer.isSupportedAudioCandidate(effectivePath.ifBlank { displayName }, mimeType)
+                ) {
+                    continue
+                }
+                if (ext !in setOf("dsf", "dff", "aiff", "aif", "aifc", "alac")) {
+                    continue
+                }
+
+                val normPath = ScanPathNormalizer.normalizePathFast(effectivePath)
+                if (folderPathsFilter != null) {
+                    if (normPath.isBlank()) continue
+                    val inScope = folderPathsFilter.any { f -> normPath == f || normPath.startsWith("$f/") }
+                    if (!inScope) continue
+                }
+
+                aliveUris.add(contentUri)
+                if (alreadyCoveredUris.contains(contentUri)) continue
+                if (normPath.isNotEmpty() && !seenNorm.add(normPath)) continue
+
+                val sizeBytes = if (sizeCol >= 0) c.getLong(sizeCol).coerceAtLeast(0L) else 0L
+                val dateModSec = if (modCol >= 0) c.getLong(modCol).coerceAtLeast(0L) else 0L
+                val lastModMs = if (dateModSec > 10_000_000_000L) dateModSec else dateModSec * 1000L
+                val gen = if (genCol >= 0) c.getLong(genCol) else 0L
+                if (gen > highestGen) highestGen = gen
+
+                val rawTitle = if (titleCol >= 0) c.getString(titleCol)?.trim() else null
+                val title = rawTitle?.takeIf { it.isNotBlank() && !it.equals(displayName, ignoreCase = true) }
+                    ?: displayName.substringBeforeLast('.').ifBlank { displayName }
+                val parentFolder = effectivePath.substringBeforeLast('/', "").substringAfterLast('/', "")
+                val sigHash = ScanPathNormalizer.buildCandidateSignatureHash(
+                    normalizedPath = normPath.ifBlank { contentUri },
+                    mediaStoreId = null,
+                    sizeBytes = sizeBytes,
+                    lastModifiedMs = lastModMs
+                )
+
+                candidates.add(
+                    DiscoveredAudioCandidate(
+                        uri = contentUri,
+                        filePath = effectivePath,
+                        displayName = displayName,
+                        mediaStoreId = null,
+                        albumId = null,
+                        sizeBytes = sizeBytes,
+                        lastModifiedMs = lastModMs,
+                        generationModified = if (gen > 0L) gen else null,
+                        mimeType = mimeType,
+                        title = title,
+                        artist = parentFolder.takeIf { it.isNotBlank() } ?: "Unknown Artist",
+                        album = parentFolder.takeIf { it.isNotBlank() } ?: "Unknown Album",
+                        albumArtist = null,
+                        composer = null,
+                        genre = null,
+                        trackNumber = 1,
+                        discNumber = 1,
+                        year = null,
+                        durationMs = 0L,
+                        isFromMediaStore = true,
+                        normalizedPath = normPath,
+                        signatureHash = sigHash
+                    )
+                )
+            }
+        }
+
+        return MediaStoreDiscoveryBatch(
+            candidates = candidates,
+            aliveMediaStoreIds = emptySet(),
+            aliveContentUris = aliveUris,
+            usedIncrementalDelta = false,
+            currentVersion = null,
+            highestGenerationSeen = highestGen
+        )
+    }
+
+    private fun mergeDiscoveryBatches(
+        primary: MediaStoreDiscoveryBatch,
+        secondary: MediaStoreDiscoveryBatch,
+        usedIncremental: Boolean
+    ): MediaStoreDiscoveryBatch {
+        if (secondary.candidates.isEmpty() && secondary.aliveContentUris.isEmpty()) return primary
+        val mergedCandidates = ArrayList<DiscoveredAudioCandidate>(primary.candidates.size + secondary.candidates.size).apply {
+            addAll(primary.candidates)
+            addAll(secondary.candidates)
+        }
+        val mergedUris = HashSet<String>(primary.aliveContentUris.size + secondary.aliveContentUris.size).apply {
+            addAll(primary.aliveContentUris)
+            addAll(secondary.aliveContentUris)
+        }
+        return MediaStoreDiscoveryBatch(
+            candidates = mergedCandidates,
+            aliveMediaStoreIds = primary.aliveMediaStoreIds,
+            aliveContentUris = mergedUris,
+            usedIncrementalDelta = usedIncremental,
+            currentVersion = primary.currentVersion,
+            highestGenerationSeen = maxOf(primary.highestGenerationSeen, secondary.highestGenerationSeen)
         )
     }
 

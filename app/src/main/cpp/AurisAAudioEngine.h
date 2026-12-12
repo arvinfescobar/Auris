@@ -73,7 +73,9 @@ public:
         int32_t preferredDeviceId,
         bool allowHiResIntFormats = true,
         bool isRawPcmEnabled = true,
-        int32_t halNativeRate = 48000
+        int32_t halNativeRate = 48000,
+        bool bypassProcessing = false,
+        int32_t dsdSilenceMode = 0
     );
 
     bool start();
@@ -186,6 +188,9 @@ private:
     std::atomic<int32_t> recoveryEvents_{0};
     std::atomic<int32_t> fadeTotalFrames_{0};
     std::atomic<int32_t> fadeRemainingFrames_{0};
+    std::atomic<bool> bypassProcessing_{false};
+    std::atomic<int32_t> dsdSilenceMode_{0}; // 0 = PCM 0x00, 1 = Native DSD 0x69, 2 = DoP 0x05/0xFA + 0x6969
+    std::atomic<bool> dopIdleOddFrame_{false};
 };
 
 } // namespace auris

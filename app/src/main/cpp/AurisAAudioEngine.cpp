@@ -3,6 +3,8 @@
 #include <algorithm>
 #include <android/log.h>
 #include <chrono>
+#include <cmath>
+#include <cstring>
 #include <dlfcn.h>
 #include <thread>
 #include <vector>
@@ -127,7 +129,9 @@ bool AurisAAudioEngine::openStream(
     int32_t preferredDeviceId,
     bool allowHiResIntFormats,
     bool isRawPcmEnabled,
-    int32_t halNativeRate
+    int32_t halNativeRate,
+    bool bypassProcessing,
+    int32_t dsdSilenceMode
 ) {
     std::lock_guard<std::mutex> lock(streamMutex_);
     if (stream_) {
@@ -146,6 +150,11 @@ bool AurisAAudioEngine::openStream(
     lastXRunCount_.store(0, std::memory_order_release);
     callbackUnderruns_.store(0, std::memory_order_release);
     recoveryEvents_.store(0, std::memory_order_release);
+    bypassProcessing_.store(bypassProcessing, std::memory_order_release);
+    dsdSilenceMode_.store(dsdSilenceMode, std::memory_order_release);
+    dopIdleOddFrame_.store(false, std::memory_order_release);
+    fadeTotalFrames_.store(0, std::memory_order_release);
+    fadeRemainingFrames_.store(0, std::memory_order_release);
 
     requestedSharingMode_.store(requestedSharingMode, std::memory_order_release);
     requestedPerfMode_.store(requestedPerfMode, std::memory_order_release);
@@ -722,8 +731,14 @@ bool AurisAAudioEngine::prepareForReuse(int32_t burstMultiplier) {
 }
 
 void AurisAAudioEngine::armFadeInRampLocked() {
+    if (bypassProcessing_.load(std::memory_order_acquire) ||
+        dsdSilenceMode_.load(std::memory_order_acquire) > 0) {
+        fadeTotalFrames_.store(0, std::memory_order_release);
+        fadeRemainingFrames_.store(0, std::memory_order_release);
+        return;
+    }
     const int32_t sr = std::max(8000, actualSampleRate_.load(std::memory_order_relaxed));
-    const int32_t rampFrames = std::clamp(sr / 200, 128, 512);
+    const int32_t rampFrames = std::clamp(sr / 65, 256, 2048);
     fadeTotalFrames_.store(rampFrames, std::memory_order_release);
     fadeRemainingFrames_.store(rampFrames, std::memory_order_release);
 }
@@ -821,22 +836,25 @@ int32_t AurisAAudioEngine::getOutputLatencyMs() {
     const int64_t written = AAudioStream_getFramesWritten(stream_);
     const int64_t read = AAudioStream_getFramesRead(stream_);
     const int32_t cap = std::max(0, AAudioStream_getBufferCapacityInFrames(stream_));
+    const int32_t safeCap = std::max(cap, std::max(0, framesPerBurst_.load(std::memory_order_acquire) * 2));
     int64_t hwQueuedFrames = std::max<int64_t>(0, written - read);
-    if (cap > 0) {
-        hwQueuedFrames = std::min<int64_t>(hwQueuedFrames, static_cast<int64_t>(cap));
+    if (safeCap > 0) {
+        hwQueuedFrames = std::min<int64_t>(hwQueuedFrames, static_cast<int64_t>(safeCap));
     }
 
     int64_t tsFramePos = 0;
     int64_t tsTimeNs = 0;
     if (AAudioStream_getTimestamp(stream_, CLOCK_MONOTONIC, &tsFramePos, &tsTimeNs) == AAUDIO_OK &&
-        written >= tsFramePos) {
-        const int64_t tsDelta = std::min<int64_t>(written - tsFramePos, static_cast<int64_t>(std::max(cap, 4096)));
-        hwQueuedFrames = std::max(hwQueuedFrames, tsDelta);
+        tsFramePos > 0 && tsTimeNs > 0 && written >= tsFramePos && safeCap > 0) {
+        const int64_t tsDelta = written - tsFramePos;
+        if (tsDelta <= static_cast<int64_t>(safeCap) && tsDelta <= (hwQueuedFrames * 2 + 256)) {
+            hwQueuedFrames = std::max(hwQueuedFrames, tsDelta);
+        }
     }
 
     const int64_t totalFrames = static_cast<int64_t>(ringFrames) + hwQueuedFrames;
     const int64_t latencyMs = (totalFrames * 1000LL) / sr;
-    return static_cast<int32_t>(std::max<int64_t>(0, std::min<int64_t>(latencyMs, 5000)));
+    return static_cast<int32_t>(std::max<int64_t>(0, std::min<int64_t>(latencyMs, 1500)));
 }
 
 AAudioTelemetrySnapshot AurisAAudioEngine::getTelemetry() {
@@ -879,19 +897,22 @@ AAudioTelemetrySnapshot AurisAAudioEngine::getTelemetry() {
         }
         const int32_t sr = std::max(8000, snap.sampleRate);
         const int32_t ringFrames = getRingBufferFilledFrames();
+        const int32_t safeCap = std::max(snap.bufferCapacityInFrames, std::max(0, snap.framesPerBurst * 2));
         int64_t hwQueued = std::max<int64_t>(0, snap.framesWrittenToStream - snap.framesReadByHal);
-        if (snap.bufferCapacityInFrames > 0) {
-            hwQueued = std::min<int64_t>(hwQueued, static_cast<int64_t>(snap.bufferCapacityInFrames));
+        if (safeCap > 0) {
+            hwQueued = std::min<int64_t>(hwQueued, static_cast<int64_t>(safeCap));
         }
         int64_t tsPos = 0;
         int64_t tsNs = 0;
         if (AAudioStream_getTimestamp(stream_, CLOCK_MONOTONIC, &tsPos, &tsNs) == AAUDIO_OK &&
-            snap.framesWrittenToStream >= tsPos) {
-            const int64_t tsDelta = std::min<int64_t>(snap.framesWrittenToStream - tsPos, static_cast<int64_t>(std::max(snap.bufferCapacityInFrames, 4096)));
-            hwQueued = std::max(hwQueued, tsDelta);
+            tsPos > 0 && tsNs > 0 && snap.framesWrittenToStream >= tsPos && safeCap > 0) {
+            const int64_t tsDelta = snap.framesWrittenToStream - tsPos;
+            if (tsDelta <= static_cast<int64_t>(safeCap) && tsDelta <= (hwQueued * 2 + 256)) {
+                hwQueued = std::max(hwQueued, tsDelta);
+            }
         }
         snap.outputLatencyMs = static_cast<int32_t>(
-            std::max<int64_t>(0, std::min<int64_t>(((ringFrames + hwQueued) * 1000LL) / sr, 5000))
+            std::max<int64_t>(0, std::min<int64_t>(((ringFrames + hwQueued) * 1000LL) / sr, 1500))
         );
     }
     return snap;
@@ -912,31 +933,84 @@ aaudio_data_callback_result_t AurisAAudioEngine::onDataCallback(
     const size_t bytesNeeded = static_cast<size_t>(numFrames) * static_cast<size_t>(bpf);
     auto* out = static_cast<uint8_t*>(audioData);
 
+    const int32_t silenceMode = engine->dsdSilenceMode_.load(std::memory_order_relaxed);
+    const int32_t ch = std::max(1, engine->actualChannelCount_.load(std::memory_order_relaxed));
+    const auto fmt = static_cast<aaudio_format_t>(engine->actualFormat_.load(std::memory_order_relaxed));
+
+    auto fillSilence = [&](uint8_t* dst, size_t byteLen) {
+        if (byteLen == 0) return;
+        if (silenceMode == 1) {
+            std::memset(dst, 0x69, byteLen);
+        } else if (silenceMode == 2) {
+            const size_t bps = (fmt == AAUDIO_FORMAT_PCM_I24_PACKED) ? 3u : 4u;
+            const size_t stride = static_cast<size_t>(ch) * bps;
+            if (stride == 0) {
+                std::memset(dst, 0x69, byteLen);
+                return;
+            }
+            bool odd = engine->dopIdleOddFrame_.load(std::memory_order_relaxed);
+            size_t pos = 0;
+            while (pos + stride <= byteLen) {
+                const uint8_t marker = odd ? 0xFAu : 0x05u;
+                odd = !odd;
+                for (int32_t c = 0; c < ch; ++c) {
+                    if (bps == 4u) {
+                        dst[pos + 0] = 0x00u;
+                        dst[pos + 1] = 0x69u;
+                        dst[pos + 2] = 0x69u;
+                        dst[pos + 3] = marker;
+                    } else {
+                        dst[pos + 0] = 0x69u;
+                        dst[pos + 1] = 0x69u;
+                        dst[pos + 2] = marker;
+                    }
+                    pos += bps;
+                }
+            }
+            if (pos < byteLen) {
+                std::memset(dst + pos, 0x69, byteLen - pos);
+            }
+            engine->dopIdleOddFrame_.store(odd, std::memory_order_relaxed);
+        } else {
+            std::memset(dst, 0, byteLen);
+        }
+    };
+
     if (!engine->isRunning_.load(std::memory_order_acquire) ||
         engine->isPaused_.load(std::memory_order_acquire) ||
         engine->abortWrites_.load(std::memory_order_acquire)) {
-        std::memset(out, 0, bytesNeeded);
+        fillSilence(out, bytesNeeded);
         return AAUDIO_CALLBACK_RESULT_CONTINUE;
     }
 
     const size_t readBytes = engine->ringBuffer_.readAligned(out, bytesNeeded, static_cast<size_t>(bpf));
     if (readBytes < bytesNeeded) {
-        std::memset(out + readBytes, 0, bytesNeeded - readBytes);
+        fillSilence(out + readBytes, bytesNeeded - readBytes);
         if (readBytes > 0) {
             engine->callbackUnderruns_.fetch_add(1, std::memory_order_relaxed);
         }
     }
 
-    // Unity gain (0.0 dBFS) with completed fade-in ramp bypasses sample scaling for bit-perfect pass-through.
+    // Unity gain / DoP / Native DSD passthrough never touches sample bits
+    const bool bypassAll = engine->bypassProcessing_.load(std::memory_order_relaxed) || (silenceMode > 0);
+    if (bypassAll) {
+        return AAUDIO_CALLBACK_RESULT_CONTINUE;
+    }
+
+    // Raised-cosine fade-in + optional system ducking gain for normal PCM paths
     const float gain = engine->duckGain_.load(std::memory_order_relaxed);
     int32_t fadeRem = engine->fadeRemainingFrames_.load(std::memory_order_acquire);
     const int32_t fadeTot = engine->fadeTotalFrames_.load(std::memory_order_relaxed);
     const bool applyRamp = (fadeRem > 0 && fadeTot > 0);
     const size_t readFrames = (bpf > 0) ? (readBytes / static_cast<size_t>(bpf)) : 0;
 
+    auto raisedCosineRamp = [&](int32_t rem, int32_t tot) -> float {
+        const double progress = static_cast<double>(tot - rem + 1) / static_cast<double>(tot);
+        const double clamped = std::clamp(progress, 0.0, 1.0);
+        return static_cast<float>(0.5 * (1.0 - std::cos(3.14159265358979323846 * clamped)));
+    };
+
     if ((gain < 0.999f || applyRamp) && readFrames > 0) {
-        const auto fmt = static_cast<aaudio_format_t>(engine->actualFormat_.load(std::memory_order_relaxed));
-        const int32_t ch = std::max(1, engine->actualChannelCount_.load(std::memory_order_relaxed));
         const size_t maxSamples = readBytes / static_cast<size_t>(bytesPerSample(fmt));
 
         if (fmt == AAUDIO_FORMAT_PCM_FLOAT) {
@@ -944,8 +1018,7 @@ aaudio_data_callback_result_t AurisAAudioEngine::onDataCallback(
             for (size_t f = 0; f < readFrames; ++f) {
                 float frameScale = gain;
                 if (fadeRem > 0 && fadeTot > 0) {
-                    const float ramp = static_cast<float>(fadeTot - fadeRem + 1) / static_cast<float>(fadeTot);
-                    frameScale *= std::clamp(ramp, 0.0f, 1.0f);
+                    frameScale *= raisedCosineRamp(fadeRem, fadeTot);
                     --fadeRem;
                 }
                 const size_t base = f * static_cast<size_t>(ch);
@@ -958,8 +1031,7 @@ aaudio_data_callback_result_t AurisAAudioEngine::onDataCallback(
             for (size_t f = 0; f < readFrames; ++f) {
                 float frameScale = gain;
                 if (fadeRem > 0 && fadeTot > 0) {
-                    const float ramp = static_cast<float>(fadeTot - fadeRem + 1) / static_cast<float>(fadeTot);
-                    frameScale *= std::clamp(ramp, 0.0f, 1.0f);
+                    frameScale *= raisedCosineRamp(fadeRem, fadeTot);
                     --fadeRem;
                 }
                 const size_t base = f * static_cast<size_t>(ch);
@@ -973,8 +1045,7 @@ aaudio_data_callback_result_t AurisAAudioEngine::onDataCallback(
             for (size_t f = 0; f < readFrames; ++f) {
                 double frameScale = static_cast<double>(gain);
                 if (fadeRem > 0 && fadeTot > 0) {
-                    const double ramp = static_cast<double>(fadeTot - fadeRem + 1) / static_cast<double>(fadeTot);
-                    frameScale *= std::clamp(ramp, 0.0, 1.0);
+                    frameScale *= static_cast<double>(raisedCosineRamp(fadeRem, fadeTot));
                     --fadeRem;
                 }
                 const size_t base = f * static_cast<size_t>(ch);
@@ -987,8 +1058,7 @@ aaudio_data_callback_result_t AurisAAudioEngine::onDataCallback(
             for (size_t f = 0; f < readFrames; ++f) {
                 float frameScale = gain;
                 if (fadeRem > 0 && fadeTot > 0) {
-                    const float ramp = static_cast<float>(fadeTot - fadeRem + 1) / static_cast<float>(fadeTot);
-                    frameScale *= std::clamp(ramp, 0.0f, 1.0f);
+                    frameScale *= raisedCosineRamp(fadeRem, fadeTot);
                     --fadeRem;
                 }
                 const size_t frameByteBase = f * static_cast<size_t>(ch) * 3u;

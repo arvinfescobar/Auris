@@ -54,6 +54,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -84,6 +85,7 @@ import com.example.ui.theme.AurisColors
 import com.example.ui.theme.PlusJakartaSans
 import com.example.ui.theme.materialyou.AurisMaterialYou
 import com.example.ui.theme.materialyou.TypographyRole
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlin.math.abs
 import kotlin.math.roundToInt
@@ -147,10 +149,14 @@ fun SyncedLyricsOverlay(
     val isAutoSynced = remember(lyricsList) { lyricsList.any { it.timeMs >= 0L } }
     var isUserScrollPaused by remember(currentTrack?.id, visible) { mutableStateOf(false) }
 
-    val scrollDetector = remember(isAutoSynced) {
+    val scrollDetector = remember(isAutoSynced, lyricsListState) {
         object : NestedScrollConnection {
             override fun onPreScroll(available: androidx.compose.ui.geometry.Offset, source: NestedScrollSource): androidx.compose.ui.geometry.Offset {
-                if (isAutoSynced && source == NestedScrollSource.UserInput && abs(available.y) > 1.5f) {
+                if (isAutoSynced &&
+                    source == NestedScrollSource.UserInput &&
+                    lyricsListState.isScrollInProgress &&
+                    abs(available.y) > 8f
+                ) {
                     isUserScrollPaused = true
                 }
                 return androidx.compose.ui.geometry.Offset.Zero
@@ -453,14 +459,14 @@ fun SyncedLyricsOverlay(
                                         .testTag("lyrics_auto_mmap_sync_button"),
                                     contentAlignment = Alignment.Center
                                 ) {
-                                    val mmapLabel = if (lyricsAutoMmapSyncEnabled) {
-                                        if (signalPath.isMmapExclusiveVerified) "Auto MMAP (-${autoMmapLatencyCompMs}ms)"
-                                        else "Auto MMAP On"
+                                    val syncModeLabel = if (lyricsAutoMmapSyncEnabled) {
+                                        if (autoMmapLatencyCompMs > 0L) "Auto Sync (-${autoMmapLatencyCompMs}ms)"
+                                        else "Auto Sync On"
                                     } else {
                                         "Manual Sync"
                                     }
                                     Text(
-                                        text = mmapLabel,
+                                        text = syncModeLabel,
                                         color = if (lyricsAutoMmapSyncEnabled) accentColor else secondaryTextColor,
                                         fontSize = 10.sp,
                                         fontWeight = FontWeight.Bold,
@@ -527,7 +533,7 @@ fun SyncedLyricsOverlay(
                         }
 
                         Text(
-                            text = "Use Auto MMAP Sync or manual delay (-/+ ms, tap offset to reset) whenever lyrics fall ahead of or behind audio playback due to output latency or buffer size changes.",
+                            text = "Auto Sync automatically compensates output latency across all playback paths (MMAP, AudioTrack, USB DAC, libusb, and Bluetooth). Use -/+ ms or tap offset to fine-tune.",
                             color = palette.textTertiary,
                             fontSize = 10.sp,
                             lineHeight = 13.5.sp,
@@ -573,16 +579,36 @@ fun SyncedLyricsOverlay(
                         }
                         val edgeVerticalPad = (maxHeight * 0.18f).coerceIn(28.dp, 96.dp)
 
-                        // Centered kinetic auto-scroll whenever active line advances and user isn't manually browsing
-                        LaunchedEffect(activeLyricIndex, isUserScrollPaused, visible, centerScrollOffsetPx) {
+                        LaunchedEffect(currentTrack?.id, lyricsList.size) {
+                            if (lyricsList.isNotEmpty() && !isAutoSynced) {
+                                try {
+                                    lyricsListState.scrollToItem(0)
+                                } catch (_: Throwable) {}
+                            }
+                        }
+
+                        // Centered kinetic auto-scroll whenever active line advances or lyrics sheet opens
+                        LaunchedEffect(currentTrack?.id, lyricsList.size, activeLyricIndex, isUserScrollPaused, visible, centerScrollOffsetPx) {
                             if (visible && !isUserScrollPaused && isAutoSynced &&
                                 activeLyricIndex in lyricsList.indices
                             ) {
                                 try {
-                                    lyricsListState.animateScrollToItem(
-                                        index = activeLyricIndex,
-                                        scrollOffset = centerScrollOffsetPx
-                                    )
+                                    if (lyricsListState.layoutInfo.totalItemsCount <= activeLyricIndex) {
+                                        snapshotFlow { lyricsListState.layoutInfo.totalItemsCount }
+                                            .first { it > activeLyricIndex }
+                                    }
+                                    val firstVisible = lyricsListState.firstVisibleItemIndex
+                                    if (abs(firstVisible - activeLyricIndex) > 8) {
+                                        lyricsListState.scrollToItem(
+                                            index = activeLyricIndex,
+                                            scrollOffset = centerScrollOffsetPx
+                                        )
+                                    } else {
+                                        lyricsListState.animateScrollToItem(
+                                            index = activeLyricIndex,
+                                            scrollOffset = centerScrollOffsetPx
+                                        )
+                                    }
                                 } catch (_: Throwable) {
                                 }
                             }
@@ -659,7 +685,7 @@ fun SyncedLyricsOverlay(
                                                 Modifier
                                             }
                                         )
-                                        .padding(horizontal = 10.dp, vertical = 6.dp)
+                                        .padding(horizontal = 14.dp, vertical = 7.dp)
                                         .graphicsLayer {
                                             scaleX = animScale
                                             scaleY = animScale
@@ -667,34 +693,8 @@ fun SyncedLyricsOverlay(
                                         }
                                         .testTag("lyrics_line_$index"),
                                     verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                    horizontalArrangement = Arrangement.Center
                                 ) {
-                                    if (hasTimestamp) {
-                                        Box(
-                                            modifier = Modifier
-                                                .clip(RoundedCornerShape(8.dp))
-                                                .background(
-                                                    if (isCurrent) accentColor.copy(alpha = 0.22f)
-                                                    else primaryTextColor.copy(alpha = 0.08f)
-                                                )
-                                                .border(
-                                                    width = 0.6.dp,
-                                                    color = if (isCurrent) accentColor.copy(alpha = 0.55f) else subtleBorder,
-                                                    shape = RoundedCornerShape(8.dp)
-                                                )
-                                                .padding(horizontal = 7.dp, vertical = 3.dp)
-                                                .testTag("lyrics_timestamp_$index")
-                                        ) {
-                                            Text(
-                                                text = formatLyricTimestampBadge(lyric.timeMs),
-                                                color = if (isCurrent) accentColor else secondaryTextColor,
-                                                fontSize = 10.5.sp,
-                                                fontWeight = if (isCurrent) FontWeight.Bold else FontWeight.Medium,
-                                                fontFamily = lyricsFontFamily
-                                            )
-                                        }
-                                    }
-
                                     Text(
                                         text = lyric.text,
                                         color = animColor,
@@ -705,9 +705,9 @@ fun SyncedLyricsOverlay(
                                             else -> FontWeight.Normal
                                         },
                                         fontFamily = lyricsFontFamily,
-                                        textAlign = if (hasTimestamp) TextAlign.Start else TextAlign.Center,
+                                        textAlign = TextAlign.Center,
                                         lineHeight = (computedSp * 1.46f).sp,
-                                        modifier = Modifier.weight(1f)
+                                        modifier = Modifier.fillMaxWidth()
                                     )
                                 }
                             }

@@ -118,6 +118,62 @@ Java_com_example_audio_nativeengine_NativeDecodeEngine_nativeSeekUs(
     return (dec && dec->seekUs(targetUs)) ? JNI_TRUE : JNI_FALSE;
 }
 
+JNIEXPORT jboolean JNICALL
+Java_com_example_audio_nativeengine_NativeDecodeEngine_nativeConfigureDsdOutput(
+    JNIEnv* env,
+    jobject /*thiz*/,
+    jlong handle,
+    jint dsdOutputMode,
+    jint targetPcmSampleRateHz,
+    jboolean initialDopOddMarker,
+    jintArray outInts
+) {
+    auto* dec = fromDecoderHandle(handle);
+    if (!dec) return JNI_FALSE;
+    int32_t outSr = 176400;
+    int32_t outEnc = auris::kAndroidPcm32Bit;
+    const bool ok = dec->configureDsdOutput(
+        dsdOutputMode,
+        targetPcmSampleRateHz,
+        initialDopOddMarker == JNI_TRUE,
+        &outSr,
+        &outEnc
+    );
+    if (ok && outInts && env->GetArrayLength(outInts) >= 2) {
+        jint vals[2] = { outSr, outEnc };
+        env->SetIntArrayRegion(outInts, 0, 2, vals);
+    }
+    return ok ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT jboolean JNICALL
+Java_com_example_audio_nativeengine_NativeDecodeEngine_nativeGetDsdStreamInfo(
+    JNIEnv* env,
+    jobject /*thiz*/,
+    jlong handle,
+    jintArray outInts
+) {
+    auto* dec = fromDecoderHandle(handle);
+    if (!dec || !outInts || env->GetArrayLength(outInts) < 3) return JNI_FALSE;
+    int32_t dsdSr = 0;
+    int32_t dsdMult = 0;
+    bool isDff = false;
+    if (!dec->getDsdStreamInfo(&dsdSr, &dsdMult, &isDff)) return JNI_FALSE;
+    jint vals[3] = { dsdSr, dsdMult, isDff ? 1 : 0 };
+    env->SetIntArrayRegion(outInts, 0, 3, vals);
+    return JNI_TRUE;
+}
+
+JNIEXPORT jboolean JNICALL
+Java_com_example_audio_nativeengine_NativeDecodeEngine_nativeGetNextDopMarker(
+    JNIEnv* /*env*/,
+    jobject /*thiz*/,
+    jlong handle
+) {
+    auto* dec = fromDecoderHandle(handle);
+    return (dec && dec->getNextDopMarker()) ? JNI_TRUE : JNI_FALSE;
+}
+
 JNIEXPORT jint JNICALL
 Java_com_example_audio_nativeengine_NativeDecodeEngine_nativeReadPacket(
     JNIEnv* env,

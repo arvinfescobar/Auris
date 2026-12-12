@@ -57,6 +57,12 @@
                 <data android:pathPattern=".*\\.aac" />
                 <data android:pathPattern=".*\\.ogg" />
                 <data android:pathPattern=".*\\.opus" />
+                <data android:pathPattern=".*\\.dsf" />
+                <data android:pathPattern=".*\\.dff" />
+                <data android:pathPattern=".*\\.aiff" />
+                <data android:pathPattern=".*\\.aif" />
+                <data android:pathPattern=".*\\.alac" />
+                <data android:pathPattern=".*\\.m4a" />
             </intent-filter>
         </activity>
 

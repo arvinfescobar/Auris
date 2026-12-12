@@ -83,10 +83,28 @@ class FilesystemDiscoverySource(private val context: Context) {
 
         addIfValid(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_MUSIC))
         addIfValid(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS))
+        addIfValid(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOCUMENTS))
         addIfValid(File("/storage/emulated/0/Music"))
         addIfValid(File("/storage/emulated/0/Download"))
         addIfValid(File("/storage/emulated/0/Audio"))
         addIfValid(File("/storage/emulated/0/Hi-Res"))
+        addIfValid(File("/storage/emulated/0/DSD"))
+        addIfValid(File("/storage/emulated/0/Documents"))
+        addIfValid(File("/storage/emulated/0/Recordings"))
+
+        // Also sweep readable top-level user directories on internal storage (skipping OS/non-audio system dirs)
+        val internalRoot = File("/storage/emulated/0")
+        val skippedTopDirs = setOf(
+            "android", "dcim", "pictures", "movies", "alarms", "notifications", "ringtones", "lost.dir"
+        )
+        try {
+            internalRoot.listFiles()?.forEach { child ->
+                val nameLower = child.name.lowercase()
+                if (child.isDirectory && !nameLower.startsWith(".") && nameLower !in skippedTopDirs) {
+                    addIfValid(child)
+                }
+            }
+        } catch (_: Throwable) {}
 
         for (root in ScanPathNormalizer.discoverMountedStorageRoots(context)) {
             if (ScanPathNormalizer.canonicalizeDirectoryCached(root) == "/storage/emulated/0") continue
@@ -94,6 +112,8 @@ class FilesystemDiscoverySource(private val context: Context) {
             addIfValid(File(root, "Download"))
             addIfValid(File(root, "Audio"))
             addIfValid(File(root, "Hi-Res"))
+            addIfValid(File(root, "DSD"))
+            addIfValid(File(root, "Documents"))
             // Only fall back to root scan on removable SD cards (depth-bounded, skips Android system folder)
             addIfValid(root)
         }
@@ -191,6 +211,77 @@ class FilesystemDiscoverySource(private val context: Context) {
             }
         }
         return candidates
+    }
+
+    fun buildCandidatesFromDocumentUris(documentUris: List<String>): List<DiscoveredAudioCandidate> {
+        if (documentUris.isEmpty()) return emptyList()
+        val resolver = context.contentResolver
+        val result = ArrayList<DiscoveredAudioCandidate>(documentUris.size)
+        val seen = HashSet<String>(documentUris.size)
+        for (raw in documentUris) {
+            val parsed = try { Uri.parse(raw) } catch (_: Exception) { continue }
+            var displayName = raw.substringAfterLast('/').substringAfterLast(':').substringAfterLast("%2F")
+            var sizeBytes = 0L
+            var lastModMs = 0L
+            var mime: String? = try { resolver.getType(parsed) } catch (_: Exception) { null }
+            try {
+                resolver.query(parsed, null, null, null, null)?.use { c ->
+                    if (c.moveToFirst()) {
+                        val nameIdx = c.getColumnIndex(android.provider.OpenableColumns.DISPLAY_NAME)
+                        if (nameIdx >= 0) c.getString(nameIdx)?.takeIf { it.isNotBlank() }?.let { displayName = it }
+                        val sizeIdx = c.getColumnIndex(android.provider.OpenableColumns.SIZE)
+                        if (sizeIdx >= 0) sizeBytes = c.getLong(sizeIdx).coerceAtLeast(0L)
+                        val modIdx = c.getColumnIndex(DocumentsContract.Document.COLUMN_LAST_MODIFIED)
+                        if (modIdx >= 0) lastModMs = c.getLong(modIdx).coerceAtLeast(0L)
+                        val mimeIdx = c.getColumnIndex(DocumentsContract.Document.COLUMN_MIME_TYPE)
+                        if (mimeIdx >= 0) mime = c.getString(mimeIdx) ?: mime
+                    }
+                }
+            } catch (_: Exception) {}
+            if (!ScanPathNormalizer.isSupportedAudioCandidate(displayName, mime)) continue
+
+            val docId = try {
+                if (DocumentsContract.isDocumentUri(context, parsed)) DocumentsContract.getDocumentId(parsed) else null
+            } catch (_: Exception) { null }
+            val derivedPath = docId?.let { extractLocalPathFromSafDocId(it) }
+            val normPath = derivedPath?.let { ScanPathNormalizer.normalizePathFast(it) }.orEmpty()
+            if (!seen.add(raw.lowercase())) continue
+            if (normPath.isNotEmpty() && !seen.add(normPath)) continue
+
+            val sigHash = ScanPathNormalizer.buildCandidateSignatureHash(
+                normalizedPath = normPath.ifBlank { raw.lowercase() },
+                mediaStoreId = null,
+                sizeBytes = sizeBytes,
+                lastModifiedMs = lastModMs
+            )
+            result.add(
+                DiscoveredAudioCandidate(
+                    uri = raw,
+                    filePath = derivedPath ?: raw,
+                    displayName = displayName,
+                    mediaStoreId = null,
+                    albumId = null,
+                    sizeBytes = sizeBytes,
+                    lastModifiedMs = lastModMs,
+                    generationModified = null,
+                    mimeType = mime,
+                    title = displayName.substringBeforeLast('.').ifBlank { displayName },
+                    artist = "Unknown Artist",
+                    album = "Unknown Album",
+                    albumArtist = null,
+                    composer = null,
+                    genre = null,
+                    trackNumber = 1,
+                    discNumber = 1,
+                    year = null,
+                    durationMs = 0L,
+                    isFromMediaStore = false,
+                    normalizedPath = normPath,
+                    signatureHash = sigHash
+                )
+            )
+        }
+        return result
     }
 
     /**

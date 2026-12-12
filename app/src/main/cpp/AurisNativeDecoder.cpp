@@ -103,6 +103,18 @@ int32_t AurisNativeDecoder::mapAlacToAndroidEncoding(const AlacStreamInfo& info)
     }
 }
 
+int32_t AurisNativeDecoder::mapFlacToAndroidEncoding(const FlacStreamInfo& info) {
+    switch (info.outputBytesPerSample) {
+        case 3:
+            return kAndroidPcm24BitPacked;
+        case 4:
+            return kAndroidPcm32Bit;
+        case 2:
+        default:
+            return kAndroidPcm16Bit;
+    }
+}
+
 int32_t AurisNativeDecoder::mapMediaCodecPcmEncoding(int32_t ndkPcmEncoding) {
     // NDK AMediaFormat PCM encoding integers match AudioFormat.ENCODING_PCM_* constants (2=16bit, 4=float, 21=24bit, 22=32bit).
     switch (ndkPcmEncoding) {
@@ -135,6 +147,8 @@ void AurisNativeDecoder::close() {
     wavReader_.close();
     aiffReader_.close();
     alacDecoder_.close();
+    flacDecoder_.close();
+    dsdDecoder_.close();
     if (codec_) {
         AMediaCodec_stop(codec_);
         AMediaCodec_delete(codec_);
@@ -266,20 +280,74 @@ AndeOpenResult AurisNativeDecoder::openFd(
         return res;
     }
 
-    // Safety guard: never pass raw big-endian FORM/AIFF/AIFC containers into MediaExtractor
-    // where vendor extractors can emit unswapped big-endian PCM (loud white noise).
+    // 4. Self-contained Native C++ RFC 9639 FLAC decoder path (hi-res up to 384+ kHz / 32-bit)
+    if (flacDecoder_.openFd(fd, offsetBytes, lengthBytes)) {
+        const FlacStreamInfo& info = flacDecoder_.info();
+        const int32_t enc = mapFlacToAndroidEncoding(info);
+        pathCode_ = ANDE_PATH_NATIVE_FLAC;
+        currentSampleRate_.store(info.sampleRate, std::memory_order_release);
+        currentChannelCount_.store(info.channelCount, std::memory_order_release);
+        currentAndroidEncoding_.store(enc, std::memory_order_release);
+        durationUs_.store(info.durationUs, std::memory_order_release);
+
+        isOpen_.store(true, std::memory_order_release);
+        workerRunning_.store(true, std::memory_order_release);
+        workerThread_ = std::thread(&AurisNativeDecoder::workerLoop, this);
+
+        res.success = true;
+        res.pathCode = ANDE_PATH_NATIVE_FLAC;
+        res.sampleRate = info.sampleRate;
+        res.channelCount = info.channelCount;
+        res.androidEncoding = enc;
+        res.neonActive = caps_.hasNeon;
+        res.durationUs = info.durationUs;
+        res.mimeType = "audio/flac";
+        return res;
+    }
+
+    // 5. Self-contained Native C++ DSD (DSF & DFF: Native DSD / DoP v1.1 / Calibrated Decimator)
+    // Worker thread starts lazily on configureDsdOutput() or first readPacket() so Kotlin can select
+    // Native DSD, DoP, or Decimated PCM mode before any packets are produced.
+    if (dsdDecoder_.openFd(fd, offsetBytes, lengthBytes)) {
+        const DsdStreamInfo& info = dsdDecoder_.info();
+        pathCode_ = ANDE_PATH_NATIVE_DSD;
+        currentSampleRate_.store(dsdDecoder_.outputSampleRate(), std::memory_order_release);
+        currentChannelCount_.store(info.channelCount, std::memory_order_release);
+        currentAndroidEncoding_.store(dsdDecoder_.outputAndroidEncoding(), std::memory_order_release);
+        durationUs_.store(info.durationUs, std::memory_order_release);
+
+        isOpen_.store(true, std::memory_order_release);
+        workerRunning_.store(false, std::memory_order_release);
+
+        res.success = true;
+        res.pathCode = ANDE_PATH_NATIVE_DSD;
+        res.sampleRate = dsdDecoder_.outputSampleRate();
+        res.channelCount = info.channelCount;
+        res.androidEncoding = dsdDecoder_.outputAndroidEncoding();
+        res.neonActive = caps_.hasNeon;
+        res.durationUs = info.durationUs;
+        res.mimeType = info.isDffContainer ? "audio/dff" : "audio/dsf";
+        return res;
+    }
+
+    // Safety guard: never pass raw big-endian FORM/AIFF/AIFC or raw DSD/DSDIFF containers
+    // into MediaExtractor where vendor extractors can emit unswapped PCM or white noise.
     {
-        uint8_t sig[12]{};
+        uint8_t sig[16]{};
         const ssize_t probeN = ::pread(fd, sig, sizeof(sig), static_cast<off_t>(std::max<int64_t>(0, offsetBytes)));
         const bool isFormAiffSig = probeN >= 12 &&
             std::memcmp(sig, "FORM", 4) == 0 &&
             (std::memcmp(sig + 8, "AIFF", 4) == 0 || std::memcmp(sig + 8, "AIFC", 4) == 0);
-        if (isFormAiffSig || containsIgnoreCase(hint, "aif")) {
+        const bool isDsdSig = probeN >= 4 &&
+            (std::memcmp(sig, "DSD ", 4) == 0 ||
+             (probeN >= 16 && std::memcmp(sig, "FRM8", 4) == 0 && std::memcmp(sig + 12, "DSD ", 4) == 0));
+        if (isFormAiffSig || isDsdSig || containsIgnoreCase(hint, "aif") ||
+            containsIgnoreCase(hint, "dsf") || containsIgnoreCase(hint, "dff")) {
             return res;
         }
     }
 
-    // Not direct WAV/AIFF/ALAC — fall back to NDK MediaExtractor + AMediaCodec (FLAC, AAC, MP3, Opus, etc.)
+    // Not direct WAV/AIFF/ALAC/FLAC/DSD — fall back to NDK MediaExtractor + AMediaCodec (AAC, MP3, Opus, etc.)
     const int dupFd = ::dup(fd);
     if (dupFd < 0) return res;
 
@@ -406,6 +474,52 @@ AndeOpenResult AurisNativeDecoder::openFd(
     return res;
 }
 
+bool AurisNativeDecoder::configureDsdOutput(
+    int32_t dsdOutputMode,
+    int32_t targetPcmSampleRateHz,
+    bool initialDopOddMarker,
+    int32_t* outSampleRateHz,
+    int32_t* outAndroidEncoding
+) {
+    std::lock_guard<std::mutex> lk(lifecycleMutex_);
+    if (!isOpen_.load(std::memory_order_acquire) || pathCode_ != ANDE_PATH_NATIVE_DSD || !dsdDecoder_.isOpen()) {
+        return false;
+    }
+
+    stopWorkerLocked();
+    writeCursor_.store(0, std::memory_order_release);
+    readCursor_.store(0, std::memory_order_release);
+    workerError_.store(false, std::memory_order_release);
+    stopRequested_.store(false, std::memory_order_release);
+
+    const auto mode = static_cast<DsdOutputMode>(std::clamp(dsdOutputMode, 0, 3));
+    int32_t sr = 0;
+    int32_t enc = kAndroidPcm32Bit;
+    dsdDecoder_.configureOutput(mode, targetPcmSampleRateHz, initialDopOddMarker, &sr, &enc);
+
+    currentSampleRate_.store(sr, std::memory_order_release);
+    currentAndroidEncoding_.store(enc, std::memory_order_release);
+    if (outSampleRateHz) *outSampleRateHz = sr;
+    if (outAndroidEncoding) *outAndroidEncoding = enc;
+
+    workerRunning_.store(true, std::memory_order_release);
+    workerThread_ = std::thread(&AurisNativeDecoder::workerLoop, this);
+    return true;
+}
+
+bool AurisNativeDecoder::getDsdStreamInfo(
+    int32_t* outDsdSampleRateHz,
+    int32_t* outDsdMultiplier,
+    bool* outIsDff
+) const {
+    if (pathCode_ != ANDE_PATH_NATIVE_DSD || !dsdDecoder_.isOpen()) return false;
+    const DsdStreamInfo& info = dsdDecoder_.info();
+    if (outDsdSampleRateHz) *outDsdSampleRateHz = info.dsdSampleRateHz;
+    if (outDsdMultiplier) *outDsdMultiplier = info.dsdMultiplier;
+    if (outIsDff) *outIsDff = info.isDffContainer;
+    return true;
+}
+
 bool AurisNativeDecoder::seekUs(int64_t targetUs) {
     if (!isOpen_.load(std::memory_order_acquire)) return false;
     pendingSeekTargetUs_.store(std::max<int64_t>(0, targetUs), std::memory_order_release);
@@ -484,6 +598,10 @@ void AurisNativeDecoder::workerLoop() {
                 aiffReader_.seekUs(target);
             } else if (pathCode_ == ANDE_PATH_NATIVE_ALAC) {
                 alacDecoder_.seekUs(target);
+            } else if (pathCode_ == ANDE_PATH_NATIVE_FLAC) {
+                flacDecoder_.seekUs(target);
+            } else if (pathCode_ == ANDE_PATH_NATIVE_DSD) {
+                dsdDecoder_.seekUs(target);
             } else if (pathCode_ == ANDE_PATH_NDK_MEDIACODEC && extractor_ && codec_) {
                 AMediaExtractor_seekTo(extractor_, target, AMEDIAEXTRACTOR_SEEK_CLOSEST_SYNC);
                 AMediaCodec_flush(codec_);
@@ -494,7 +612,9 @@ void AurisNativeDecoder::workerLoop() {
 
         if (pathCode_ == ANDE_PATH_DIRECT_WAV_PCM ||
             pathCode_ == ANDE_PATH_DIRECT_AIFF_PCM ||
-            pathCode_ == ANDE_PATH_NATIVE_ALAC) {
+            pathCode_ == ANDE_PATH_NATIVE_ALAC ||
+            pathCode_ == ANDE_PATH_NATIVE_FLAC ||
+            pathCode_ == ANDE_PATH_NATIVE_DSD) {
             int32_t sr = 48000;
             int32_t ch = 2;
             int32_t enc = kAndroidPcm16Bit;
@@ -514,12 +634,27 @@ void AurisNativeDecoder::workerLoop() {
                 enc = mapAiffToAndroidEncoding(info);
                 bytesPerFrame = std::max(2, info.outputBlockAlign);
                 totalDurUs = info.durationUs;
-            } else {
+            } else if (pathCode_ == ANDE_PATH_NATIVE_ALAC) {
                 const AlacStreamInfo& info = alacDecoder_.info();
                 sr = info.sampleRate;
                 ch = info.channelCount;
                 enc = mapAlacToAndroidEncoding(info);
                 bytesPerFrame = std::max(2, info.outputBlockAlign);
+                totalDurUs = info.durationUs;
+            } else if (pathCode_ == ANDE_PATH_NATIVE_FLAC) {
+                const FlacStreamInfo& info = flacDecoder_.info();
+                sr = info.sampleRate;
+                ch = info.channelCount;
+                enc = mapFlacToAndroidEncoding(info);
+                bytesPerFrame = std::max(2, info.outputBlockAlign);
+                totalDurUs = info.durationUs;
+            } else {
+                const DsdStreamInfo& info = dsdDecoder_.info();
+                sr = dsdDecoder_.outputSampleRate();
+                ch = info.channelCount;
+                enc = dsdDecoder_.outputAndroidEncoding();
+                const int32_t bps = (enc == kAndroidPcm24BitPacked) ? 3 : 4;
+                bytesPerFrame = std::max(2, ch * bps);
                 totalDurUs = info.durationUs;
             }
 
@@ -530,11 +665,18 @@ void AurisNativeDecoder::workerLoop() {
             bool eos = false;
             const int64_t cpuStart = threadCpuTimeNs();
             const auto wallStart = std::chrono::steady_clock::now();
-            const int32_t bytesRead = (pathCode_ == ANDE_PATH_DIRECT_WAV_PCM)
-                ? wavReader_.readFrames(workerScratch_.data(), static_cast<size_t>(targetPacketBytes), &ptsUs, &eos)
-                : ((pathCode_ == ANDE_PATH_DIRECT_AIFF_PCM)
-                    ? aiffReader_.readFrames(workerScratch_.data(), static_cast<size_t>(targetPacketBytes), &ptsUs, &eos)
-                    : alacDecoder_.readFrames(workerScratch_.data(), static_cast<size_t>(targetPacketBytes), &ptsUs, &eos));
+            int32_t bytesRead = -1;
+            if (pathCode_ == ANDE_PATH_DIRECT_WAV_PCM) {
+                bytesRead = wavReader_.readFrames(workerScratch_.data(), static_cast<size_t>(targetPacketBytes), &ptsUs, &eos);
+            } else if (pathCode_ == ANDE_PATH_DIRECT_AIFF_PCM) {
+                bytesRead = aiffReader_.readFrames(workerScratch_.data(), static_cast<size_t>(targetPacketBytes), &ptsUs, &eos);
+            } else if (pathCode_ == ANDE_PATH_NATIVE_ALAC) {
+                bytesRead = alacDecoder_.readFrames(workerScratch_.data(), static_cast<size_t>(targetPacketBytes), &ptsUs, &eos);
+            } else if (pathCode_ == ANDE_PATH_NATIVE_FLAC) {
+                bytesRead = flacDecoder_.readFrames(workerScratch_.data(), static_cast<size_t>(targetPacketBytes), &ptsUs, &eos);
+            } else {
+                bytesRead = dsdDecoder_.readFrames(workerScratch_.data(), static_cast<size_t>(targetPacketBytes), &ptsUs, &eos);
+            }
             const auto wallEnd = std::chrono::steady_clock::now();
             const int64_t cpuEnd = threadCpuTimeNs();
 
@@ -698,6 +840,16 @@ int32_t AurisNativeDecoder::readPacket(
     int32_t waitMs
 ) {
     if (!isOpen_.load(std::memory_order_acquire) || !outBuffer || maxBytes <= 0) return -2;
+
+    if (pathCode_ == ANDE_PATH_NATIVE_DSD && !workerRunning_.load(std::memory_order_acquire)) {
+        std::lock_guard<std::mutex> lk(lifecycleMutex_);
+        if (pathCode_ == ANDE_PATH_NATIVE_DSD && !workerRunning_.load(std::memory_order_acquire) &&
+            isOpen_.load(std::memory_order_acquire) && !workerError_.load(std::memory_order_acquire)) {
+            stopRequested_.store(false, std::memory_order_release);
+            workerRunning_.store(true, std::memory_order_release);
+            workerThread_ = std::thread(&AurisNativeDecoder::workerLoop, this);
+        }
+    }
 
     const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(std::max(0, waitMs));
     while (true) {

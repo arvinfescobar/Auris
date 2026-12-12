@@ -10,6 +10,8 @@ enum class AudioFormatType(
     WAV("WAV Studio", ".wav", true, 24),
     AIFF("AIFF", ".aiff", true, 24),
     ALAC("ALAC", ".alac", true, 24),
+    DSF("DSD (DSF)", ".dsf", true, 1),
+    DFF("DSD (DFF)", ".dff", true, 1),
     AAC("AAC Audio", ".aac", false, 16),
     M4A("M4A Audio", ".m4a", false, 16),
     OGG("Ogg Vorbis", ".ogg", false, 16),
@@ -25,6 +27,8 @@ enum class AudioFormatType(
                 lower.endsWith(".wav") -> WAV
                 lower.endsWith(".aiff") || lower.endsWith(".aif") || lower.endsWith(".aifc") -> AIFF
                 lower.endsWith(".alac") -> ALAC
+                lower.endsWith(".dsf") -> DSF
+                lower.endsWith(".dff") -> DFF
                 lower.endsWith(".aac") -> AAC
                 lower.endsWith(".m4a") -> M4A
                 lower.endsWith(".ogg") -> OGG
