@@ -41,7 +41,7 @@ data class GenericDriverDiagnostics(
     val vendorId: Int = 0,
     val productId: Int = 0,
     val uacVersionLabel: String = "UAC 1.0 / 2.0 / 3.0",
-    val statusMessage: String = "Connect a USB-C DAC or dongle and select Generic Driver for direct libusb bit-perfect playback up to 32-bit / 384 kHz.",
+    val statusMessage: String = "Generic USB Driver via libusb if your device doesn't support Native USB Bit-Perfect.",
     val activeSampleRateHz: Int = 0,
     val activeBitResolution: Int = 0,
     val activeSubslotBytes: Int = 0,
@@ -538,7 +538,7 @@ class UsbGenericDriverManager(context: Context) {
         }
         val msg = when (status) {
             GenericDriverConnectionStatus.READY ->
-                "USB permission granted for ${formatDeviceLabel(dev)}. Ready for direct libusb PCM (up to 32-bit / 384 kHz)."
+                "USB permission granted for ${formatDeviceLabel(dev)}. Ready for direct libusb playback."
             GenericDriverConnectionStatus.PERMISSION_DENIED ->
                 "USB host permission was denied. Tap Grant USB Permission to use Generic Driver with ${formatDeviceLabel(dev)}."
             else ->

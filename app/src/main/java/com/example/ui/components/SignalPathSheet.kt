@@ -346,6 +346,7 @@ fun SignalPathSheet(
                 TelemetryKvRow("Sample Rate", diagnostics.sampleRate)
                 TelemetryKvRow("Verified Output", signalPath.verifiedOutputFormatSpec)
                 TelemetryKvRow("SRC & Dithering", signalPath.resamplerAndDitherNote)
+                TelemetryKvRow("Adaptive Noise Shaping", signalPath.noiseShapingStatus)
                 TelemetryKvRow("DSP Pipeline", signalPath.dspSummary)
                 val firDiag = diagnostics.firDiagnostics
                 TelemetryKvRow(

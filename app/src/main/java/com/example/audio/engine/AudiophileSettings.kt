@@ -12,7 +12,7 @@ enum class OutputEngineType(val title: String, val subtitle: String) {
     AUDIOTRACK_DIRECT("AudioTrack Direct Offload", "Low-latency hardware offload path with DSP bypass"),
     BLUETOOTH_A2DP("Bluetooth Connection", "Wireless A2DP codec streaming tuned for Bluetooth headphones & speakers"),
     USB_DAC_NATIVE("USB DAC Audio (Android 14+ Native)", "First-priority official Android 14+ MIXER_BEHAVIOR_BIT_PERFECT USB path"),
-    USB_GENERIC_LIBUSB("Generic Driver (libusb Bit-Perfect)", "Userspace libusb UAC1/UAC2/UAC3 driver up to 32-bit / 384 kHz (bypasses Android mixer)")
+    USB_GENERIC_LIBUSB("Generic Driver (libusb Bit-Perfect)", "Generic USB Driver via libusb if your device doesn't support Native USB Bit-Perfect.")
 }
 
 enum class TransferEngineMode(val title: String, val subtitle: String) {
@@ -66,6 +66,12 @@ enum class DsdPlaybackMode(val title: String, val subtitle: String) {
     PCM_DECIMATION("DSD-to-PCM (+6 dB Calibrated)", "High-precision 64-tap LUT decimation for EQ, DSP, and universal compatibility")
 }
 
+enum class AdaptiveNoiseShapingMode(val title: String, val subtitle: String) {
+    OFF("Off", "Untouched playback; dither only when final quantization is strictly required"),
+    MODERATE("Moderate", "Conservative TPDF + 2nd-order shaping during DSD-to-PCM conversion or bit-depth reduction"),
+    PSYCHOACOUSTIC("Psychoacoustic", "Optimized F-weighted shaping for final bit-depth reduction with ultrasonic protection")
+}
+
 data class AudiophileSettings(
     val outputEngine: OutputEngineType = OutputEngineType.AAUDIO_MMAP_EXCLUSIVE,
     val isTransferEngineEnabled: Boolean = true,
@@ -77,6 +83,7 @@ data class AudiophileSettings(
     val bypassDeviceDsp: Boolean = true,
     val isGaplessEnabled: Boolean = true,
     val dsdPlaybackMode: DsdPlaybackMode = DsdPlaybackMode.AUTO,
+    val adaptiveNoiseShapingMode: AdaptiveNoiseShapingMode = AdaptiveNoiseShapingMode.MODERATE,
     val latencyProfile: LatencyProfile = LatencyProfile.ULTRA_LOW,
     val isAdaptiveDmaBufferEnabled: Boolean = true,
     val preBufferDurationSec: Float = 2.0f,

@@ -144,7 +144,8 @@ data class SignalPathInfo(
     val dspInternalPrecision: String = "32-bit Float / 64-bit Double Internal",
     val verifiedOutputFormatSpec: String = "Idle",
     val resamplerAndDitherNote: String = "Idle (Adapts to active output device capabilities)",
-    val effectiveOutputLatencyMs: Int = 0
+    val effectiveOutputLatencyMs: Int = 0,
+    val noiseShapingStatus: String = "Off (Untouched)"
 )
 
 data class AudioEngineDiagnostics(
@@ -718,6 +719,10 @@ class AudioEngine(private val context: Context) {
             volumeReceiver = object : BroadcastReceiver() {
                 override fun onReceive(context: Context?, intent: Intent?) {
                     if (intent?.action == "android.media.VOLUME_CHANGED_ACTION") {
+                        if (isBitPerfectHardwareVolumeRockerActive()) {
+                            syncHardwareVolumeRockerBinding()
+                            return
+                        }
                         val max = audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC).toFloat()
                         val current = audioManager.getStreamVolume(AudioManager.STREAM_MUSIC).toFloat()
                         if (max > 0) {
@@ -728,6 +733,7 @@ class AudioEngine(private val context: Context) {
                             }
                             val db = if (fraction <= 0.001f) -60.0f else ((1.0f - fraction) * -60.0f)
                             _analogVolumeDb.value = (Math.round(db * 10) / 10.0f)
+                            mediaDecoder.setGenericUsbHardwareVolume(_settings.value.isGenericUsbHardwareVolumeEnabled, fraction)
                         }
                     }
                 }
@@ -1237,6 +1243,7 @@ class AudioEngine(private val context: Context) {
     fun setGenericUsbHardwareVolumeEnabled(enabled: Boolean) {
         updateSettings(_settings.value.copy(isGenericUsbHardwareVolumeEnabled = enabled))
         mediaDecoder.setGenericUsbHardwareVolume(enabled, _analogVolumeFraction.value)
+        syncHardwareVolumeRockerBinding()
         updateSignalPath()
     }
 
@@ -1260,6 +1267,11 @@ class AudioEngine(private val context: Context) {
     fun setDsdPlaybackMode(mode: DsdPlaybackMode) {
         updateSettings(_settings.value.copy(dsdPlaybackMode = mode))
         preloadNextTrackForGapless()
+        updateSignalPath()
+    }
+
+    fun setAdaptiveNoiseShapingMode(mode: AdaptiveNoiseShapingMode) {
+        updateSettings(_settings.value.copy(adaptiveNoiseShapingMode = mode))
         updateSignalPath()
     }
 
@@ -1313,11 +1325,16 @@ class AudioEngine(private val context: Context) {
         val effective = enabled && extConnected
         dspProcessor.setAurisSoundEnabled(effective)
         updateSettings(_settings.value.copy(isAurisSoundEnabled = effective))
-        val trackRate = lastTelemetry?.actualSampleRate?.takeIf { it > 0 }
-            ?: _currentTrack.value?.sampleRate?.coerceIn(8000, 768000)
-            ?: 48000
-        refreshStaticClipTelemetry(_dspSettings.value, trackRate)
-        applyPerPlaybackVolumeGuard(forceReevaluate = true)
+        val isUsbBpActive = usbAudioManager.usbDeviceState.value.bitPerfectStatus == UsbBitPerfectStatus.USB_BIT_PERFECT
+        if (effective && isUsbBpActive && _currentTrack.value != null) {
+            loadAndPlayCurrent(startPositionMs = _playbackPositionMs.value)
+        } else {
+            val trackRate = lastTelemetry?.actualSampleRate?.takeIf { it > 0 }
+                ?: _currentTrack.value?.sampleRate?.coerceIn(8000, 768000)
+                ?: 48000
+            refreshStaticClipTelemetry(_dspSettings.value, trackRate)
+            applyPerPlaybackVolumeGuard(forceReevaluate = true)
+        }
     }
 
     fun toggleShakeToShuffle(enabled: Boolean) {
@@ -2003,7 +2020,7 @@ class AudioEngine(private val context: Context) {
             String.format(java.util.Locale.US, "%.1f", halCap.maxNativeSampleRate / 1000.0)
         }
         val usbCapLabel = if (isGenericSelected) {
-            "Up to 32-bit / 384 kHz (${genDiag.uacVersionLabel})"
+            "USB Direct (${genDiag.uacVersionLabel})"
         } else {
             "${halCap.maxNativeBitDepth}-bit / $usbRateStr kHz"
         }
@@ -2369,18 +2386,30 @@ class AudioEngine(private val context: Context) {
                 (t != null && track != null && track.sampleRate > 0 && !track.isDsdFormat && t.actualSampleRate != track.sampleRate)
             )
         val ditherOn = t?.isDitherActive == true
+        val shapingDecision = com.example.audio.dsp.evaluateNoiseShapingDecision(
+            mode = st.adaptiveNoiseShapingMode,
+            isDsdPassthrough = isDsdPassthrough,
+            isDsdToPcmConversion = isDsdTrack && !isDsdPassthrough,
+            isExactNativePcmBypass = !isDsdTrack && !isDspActive && !isStemsModifyingPcm && !isAurisSoundActive && !srcConverted &&
+                ((track?.bitDepth ?: 16) <= actualBitsNum),
+            isBitDepthReduction = !isDsdTrack && ((track?.bitDepth ?: 16) > actualBitsNum),
+            isDspQuantizationRequired = !isDsdTrack && (isDspActive || isStemsModifyingPcm || isAurisSoundActive || srcConverted) &&
+                (t?.actualEncoding != AudioFormat.ENCODING_PCM_FLOAT),
+            sampleRateHz = actualRate.coerceAtLeast(44100)
+        )
+        val resolvedNoiseShapingStatus = t?.noiseShapingModeLabel?.takeIf { it.isNotBlank() } ?: shapingDecision.statusLabel
         val resamplerAndDitherNoteStr = when {
             isNativeDsdActive ->
-                "1:1 Bit-Exact Native DSD Passthrough (Zero DSP / Zero SRC / Zero Dither)"
+                "1:1 Bit-Exact Native DSD Passthrough (Zero DSP / Zero SRC / Zero Dither / Shaping Bypassed)"
             isDopActive ->
-                "1:1 Bit-Exact DoP v1.1 0x05/0xFA Marker Lock (Zero Conversion / Zero Dither)"
+                "1:1 Bit-Exact DoP v1.1 0x05/0xFA Marker Lock (Zero Conversion / Zero Dither / Shaping Bypassed)"
             t != null && isDsdTrack && !isDsdPassthrough ->
-                t.dsdPlanReason.ifBlank { "Calibrated +6 dB 64-tap LUT DSD-to-PCM Decimation ($actualRateKhzFormatted kHz)" }
-            isGenericActive && !srcConverted && !ditherOn -> "1:1 Direct USB DAC Clock Lock (${actualRateKhzFormatted} kHz • Feedback ${if (genDiag.isAsyncFeedbackActive) "Async Active" else "Adaptive/Sync"})"
-            t == null -> "Idle (Adapts to active output device capabilities)"
-            srcConverted && ditherOn -> "Windowed-Sinc SRC + TPDF Dithering Active (Matched to device limits)"
+                "${t.dsdPlanReason.ifBlank { "Calibrated +6 dB 64-tap LUT DSD-to-PCM Decimation ($actualRateKhzFormatted kHz)" }} • $resolvedNoiseShapingStatus"
+            isGenericActive && !srcConverted && !ditherOn -> "1:1 Direct USB DAC Clock Lock (${actualRateKhzFormatted} kHz • Feedback ${if (genDiag.isAsyncFeedbackActive) "Async Active" else "Adaptive/Sync"} • Shaping Bypassed)"
+            t == null -> "Idle (Adaptive Noise Shaping: ${st.adaptiveNoiseShapingMode.title})"
+            srcConverted && ditherOn -> "Windowed-Sinc SRC + $resolvedNoiseShapingStatus"
             srcConverted -> "Windowed-Sinc Anti-Aliased SRC Active (${track?.sampleRate ?: 0} -> ${t.actualSampleRate} Hz)"
-            ditherOn -> "TPDF Dithering Active (Bit-depth reduced to ${actualBitsNum}-bit hardware PCM)"
+            ditherOn -> resolvedNoiseShapingStatus
             else -> "1:1 Direct Sample Rate & Bit-Depth Match (No SRC / No Dither)"
         }
 
@@ -2464,9 +2493,11 @@ class AudioEngine(private val context: Context) {
             dspInternalPrecision = dspInternalPrecisionStr,
             verifiedOutputFormatSpec = verifiedOutputFormatSpecStr,
             resamplerAndDitherNote = resamplerAndDitherNoteStr,
-            effectiveOutputLatencyMs = effectiveLatencyMs
+            effectiveOutputLatencyMs = effectiveLatencyMs,
+            noiseShapingStatus = resolvedNoiseShapingStatus
         )
         evaluateStreamLockdown()
+        syncHardwareVolumeRockerBinding()
         _streamDiagnostics.value = buildDiagnosticsSnapshot()
         refreshStatusPresentation()
         refreshDeviceCapabilities()
@@ -2845,6 +2876,33 @@ class AudioEngine(private val context: Context) {
         preloadNextTrackForGapless()
     }
 
+    fun isBitPerfectHardwareVolumeRockerActive(): Boolean {
+        val st = _settings.value
+        val usbAttached = usbGenericDriverManager.diagnostics.value.isUsbDacAttached ||
+            lastTelemetry?.isUsbGenericActive == true
+        return st.outputEngine == OutputEngineType.USB_GENERIC_LIBUSB &&
+            st.isGenericUsbHardwareVolumeEnabled &&
+            usbAttached
+    }
+
+    fun syncHardwareVolumeRockerBinding() {
+        val useRemote = isBitPerfectHardwareVolumeRockerActive()
+        val step100 = (_analogVolumeFraction.value * 100f).roundToInt().coerceIn(0, 100)
+        com.example.audio.service.AurisPlaybackService.syncRemoteVolumeState(useRemote, step100)
+    }
+
+    fun adjustBitPerfectVolumeStep(direction: Int) {
+        if (direction == 0) return
+        val stepDelta = if (direction > 0) 0.04f else -0.04f
+        val next = (_analogVolumeFraction.value + stepDelta).coerceIn(0f, 1f)
+        setAnalogVolume(next)
+    }
+
+    fun setBitPerfectVolumeStep100(step: Int) {
+        val next = (step.coerceIn(0, 100) / 100f)
+        setAnalogVolume(next)
+    }
+
     fun setAnalogVolume(fraction: Float) {
         val clamped = fraction.coerceIn(0f, 1f)
         userBaselineVolumeFraction = clamped
@@ -2853,12 +2911,15 @@ class AudioEngine(private val context: Context) {
         val db = if (clamped <= 0.001f) -60.0f else ((1.0f - clamped) * -60.0f)
         _analogVolumeDb.value = (Math.round(db * 10) / 10.0f)
 
-        try {
-            val maxVol = audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
-            val target = (clamped * maxVol).toInt().coerceIn(0, maxVol)
-            audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, target, 0)
-        } catch (_: Exception) {}
+        if (!isBitPerfectHardwareVolumeRockerActive()) {
+            try {
+                val maxVol = audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
+                val target = (clamped * maxVol).toInt().coerceIn(0, maxVol)
+                audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, target, 0)
+            } catch (_: Exception) {}
+        }
         mediaDecoder.setGenericUsbHardwareVolume(_settings.value.isGenericUsbHardwareVolumeEnabled, clamped)
+        syncHardwareVolumeRockerBinding()
         updateSignalPath()
     }
 

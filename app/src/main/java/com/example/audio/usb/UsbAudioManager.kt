@@ -177,8 +177,17 @@ class UsbAudioManager(private val context: Context) {
                     UsbBitPerfectStatus.USB_GENERIC_DSP
                 else -> UsbBitPerfectStatus.USB_STANDARD
             }
-            val rates = usbDev?.sampleRates?.filter { it > 0 }?.distinct()?.sorted()
-                ?: listOf(44100, 48000, 88200, 96000, 176400, 192000, 352800, 384000)
+            val matchedUsb = findAudioUsbHostDevice()
+            val descCaps = try {
+                if (matchedUsb != null && !genDiag.isStreaming) {
+                    UsbAudioDescriptorParser.inspectUsbDevice(usbManager, matchedUsb)
+                } else null
+            } catch (_: Throwable) {
+                null
+            }
+            val rates = descCaps?.sampleRatesHz?.takeIf { it.isNotEmpty() }
+                ?: usbDev?.sampleRates?.filter { it > 0 }?.distinct()?.sorted()
+                ?: listOf(44100, 48000, 88200, 96000, 176400, 192000, 352800, 384000, 705600, 768000)
             val encs = usbDev?.encodings?.distinct()
                 ?: listOf(AudioFormat.ENCODING_PCM_16BIT, 21, 22)
             val encLabels = encs.map { formatEncodingName(it) }.distinct()
@@ -196,14 +205,6 @@ class UsbAudioManager(private val context: Context) {
                 genDiag.activeSubslotBytes == 3 -> "PCM 24-bit Packed (libusb)"
                 genDiag.activeSubslotBytes == 2 -> "PCM 16-bit (libusb)"
                 else -> if (activeEnc != 0) formatEncodingName(activeEnc) else "—"
-            }
-            val matchedUsb = findAudioUsbHostDevice()
-            val descCaps = try {
-                if (matchedUsb != null && !genDiag.isStreaming) {
-                    UsbAudioDescriptorParser.inspectUsbDevice(usbManager, matchedUsb)
-                } else null
-            } catch (_: Throwable) {
-                null
             }
             val info = UsbAudioDeviceInfo(
                 isConnected = true,

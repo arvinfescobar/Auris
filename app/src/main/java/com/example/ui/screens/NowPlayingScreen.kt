@@ -149,9 +149,11 @@ import com.example.data.art.AurisArtworkImage
 import com.example.data.model.Track
 import com.example.data.model.TrackBookmark
 import com.example.ui.ScreenTab
+import com.example.audio.analysis.WaveformEnvelopeExtractor
 import com.example.ui.components.AbLoopDialog
 import com.example.ui.components.AurisAmbientBlurBackdrop
 import com.example.ui.components.AurisMarqueeText
+import com.example.ui.components.FrostedWaveformSeekBar
 import com.example.ui.components.GlassmorphicPill
 import com.example.ui.components.GlassmorphicStyle
 import com.example.ui.components.GlassmorphicSurface
@@ -1567,6 +1569,22 @@ private fun NowPlayingOpenTransportDeck(
         else -> positionMs
     }
 
+    val context = LocalContext.current
+    var waveformBars by remember(currentTrack?.uri, currentTrack?.filePath) {
+        mutableStateOf(
+            if (currentTrack == null) {
+                FloatArray(WaveformEnvelopeExtractor.DEFAULT_BAR_COUNT) { 0.08f }
+            } else {
+                WaveformEnvelopeExtractor.getCachedOrNull(currentTrack)
+                    ?: WaveformEnvelopeExtractor.buildFallbackWaveform(currentTrack)
+            }
+        )
+    }
+    LaunchedEffect(currentTrack?.uri, currentTrack?.filePath, currentTrack?.lastModifiedMs) {
+        val track = currentTrack ?: return@LaunchedEffect
+        waveformBars = WaveformEnvelopeExtractor.extractEnvelope(context, track)
+    }
+
     // Minimal, open, borderless transport deck floating directly over the blurred ambient artwork
     Column(
         modifier = Modifier
@@ -1578,7 +1596,7 @@ private fun NowPlayingOpenTransportDeck(
     ) {
         Column(
             modifier = Modifier.fillMaxWidth(),
-            verticalArrangement = Arrangement.spacedBy(2.dp)
+            verticalArrangement = Arrangement.spacedBy(4.dp)
         ) {
             if (my.isActive) {
                 MaterialYouPlaybackSeekBar(
@@ -1594,6 +1612,7 @@ private fun NowPlayingOpenTransportDeck(
                     loopEndMs = loopEndMs,
                     isCompact = isCompact,
                     scrubPrecisionLabel = scrubPrecisionLabel,
+                    waveformBars = waveformBars,
                     onDragStart = { progress, precision, delta ->
                         isDraggingSeekSlider = true
                         dragProgress = progress
@@ -1620,271 +1639,43 @@ private fun NowPlayingOpenTransportDeck(
                     }
                 )
             } else {
-            BoxWithConstraints(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(min = if (isCompact) 40.dp else 48.dp)
-            ) {
-                val availableWidth = maxWidth
-                val widthPx = with(density) { availableWidth.toPx().coerceAtLeast(1f) }
-                val trackHeightDp by animateDpAsState(
-                    targetValue = if (isDraggingSeekSlider) 7.dp else 4.dp,
-                    animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
-                    label = "seekTrackHeight"
-                )
-                val thumbHeightDp by animateDpAsState(
-                    targetValue = if (isDraggingSeekSlider) 26.dp else 18.dp,
-                    animationSpec = spring(dampingRatio = 0.72f, stiffness = Spring.StiffnessMedium),
-                    label = "seekThumbHeight"
-                )
-                val thumbWidthDp by animateDpAsState(
-                    targetValue = if (isDraggingSeekSlider) 6.dp else 4.5.dp,
-                    animationSpec = spring(stiffness = Spring.StiffnessMedium),
-                    label = "seekThumbWidth"
-                )
-                val fineBand1Px = with(density) { 48.dp.toPx() }
-                val fineBand2Px = with(density) { 96.dp.toPx() }
-
-                val loopAFrac = if (isLoopActive && loopStartMs != null && safeDuration > 0) {
-                    (loopStartMs.toFloat() / safeDuration).coerceIn(0f, 1f)
-                } else null
-                val loopBFrac = if (isLoopActive && loopEndMs != null && safeDuration > 0) {
-                    (loopEndMs.toFloat() / safeDuration).coerceIn(0f, 1f)
-                } else null
-
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(min = if (isCompact) 40.dp else 48.dp)
-                        .align(Alignment.Center)
-                        .semantics {
-                            progressBarRangeInfo = ProgressBarRangeInfo(animatedProgress, 0f..1f)
-                            setProgress { target ->
-                                val clamped = target.coerceIn(0f, 1f)
-                                val newPos = (clamped * safeDuration).toLong().coerceIn(0L, safeDuration)
-                                pendingSeekTargetMs = newPos
-                                onSeek(newPos)
-                                true
-                            }
-                        }
-                        .pointerInput(safeDuration, widthPx) {
-                            val touchSlop = viewConfiguration.touchSlop
-                            awaitEachGesture {
-                                val down = awaitFirstDown(requireUnconsumed = false)
-                                val downPos = down.position
-                                val downProgress = (downPos.x / widthPx).coerceIn(0f, 1f)
-                                var lockedScrub = false
-                                var anchorY = downPos.y
-                                var latestProgress = downProgress
-                                var accumDx = 0f
-                                var accumDy = 0f
-
-                                while (true) {
-                                    val event = awaitPointerEvent()
-                                    val change = event.changes.firstOrNull { it.id == down.id } ?: break
-                                    if (!change.pressed) {
-                                        if (lockedScrub) {
-                                            val newPos = (latestProgress * safeDuration).toLong().coerceIn(0L, safeDuration)
-                                            isDraggingSeekSlider = false
-                                            pendingSeekTargetMs = newPos
-                                            onSeek(newPos)
-                                        } else {
-                                            val tapPos = (downProgress * safeDuration).toLong().coerceIn(0L, safeDuration)
-                                            pendingSeekTargetMs = tapPos
-                                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                            onSeek(tapPos)
-                                        }
-                                        break
-                                    }
-
-                                    val delta = change.positionChange()
-                                    if (!lockedScrub) {
-                                        accumDx += delta.x
-                                        accumDy += delta.y
-                                        if (abs(accumDx) > touchSlop && abs(accumDx) >= abs(accumDy)) {
-                                            lockedScrub = true
-                                            anchorY = change.position.y
-                                            latestProgress = (downProgress + (accumDx / widthPx)).coerceIn(0f, 1f)
-                                            isDraggingSeekSlider = true
-                                            dragProgress = latestProgress
-                                            scrubPrecisionLabel = "1:1 SCRUB"
-                                            scrubDeltaMs = (latestProgress * safeDuration).toLong() - positionMs
-                                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                            change.consume()
-                                        } else if (abs(accumDy) > touchSlop && abs(accumDy) > abs(accumDx)) {
-                                            break
-                                        }
-                                    } else {
-                                        val verticalOffset = abs(change.position.y - anchorY)
-                                        val sensitivity = when {
-                                            verticalOffset >= fineBand2Px -> 0.25f
-                                            verticalOffset >= fineBand1Px -> 0.5f
-                                            else -> 1.0f
-                                        }
-                                        val nextLabel = when {
-                                            verticalOffset >= fineBand2Px -> "FINE 0.25×"
-                                            verticalOffset >= fineBand1Px -> "HALF 0.5×"
-                                            else -> "1:1 SCRUB"
-                                        }
-                                        if (nextLabel != scrubPrecisionLabel) {
-                                            scrubPrecisionLabel = nextLabel
-                                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                        }
-                                        latestProgress = (latestProgress + (delta.x / widthPx) * sensitivity).coerceIn(0f, 1f)
-                                        dragProgress = latestProgress
-                                        scrubDeltaMs = (latestProgress * safeDuration).toLong() - positionMs
-                                        change.consume()
-                                    }
-                                }
-                                if (lockedScrub && isDraggingSeekSlider) {
-                                    isDraggingSeekSlider = false
-                                }
-                            }
-                        }
-                        .testTag("playback_scrubber"),
-                    contentAlignment = Alignment.CenterStart
-                ) {
-                    Canvas(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(26.dp)
-                    ) {
-                        val trackH = trackHeightDp.toPx()
-                        val centerY = size.height / 2f
-                        val topY = centerY - trackH / 2f
-
-                        drawRoundRect(
-                            color = palette.interactiveSurface.copy(alpha = 0.72f),
-                            topLeft = Offset(0f, topY),
-                            size = Size(size.width, trackH),
-                            cornerRadius = CornerRadius(trackH / 2f, trackH / 2f)
-                        )
-
-                        val tickCount = 24
-                        val tickMajorColor = if (palette.isDark) Color(0x45FFFFFF) else Color(0x400F172A)
-                        val tickMinorColor = if (palette.isDark) Color(0x20FFFFFF) else Color(0x1E0F172A)
-                        for (i in 1 until tickCount) {
-                            val tx = (i / tickCount.toFloat()) * size.width
-                            val isMajor = i % 6 == 0
-                            val tickHalf = if (isMajor) 4.5.dp.toPx() else 2.2.dp.toPx()
-                            drawLine(
-                                color = if (isMajor) tickMajorColor else tickMinorColor,
-                                start = Offset(tx, centerY - tickHalf),
-                                end = Offset(tx, centerY + tickHalf),
-                                strokeWidth = 1.dp.toPx()
-                            )
-                        }
-
-                        if (loopAFrac != null && loopBFrac != null && loopBFrac > loopAFrac) {
-                            val startX = loopAFrac * size.width
-                            val endX = loopBFrac * size.width
-                            drawRoundRect(
-                                color = palette.electricCyan.copy(alpha = 0.30f),
-                                topLeft = Offset(startX, topY - 1.5.dp.toPx()),
-                                size = Size((endX - startX).coerceAtLeast(2f), trackH + 3.dp.toPx()),
-                                cornerRadius = CornerRadius(trackH / 2f, trackH / 2f)
-                            )
-                        }
-
-                        val activeW = (animatedProgress * size.width).coerceAtLeast(0f)
-                        if (activeW > 0f) {
-                            if (isDraggingSeekSlider) {
-                                drawRoundRect(
-                                    brush = Brush.horizontalGradient(
-                                        colors = listOf(palette.electricCyan.copy(alpha = 0.25f), palette.bitPerfectEmerald.copy(alpha = 0.28f)),
-                                        startX = 0f,
-                                        endX = size.width
-                                    ),
-                                    topLeft = Offset(0f, topY - 2.5.dp.toPx()),
-                                    size = Size(activeW, trackH + 5.dp.toPx()),
-                                    cornerRadius = CornerRadius((trackH + 5.dp.toPx()) / 2f, (trackH + 5.dp.toPx()) / 2f)
-                                )
-                            }
-                            drawRoundRect(
-                                brush = Brush.horizontalGradient(
-                                    colors = listOf(palette.electricCyan, palette.bitPerfectEmerald),
-                                    startX = 0f,
-                                    endX = size.width
-                                ),
-                                topLeft = Offset(0f, topY),
-                                size = Size(activeW, trackH),
-                                cornerRadius = CornerRadius(trackH / 2f, trackH / 2f)
-                            )
-                        }
+                FrostedWaveformSeekBar(
+                    waveformBars = waveformBars,
+                    animatedProgress = animatedProgress,
+                    safeDuration = safeDuration,
+                    positionMs = positionMs,
+                    isDraggingSeekSlider = isDraggingSeekSlider,
+                    isLoopActive = isLoopActive,
+                    loopStartMs = loopStartMs,
+                    loopEndMs = loopEndMs,
+                    isCompact = isCompact,
+                    scrubPrecisionLabel = scrubPrecisionLabel,
+                    onDragStart = { progress, precision, delta ->
+                        isDraggingSeekSlider = true
+                        dragProgress = progress
+                        scrubPrecisionLabel = precision
+                        scrubDeltaMs = delta
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    },
+                    onDragMove = { progress, precision, delta ->
+                        dragProgress = progress
+                        scrubPrecisionLabel = precision
+                        scrubDeltaMs = delta
+                    },
+                    onDragEnd = { targetMs ->
+                        isDraggingSeekSlider = false
+                        pendingSeekTargetMs = targetMs
+                        onSeek(targetMs)
+                    },
+                    onTapSeek = { targetMs ->
+                        pendingSeekTargetMs = targetMs
+                        onSeek(targetMs)
+                    },
+                    onJumpToLoopPoint = { jumpMs ->
+                        pendingSeekTargetMs = jumpMs
+                        onSeek(jumpMs)
                     }
-
-                    val thumbW = with(density) { thumbWidthDp.toPx() }
-                    val thumbX = ((animatedProgress * widthPx) - thumbW / 2f)
-                        .coerceIn(0f, (widthPx - thumbW).coerceAtLeast(0f))
-                    Box(
-                        modifier = Modifier
-                            .offset { IntOffset(thumbX.roundToInt(), 0) }
-                            .width(thumbWidthDp)
-                            .height(thumbHeightDp)
-                            .shadow(if (isDraggingSeekSlider) 12.dp else 8.dp, RoundedCornerShape(3.dp), spotColor = palette.electricCyan)
-                            .clip(RoundedCornerShape(3.dp))
-                            .background(if (palette.isDark) Color.White else palette.textPrimary)
-                            .border(1.2.dp, palette.electricCyan, RoundedCornerShape(3.dp))
-                    )
-                }
-
-                if (loopStartMs != null && safeDuration > 0) {
-                    val fractionA = (loopStartMs.toFloat() / safeDuration).coerceIn(0f, 1f)
-                    val offsetA = ((availableWidth - 24.dp) * fractionA).coerceAtLeast(0.dp)
-                    Box(
-                        modifier = Modifier
-                            .align(Alignment.TopStart)
-                            .padding(start = offsetA)
-                            .clip(RoundedCornerShape(4.dp))
-                            .background(if (isLoopActive) palette.electricCyan else palette.textSecondary)
-                            .border(0.5.dp, palette.pitchBlack, RoundedCornerShape(4.dp))
-                            .clickable {
-                                pendingSeekTargetMs = loopStartMs
-                                onSeek(loopStartMs)
-                            }
-                            .padding(horizontal = 4.dp, vertical = 1.dp)
-                            .testTag("seek_marker_pin_a"),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text(
-                            text = "A",
-                            color = palette.accentOnPrimary,
-                            fontSize = 8.sp,
-                            fontWeight = FontWeight.Bold,
-                            fontFamily = PlusJakartaSans
-                        )
-                    }
-                }
-
-                if (loopEndMs != null && safeDuration > 0) {
-                    val fractionB = (loopEndMs.toFloat() / safeDuration).coerceIn(0f, 1f)
-                    val offsetB = ((availableWidth - 24.dp) * fractionB).coerceAtLeast(0.dp)
-                    Box(
-                        modifier = Modifier
-                            .align(Alignment.TopStart)
-                            .padding(start = offsetB)
-                            .clip(RoundedCornerShape(4.dp))
-                            .background(if (isLoopActive) palette.electricCyan else palette.textSecondary)
-                            .border(0.5.dp, palette.pitchBlack, RoundedCornerShape(4.dp))
-                            .clickable {
-                                val jumpTarget = loopStartMs ?: (loopEndMs - 1000L).coerceAtLeast(0L)
-                                pendingSeekTargetMs = jumpTarget
-                                onSeek(jumpTarget)
-                            }
-                            .padding(horizontal = 4.dp, vertical = 1.dp)
-                            .testTag("seek_marker_pin_b"),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text(
-                            text = "B",
-                            color = palette.accentOnPrimary,
-                            fontSize = 8.sp,
-                            fontWeight = FontWeight.Bold,
-                            fontFamily = PlusJakartaSans
-                        )
-                    }
-                }
-            }
+                )
             }
 
             Row(

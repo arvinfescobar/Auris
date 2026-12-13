@@ -1,14 +1,15 @@
 package com.example
 
 import android.content.Intent
+import android.content.res.Configuration
 import android.os.Bundle
+import android.view.KeyEvent
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
-import android.content.res.Configuration
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.tween
@@ -170,6 +171,26 @@ class MainActivity : ComponentActivity() {
     override fun onTrimMemory(level: Int) {
         super.onTrimMemory(level)
         com.example.data.art.ArtworkManager.onTrimMemory(level)
+    }
+
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        if (viewModel.isBitPerfectHardwareVolumeRockerActive()) {
+            when (event.keyCode) {
+                KeyEvent.KEYCODE_VOLUME_UP -> {
+                    if (event.action == KeyEvent.ACTION_DOWN) {
+                        viewModel.adjustBitPerfectVolumeStep(+1)
+                    }
+                    return true
+                }
+                KeyEvent.KEYCODE_VOLUME_DOWN -> {
+                    if (event.action == KeyEvent.ACTION_DOWN) {
+                        viewModel.adjustBitPerfectVolumeStep(-1)
+                    }
+                    return true
+                }
+            }
+        }
+        return super.dispatchKeyEvent(event)
     }
 
     private fun handleIncomingIntent(intent: Intent?) {
@@ -375,6 +396,9 @@ fun MainAppScreen(
     val scanProgress by viewModel.scanProgress.collectAsStateWithLifecycle()
     val hybridScanProgress by viewModel.hybridScanProgress.collectAsStateWithLifecycle()
     val safTreeUris by viewModel.safTreeUris.collectAsStateWithLifecycle()
+    val autoScanSelectedFoldersOnStartup by viewModel.autoScanSelectedFoldersOnStartup.collectAsStateWithLifecycle()
+    val selectedScanFolders by viewModel.selectedScanFolders.collectAsStateWithLifecycle()
+    val selectedSafScanUris by viewModel.selectedSafScanUris.collectAsStateWithLifecycle()
     val scanBannerText by viewModel.scanBannerText.collectAsStateWithLifecycle()
     val playbackError by viewModel.playbackError.collectAsStateWithLifecycle()
     val isLyricsVisible by viewModel.isLyricsVisible.collectAsStateWithLifecycle()
@@ -630,6 +654,11 @@ fun MainAppScreen(
             hybridProgress = hybridScanProgress,
             scanBannerText = scanBannerText,
             savedSafFolders = safTreeUris,
+            persistedSelectedFolders = selectedScanFolders,
+            persistedSelectedSafFolders = selectedSafScanUris,
+            autoScanOnStartupEnabled = autoScanSelectedFoldersOnStartup,
+            onToggleAutoScanOnStartup = { viewModel.setAutoScanSelectedFoldersOnStartup(it) },
+            onUpdateSelectedScanTargets = { local, saf -> viewModel.setSelectedScanTargets(local, saf) },
             onAddSafFolder = { viewModel.addSafTreeUri(it) },
             onRemoveSafFolder = { viewModel.removeSafTreeUri(it) },
             onImportAudioFiles = { uris -> viewModel.importAudioDocumentUris(uris) },
@@ -932,6 +961,10 @@ fun MainAppScreen(
                         settings = settings,
                         streamLockdownStatus = streamLockdownStatus,
                         rawCoverArtReport = rawCoverArtReport,
+                        autoScanSelectedFoldersOnStartup = autoScanSelectedFoldersOnStartup,
+                        onToggleAutoScanSelectedFoldersOnStartup = {
+                            viewModel.setAutoScanSelectedFoldersOnStartup(it)
+                        },
                         onThemeModeChange = { viewModel.setThemeMode(it) },
                         onToggleRawCoverArt = { viewModel.toggleRawCoverArt(it) },
                         isAccelerometerAvailable = viewModel.isAccelerometerAvailable,
@@ -965,6 +998,7 @@ fun MainAppScreen(
                         onToggleBypassDsp = { viewModel.toggleBypassDsp(it) },
                         onToggleGapless = { viewModel.toggleGapless(it) },
                         onDsdPlaybackModeChange = { viewModel.setDsdPlaybackMode(it) },
+                        onAdaptiveNoiseShapingModeChange = { viewModel.setAdaptiveNoiseShapingMode(it) },
                         onLatencyProfileChange = { viewModel.setLatencyProfile(it) },
                         adaptiveDmaPlanSummary = adaptiveDmaPlan.summary,
                         onToggleAdaptiveDmaBuffer = { viewModel.toggleAdaptiveDmaBuffer(it) },

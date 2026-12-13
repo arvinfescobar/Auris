@@ -4,6 +4,7 @@
 #include "LockFreeRingBuffer.h"
 #include <libusb.h>
 #include <atomic>
+#include <condition_variable>
 #include <cstdint>
 #include <mutex>
 #include <string>
@@ -232,7 +233,7 @@ private:
     int32_t claimedAcIntf_ = -1;
     int32_t claimedAsIntf_ = -1;
 
-    LockFreeRingBuffer ringBuffer_{1u << 21}; // 2 MiB lock-free PCM ring buffer
+    LockFreeRingBuffer ringBuffer_{1u << 22}; // 4 MiB lock-free PCM ring buffer (up to 32-bit / 768 kHz headroom)
 
     std::vector<libusb_transfer*> outTransfers_;
     std::vector<std::vector<uint8_t>> outTransferBuffers_;
@@ -294,6 +295,14 @@ private:
     std::atomic<int32_t> activeStreamMode_{USB_STREAM_PCM};
     std::atomic<bool> dopIdleOddFrame_{false};
     std::atomic<bool> featureUnitMuted_{false};
+
+    std::mutex ringNotifyMutex_;
+    std::condition_variable ringSpaceCv_;
+    std::condition_variable ringDrainCv_;
+    std::atomic<int32_t> writeWaiters_{0};
+    std::atomic<int32_t> drainWaiters_{0};
+    std::atomic<int32_t> pcmFadeTotalFrames_{0};
+    std::atomic<int32_t> pcmFadeRemainingFrames_{0};
 
     std::vector<uint8_t> scratchChunk_;
 };

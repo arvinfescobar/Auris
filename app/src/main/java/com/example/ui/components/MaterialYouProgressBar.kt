@@ -89,6 +89,7 @@ fun MaterialYouPlaybackSeekBar(
     onDragEnd: (seekTargetMs: Long) -> Unit,
     onTapSeek: (seekTargetMs: Long) -> Unit,
     onJumpToLoopPoint: (Long) -> Unit,
+    waveformBars: FloatArray? = null,
     modifier: Modifier = Modifier
 ) {
     val scheme = MaterialTheme.colorScheme
@@ -293,9 +294,15 @@ fun MaterialYouPlaybackSeekBar(
                         val barW = ((size.width - gap * (bars - 1)) / bars).coerceAtLeast(2f)
                         val seed = ((currentTrack?.id ?: 7L) * 31L).toInt()
                         val maxHalfH = (trackH * 1.45f).coerceIn(6.dp.toPx(), size.height * 0.44f)
+                        val hasRealBars = waveformBars != null && waveformBars.isNotEmpty()
                         for (i in 0 until bars) {
                             val bx = i * (barW + gap)
-                            val waveEnv = 0.35f + 0.65f * abs(sin((i * 0.68f + (seed % 17)) + if (isPlaying) wavePhase * 0.3f else 0f))
+                            val waveEnv = if (hasRealBars) {
+                                val srcIdx = ((i * waveformBars!!.size) / bars).coerceIn(0, waveformBars.lastIndex)
+                                waveformBars[srcIdx].coerceIn(0.10f, 1.0f)
+                            } else {
+                                0.35f + 0.65f * abs(sin((i * 0.68f + (seed % 17)) + if (isPlaying) wavePhase * 0.3f else 0f))
+                            }
                             val halfH = (maxHalfH * waveEnv).coerceAtLeast(2.dp.toPx())
                             val frac = (bx + barW * 0.5f) / size.width
                             val barColor = if (frac <= animatedProgress) activeColor else inactiveColor

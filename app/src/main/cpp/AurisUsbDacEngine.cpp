@@ -27,6 +27,7 @@ constexpr uint8_t USB_DT_INTERFACE_DESC = 0x04;
 constexpr uint8_t USB_DT_ENDPOINT_DESC = 0x05;
 constexpr uint8_t USB_DT_CS_INTERFACE = 0x24;
 constexpr uint8_t USB_DT_CS_ENDPOINT = 0x25;
+constexpr uint8_t USB_DT_SS_EP_COMP = 0x30;
 
 constexpr uint8_t USB_CLASS_AUDIO = 0x01;
 constexpr uint8_t USB_SUBCLASS_AUDIOCONTROL = 0x01;
@@ -195,6 +196,7 @@ bool AurisUsbDacEngine::parseRawConfigurationDescriptors(const uint8_t* raw, int
     int32_t curAltSetting = 0;
 
     bool hasActiveAsAlt = false;
+    bool lastEpWasOutIso = false;
     UsbAltSettingProfile curAlt{};
 
     auto flushCurAlt = [&]() {
@@ -208,6 +210,7 @@ bool AurisUsbDacEngine::parseRawConfigurationDescriptors(const uint8_t* raw, int
             out.outProfiles.push_back(curAlt);
         }
         hasActiveAsAlt = false;
+        lastEpWasOutIso = false;
         curAlt = UsbAltSettingProfile{};
     };
 
@@ -417,6 +420,7 @@ bool AurisUsbDacEngine::parseRawConfigurationDescriptors(const uint8_t* raw, int
                 }
             }
         } else if (dType == USB_DT_ENDPOINT_DESC && hasActiveAsAlt && dLen >= 7) {
+            lastEpWasOutIso = false;
             const uint8_t epAddr = d[2];
             const uint8_t bmAttr = d[3];
             const uint16_t rawMaxPkt = readLe16(d + 4);
@@ -436,10 +440,20 @@ bool AurisUsbDacEngine::parseRawConfigurationDescriptors(const uint8_t* raw, int
                     curAlt.maxPacketBytes = totalMaxPkt;
                     curAlt.isoInterval = interval;
                     curAlt.syncType = syncType;
+                    lastEpWasOutIso = true;
                 } else if (isIn && (usageType == 0x01u || curAlt.outEndpointAddr != 0) && curAlt.fbEndpointAddr == 0) {
                     curAlt.fbEndpointAddr = epAddr;
                 }
             }
+        } else if (dType == USB_DT_SS_EP_COMP && hasActiveAsAlt && lastEpWasOutIso && dLen >= 6) {
+            // SuperSpeed USB 3.x Endpoint Companion carries wBytesPerInterval (up to 48 KB/interval)
+            const int32_t ssBytesPerInterval = static_cast<int32_t>(readLe16(d + 4));
+            if (ssBytesPerInterval > curAlt.maxPacketBytes) {
+                curAlt.maxPacketBytes = ssBytesPerInterval;
+            }
+            lastEpWasOutIso = false;
+        } else {
+            lastEpWasOutIso = false;
         }
 
         pos += dLen;
@@ -713,6 +727,9 @@ const UsbAltSettingProfile* AurisUsbDacEngine::selectBestProfile(
         }
 
         int score = 0;
+        if (maxSamplesPerPkt > 0 && neededSamplesCeil <= maxSamplesPerPkt) {
+            score += 1500; // Prefer alt-settings whose ISO wMaxPacketSize accommodates full bandwidth (e.g. 768kHz/32-bit)
+        }
         if (prof.channels == safeReqCh) score += 2000;
         else if (prof.channels == 2) score += 1500;
 
@@ -1229,6 +1246,8 @@ bool AurisUsbDacEngine::openAndStart(
     framesWrittenRing_.store(0);
     framesSentUsb_.store(0);
     lastLibusbError_.store(0);
+    pcmFadeTotalFrames_.store(0, std::memory_order_release);
+    pcmFadeRemainingFrames_.store(0, std::memory_order_release);
 
     if (!startIsoTransfersLocked()) {
         stopAndClose();
@@ -1476,6 +1495,58 @@ void AurisUsbDacEngine::fillIsoOutPacket(uint8_t* dst, int32_t& outLenBytes) {
     }
 
     const size_t got = ringBuffer_.readAligned(dst, wantedBytes, static_cast<size_t>(frameBytes));
+    if (got > 0 && mode == USB_STREAM_PCM) {
+        int32_t remFade = pcmFadeRemainingFrames_.load(std::memory_order_acquire);
+        const int32_t totFade = pcmFadeTotalFrames_.load(std::memory_order_relaxed);
+        if (remFade > 0 && totFade > 0) {
+            const int32_t gotFrames = static_cast<int32_t>(got / static_cast<size_t>(frameBytes));
+            const int32_t framesToFade = std::min(gotFrames, remFade);
+            for (int32_t f = 0; f < framesToFade; ++f) {
+                const int32_t doneIdx = totFade - (remFade - f);
+                const float gain = static_cast<float>(doneIdx + 1) / static_cast<float>(totFade);
+                const size_t frameBase = static_cast<size_t>(f) * static_cast<size_t>(frameBytes);
+                for (int32_t c = 0; c < ch; ++c) {
+                    const size_t sOff = frameBase + static_cast<size_t>(c) * static_cast<size_t>(subslot);
+                    if (subslot == 2) {
+                        const int16_t s = static_cast<int16_t>(
+                            static_cast<uint16_t>(dst[sOff]) |
+                            (static_cast<uint16_t>(dst[sOff + 1]) << 8));
+                        const int32_t scaled = static_cast<int32_t>(static_cast<float>(s) * gain);
+                        const int16_t out = static_cast<int16_t>(std::clamp(scaled, -32768, 32767));
+                        dst[sOff] = static_cast<uint8_t>(out & 0xFF);
+                        dst[sOff + 1] = static_cast<uint8_t>((out >> 8) & 0xFF);
+                    } else if (subslot == 3) {
+                        uint32_t u = static_cast<uint32_t>(dst[sOff]) |
+                                     (static_cast<uint32_t>(dst[sOff + 1]) << 8) |
+                                     (static_cast<uint32_t>(dst[sOff + 2]) << 16);
+                        if (u & 0x800000u) u |= 0xFF000000u;
+                        const int32_t s24 = static_cast<int32_t>(u);
+                        const int32_t out = std::clamp(
+                            static_cast<int32_t>(static_cast<double>(s24) * static_cast<double>(gain)),
+                            -8388608, 8388607);
+                        dst[sOff] = static_cast<uint8_t>(out & 0xFF);
+                        dst[sOff + 1] = static_cast<uint8_t>((out >> 8) & 0xFF);
+                        dst[sOff + 2] = static_cast<uint8_t>((out >> 16) & 0xFF);
+                    } else if (subslot >= 4) {
+                        const int32_t s32 = static_cast<int32_t>(
+                            static_cast<uint32_t>(dst[sOff]) |
+                            (static_cast<uint32_t>(dst[sOff + 1]) << 8) |
+                            (static_cast<uint32_t>(dst[sOff + 2]) << 16) |
+                            (static_cast<uint32_t>(dst[sOff + 3]) << 24));
+                        const double scaled = static_cast<double>(s32) * static_cast<double>(gain);
+                        const int32_t out = (scaled >= 2147483647.0)
+                            ? INT32_MAX
+                            : (scaled <= -2147483648.0 ? INT32_MIN : static_cast<int32_t>(scaled));
+                        dst[sOff] = static_cast<uint8_t>(out & 0xFF);
+                        dst[sOff + 1] = static_cast<uint8_t>((out >> 8) & 0xFF);
+                        dst[sOff + 2] = static_cast<uint8_t>((out >> 16) & 0xFF);
+                        dst[sOff + 3] = static_cast<uint8_t>((out >> 24) & 0xFF);
+                    }
+                }
+            }
+            pcmFadeRemainingFrames_.store(std::max(0, remFade - framesToFade), std::memory_order_release);
+        }
+    }
     if (got < wantedBytes) {
         fillUsbSilence(dst + got, wantedBytes - got);
         if (got == 0 && framesWrittenRing_.load(std::memory_order_relaxed) > 0) {
@@ -1493,6 +1564,8 @@ void AurisUsbDacEngine::handleIsoOutTransfer(struct libusb_transfer* transfer) {
     } else if (transfer->status == LIBUSB_TRANSFER_NO_DEVICE) {
         isDisconnected_.store(true, std::memory_order_release);
         activeInflightTransfers_.fetch_sub(1, std::memory_order_acq_rel);
+        ringSpaceCv_.notify_all();
+        ringDrainCv_.notify_all();
         return;
     } else if (transfer->status != LIBUSB_TRANSFER_CANCELLED) {
         isoErrors_.fetch_add(1, std::memory_order_relaxed);
@@ -1501,6 +1574,8 @@ void AurisUsbDacEngine::handleIsoOutTransfer(struct libusb_transfer* transfer) {
 
     if (stopRequested_.load(std::memory_order_acquire) || isDisconnected_.load(std::memory_order_acquire)) {
         activeInflightTransfers_.fetch_sub(1, std::memory_order_acq_rel);
+        ringSpaceCv_.notify_all();
+        ringDrainCv_.notify_all();
         return;
     }
 
@@ -1523,6 +1598,12 @@ void AurisUsbDacEngine::handleIsoOutTransfer(struct libusb_transfer* transfer) {
         }
         lastLibusbError_.store(sr);
         activeInflightTransfers_.fetch_sub(1, std::memory_order_acq_rel);
+    }
+    if (writeWaiters_.load(std::memory_order_relaxed) > 0) {
+        ringSpaceCv_.notify_one();
+    }
+    if (drainWaiters_.load(std::memory_order_relaxed) > 0 && ringBuffer_.availableRead() == 0) {
+        ringDrainCv_.notify_all();
     }
 }
 
@@ -1557,16 +1638,28 @@ int32_t AurisUsbDacEngine::writeRawBytes(const uint8_t* data, int32_t byteCount)
             framesWrittenRing_.fetch_add(static_cast<uint64_t>(w / frameBytes), std::memory_order_relaxed);
             spinIdle = 0;
         } else {
-            if (isPaused_.load(std::memory_order_acquire)) {
+            const bool paused = isPaused_.load(std::memory_order_acquire);
+            if (paused) {
                 spinIdle = 0;
             } else {
                 spinIdle++;
-                if (spinIdle > 1500) {
-                    // 1500 * 3ms = 4.5s stalled USB ring -> treat as disconnect/stall
+                if (spinIdle > 380) {
+                    // 380 * ~12ms = ~4.5s stalled USB ring -> treat as disconnect/stall
                     return -110;
                 }
             }
-            std::this_thread::sleep_for(std::chrono::milliseconds(3));
+            writeWaiters_.fetch_add(1, std::memory_order_relaxed);
+            {
+                std::unique_lock<std::mutex> lk(ringNotifyMutex_);
+                ringSpaceCv_.wait_for(lk, std::chrono::milliseconds(paused ? 50 : 12), [&]() {
+                    return abortWrites_.load(std::memory_order_acquire) ||
+                           stopRequested_.load(std::memory_order_acquire) ||
+                           isDisconnected_.load(std::memory_order_acquire) ||
+                           (!isPaused_.load(std::memory_order_acquire) &&
+                            ringBuffer_.availableWrite() >= std::min<size_t>(remaining, frameBytes));
+                });
+            }
+            writeWaiters_.fetch_sub(1, std::memory_order_relaxed);
         }
     }
     return isDisconnected_.load(std::memory_order_acquire) ? -32 : totalWritten;
@@ -1574,6 +1667,8 @@ int32_t AurisUsbDacEngine::writeRawBytes(const uint8_t* data, int32_t byteCount)
 
 bool AurisUsbDacEngine::pause() {
     isPaused_.store(true, std::memory_order_release);
+    ringSpaceCv_.notify_all();
+    ringDrainCv_.notify_all();
     return true;
 }
 
@@ -1584,34 +1679,66 @@ bool AurisUsbDacEngine::resume() {
             setFeatureUnitMuteLocked(false, actualChannels_.load(std::memory_order_relaxed));
         }
     }
+    if (activeStreamMode_.load(std::memory_order_acquire) == USB_STREAM_PCM) {
+        const int32_t sr = std::max(8000, actualSampleRate_.load(std::memory_order_relaxed));
+        const int32_t rampFrames = std::clamp(sr / 400, 48, 512);
+        pcmFadeTotalFrames_.store(rampFrames, std::memory_order_release);
+        pcmFadeRemainingFrames_.store(rampFrames, std::memory_order_release);
+    } else {
+        pcmFadeTotalFrames_.store(0, std::memory_order_release);
+        pcmFadeRemainingFrames_.store(0, std::memory_order_release);
+    }
     isPaused_.store(false, std::memory_order_release);
+    ringSpaceCv_.notify_all();
     return true;
 }
 
 bool AurisUsbDacEngine::flush() {
     ringBuffer_.reset();
+    pcmFadeTotalFrames_.store(0, std::memory_order_release);
+    pcmFadeRemainingFrames_.store(0, std::memory_order_release);
+    ringSpaceCv_.notify_all();
+    ringDrainCv_.notify_all();
     return true;
 }
 
 bool AurisUsbDacEngine::drain(int32_t timeoutMs) {
     const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(std::max(50, timeoutMs));
+    drainWaiters_.fetch_add(1, std::memory_order_relaxed);
     while (std::chrono::steady_clock::now() < deadline) {
         if (stopRequested_.load(std::memory_order_acquire) ||
             isDisconnected_.load(std::memory_order_acquire) ||
             abortWrites_.load(std::memory_order_acquire)) {
+            drainWaiters_.fetch_sub(1, std::memory_order_relaxed);
             return true;
         }
         if (ringBuffer_.availableRead() == 0) {
-            std::this_thread::sleep_for(std::chrono::milliseconds(16));
+            drainWaiters_.fetch_sub(1, std::memory_order_relaxed);
+            const int32_t pktsPerSec = std::max(1, packetsPerSecond_.load(std::memory_order_relaxed));
+            const int32_t pktsPerXfer = std::max(1, packetsPerTransfer_.load(std::memory_order_relaxed));
+            const int32_t inflight = std::max(1, activeInflightTransfers_.load(std::memory_order_relaxed));
+            const int64_t inflightMs = std::clamp(
+                (static_cast<int64_t>(inflight) * static_cast<int64_t>(pktsPerXfer) * 1000LL) / pktsPerSec,
+                12LL, 64LL);
+            std::this_thread::sleep_for(std::chrono::milliseconds(inflightMs));
             return true;
         }
-        std::this_thread::sleep_for(std::chrono::milliseconds(8));
+        std::unique_lock<std::mutex> lk(ringNotifyMutex_);
+        ringDrainCv_.wait_until(lk, deadline, [&]() {
+            return stopRequested_.load(std::memory_order_acquire) ||
+                   isDisconnected_.load(std::memory_order_acquire) ||
+                   abortWrites_.load(std::memory_order_acquire) ||
+                   ringBuffer_.availableRead() == 0;
+        });
     }
+    drainWaiters_.fetch_sub(1, std::memory_order_relaxed);
     return true;
 }
 
 void AurisUsbDacEngine::abortWrites() {
     abortWrites_.store(true, std::memory_order_release);
+    ringSpaceCv_.notify_all();
+    ringDrainCv_.notify_all();
 }
 
 void AurisUsbDacEngine::stopIsoTransfersAndThreads() {
@@ -1723,8 +1850,16 @@ UsbDacTelemetrySnapshot AurisUsbDacEngine::getTelemetry() {
     const int32_t frameBytes = std::max(2, s.channels * s.subslotBytes);
     s.ringFilledFrames = static_cast<int32_t>(ringBuffer_.availableRead() / static_cast<size_t>(frameBytes));
     if (s.sampleRate > 0) {
-        s.estimatedLatencyMs = static_cast<int32_t>(
-            ((static_cast<int64_t>(s.ringFilledFrames) * 1000LL) / s.sampleRate) + 8LL);
+        const int32_t pktsPerSec = std::max(1, s.packetsPerSecond);
+        const int32_t pktsPerXfer = std::max(1, packetsPerTransfer_.load(std::memory_order_relaxed));
+        const int32_t inflight = std::max(0, activeInflightTransfers_.load(std::memory_order_relaxed));
+        const int64_t ringMs = (static_cast<int64_t>(s.ringFilledFrames) * 1000LL) / s.sampleRate;
+        const int64_t inflightMs = (inflight > 0)
+            ? std::clamp(
+                (static_cast<int64_t>(inflight) * static_cast<int64_t>(pktsPerXfer) * 1000LL) / pktsPerSec,
+                4LL, 64LL)
+            : 0LL;
+        s.estimatedLatencyMs = static_cast<int32_t>(ringMs + inflightMs);
     }
     return s;
 }

@@ -12,8 +12,10 @@ import android.content.IntentFilter
 import android.content.pm.ServiceInfo
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.media.AudioAttributes
 import android.media.AudioManager
 import android.media.MediaMetadata
+import android.media.VolumeProvider
 import android.media.session.MediaSession
 import android.media.session.PlaybackState
 import android.os.Build
@@ -174,6 +176,7 @@ class AurisPlaybackService : Service() {
             isActive = true
         }
         activeMediaSession = mediaSession
+        applyRemoteVolumeBindingLocked(cachedUseRemoteBitPerfectVol, cachedRemoteVolStep100)
     }
 
     private fun applyWakeLockForState(state: PlaybackLifecycleState) {
@@ -244,6 +247,56 @@ class AurisPlaybackService : Service() {
         private var currentLifecycleStateCache: PlaybackLifecycleState = PlaybackLifecycleState.IDLE
         private var currentIsShuffleCache: Boolean = false
         private var currentRepeatModeCache: PlaybackRepeatMode = PlaybackRepeatMode.REPEAT_OFF
+        private var lastMediaSessionMetadataKey: String = ""
+        @Volatile private var cachedUseRemoteBitPerfectVol: Boolean = false
+        @Volatile private var cachedRemoteVolStep100: Int = 100
+        private var activeVolumeProvider: VolumeProvider? = null
+        private var appliedRemoteVolMode: Boolean? = null
+
+        fun syncRemoteVolumeState(useRemoteBitPerfect: Boolean, step100: Int) {
+            val safeStep = step100.coerceIn(0, 100)
+            cachedUseRemoteBitPerfectVol = useRemoteBitPerfect
+            cachedRemoteVolStep100 = safeStep
+            applyRemoteVolumeBindingLocked(useRemoteBitPerfect, safeStep)
+        }
+
+        private fun applyRemoteVolumeBindingLocked(useRemoteBitPerfect: Boolean, step100: Int) {
+            val session = activeMediaSession ?: return
+            if (useRemoteBitPerfect) {
+                val existing = activeVolumeProvider
+                if (appliedRemoteVolMode != true || existing == null) {
+                    val provider = object : VolumeProvider(VOLUME_CONTROL_ABSOLUTE, 100, step100) {
+                        override fun onAdjustVolume(direction: Int) {
+                            AudioEngineHolder.instance?.adjustBitPerfectVolumeStep(direction)
+                        }
+
+                        override fun onSetVolumeTo(volume: Int) {
+                            AudioEngineHolder.instance?.setBitPerfectVolumeStep100(volume)
+                        }
+                    }
+                    activeVolumeProvider = provider
+                    try {
+                        session.setPlaybackToRemote(provider)
+                        appliedRemoteVolMode = true
+                    } catch (_: Throwable) {}
+                } else if (existing.currentVolume != step100) {
+                    try {
+                        existing.currentVolume = step100
+                    } catch (_: Throwable) {}
+                }
+            } else if (appliedRemoteVolMode != false) {
+                activeVolumeProvider = null
+                try {
+                    session.setPlaybackToLocal(
+                        AudioAttributes.Builder()
+                            .setUsage(AudioAttributes.USAGE_MEDIA)
+                            .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
+                            .build()
+                    )
+                    appliedRemoteVolMode = false
+                } catch (_: Throwable) {}
+            }
+        }
 
         private fun ensureNotificationChannel(context: Context) {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
@@ -376,15 +429,20 @@ class AurisPlaybackService : Service() {
                     )
                 session.setPlaybackState(stateBuilder.build())
 
-                val metaBuilder = MediaMetadata.Builder()
-                    .putString(MediaMetadata.METADATA_KEY_TITLE, title)
-                    .putString(MediaMetadata.METADATA_KEY_ARTIST, artist)
-                    .putString(MediaMetadata.METADATA_KEY_ALBUM, album)
-                    .putLong(MediaMetadata.METADATA_KEY_DURATION, durationMs.coerceAtLeast(0L))
-                if (artworkBitmap != null) {
-                    metaBuilder.putBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART, artworkBitmap)
+                val artKey = "${track?.signatureHash.orEmpty()}|${track?.artworkUri.orEmpty()}|${track?.artworkDrawable.orEmpty()}"
+                val metadataKey = "$title|$artist|$album|${durationMs.coerceAtLeast(0L)}|$artKey"
+                if (metadataKey != lastMediaSessionMetadataKey) {
+                    lastMediaSessionMetadataKey = metadataKey
+                    val metaBuilder = MediaMetadata.Builder()
+                        .putString(MediaMetadata.METADATA_KEY_TITLE, title)
+                        .putString(MediaMetadata.METADATA_KEY_ARTIST, artist)
+                        .putString(MediaMetadata.METADATA_KEY_ALBUM, album)
+                        .putLong(MediaMetadata.METADATA_KEY_DURATION, durationMs.coerceAtLeast(0L))
+                    if (artworkBitmap != null) {
+                        metaBuilder.putBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART, artworkBitmap)
+                    }
+                    session.setMetadata(metaBuilder.build())
                 }
-                session.setMetadata(metaBuilder.build())
             }
 
             val contentIntent = PendingIntent.getActivity(

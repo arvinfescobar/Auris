@@ -738,7 +738,7 @@ void AurisAAudioEngine::armFadeInRampLocked() {
         return;
     }
     const int32_t sr = std::max(8000, actualSampleRate_.load(std::memory_order_relaxed));
-    const int32_t rampFrames = std::clamp(sr / 65, 256, 2048);
+    const int32_t rampFrames = std::clamp(sr / 400, 48, 512);
     fadeTotalFrames_.store(rampFrames, std::memory_order_release);
     fadeRemainingFrames_.store(rampFrames, std::memory_order_release);
 }

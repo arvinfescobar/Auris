@@ -93,6 +93,7 @@ class EnginePreferencesStore(context: Context) {
                 put("bypassDeviceDsp", settings.bypassDeviceDsp)
                 put("isGaplessEnabled", settings.isGaplessEnabled)
                 put("dsdPlaybackMode", settings.dsdPlaybackMode.name)
+                put("adaptiveNoiseShapingMode", settings.adaptiveNoiseShapingMode.name)
                 put("latencyProfile", settings.latencyProfile.name)
                 put("isAdaptiveDmaBufferEnabled", settings.isAdaptiveDmaBufferEnabled)
                 put("preBufferDurationSec", settings.preBufferDurationSec.toDouble())
@@ -134,6 +135,7 @@ class EnginePreferencesStore(context: Context) {
                     bypassDeviceDsp = obj.optBoolean("bypassDeviceDsp", defaults.bypassDeviceDsp),
                     isGaplessEnabled = obj.optBoolean("isGaplessEnabled", defaults.isGaplessEnabled),
                     dsdPlaybackMode = parseEnum(obj.optString("dsdPlaybackMode", defaults.dsdPlaybackMode.name), defaults.dsdPlaybackMode),
+                    adaptiveNoiseShapingMode = parseEnum(obj.optString("adaptiveNoiseShapingMode", defaults.adaptiveNoiseShapingMode.name), defaults.adaptiveNoiseShapingMode),
                     latencyProfile = parseEnum(obj.optString("latencyProfile", defaults.latencyProfile.name), defaults.latencyProfile),
                     isAdaptiveDmaBufferEnabled = obj.optBoolean("isAdaptiveDmaBufferEnabled", defaults.isAdaptiveDmaBufferEnabled),
                     preBufferDurationSec = obj.optDouble("preBufferDurationSec", defaults.preBufferDurationSec.toDouble()).toFloat().coerceIn(0.5f, 10.0f),

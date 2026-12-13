@@ -90,6 +90,10 @@ class AndeTrackSource private constructor(
         return nativeDecoder?.getNextDopMarker() == true
     }
 
+    fun setDsdNoiseShapingMode(mode: Int) {
+        nativeDecoder?.setDsdNoiseShapingMode(mode)
+    }
+
     fun seekUs(targetUs: Long): Long {
         val safeUs = targetUs.coerceIn(0L, durationUs.coerceAtLeast(targetUs))
         currentPtsUs = safeUs

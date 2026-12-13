@@ -2,6 +2,7 @@
 #define AURIS_DSD_DECODER_H
 
 #include <array>
+#include <atomic>
 #include <cstddef>
 #include <cstdint>
 #include <vector>
@@ -67,6 +68,8 @@ public:
     int32_t outputSampleRate() const { return outputSampleRateHz_; }
     int32_t outputAndroidEncoding() const { return outputAndroidEncoding_; }
     bool nextDopOddMarker() const { return dopOddMarker_; }
+    void setNoiseShapingMode(int32_t mode);
+    int32_t noiseShapingMode() const { return noiseShapingMode_.load(std::memory_order_acquire); }
 
     bool seekUs(int64_t targetUs);
 
@@ -86,6 +89,8 @@ private:
 
     bool refillNormalizedChannelBytes(size_t minBytesNeeded);
     void rebuildDecimationLut(int32_t bytesPerStep);
+    void resetNoiseShaper();
+    double nextTpdfDither();
     float decimateStepAt(int32_t channel, size_t startHistByteIdx) const;
     int32_t emitNativeU32(uint8_t* outBuffer, size_t maxBytes, int64_t* outPtsUs, bool* outEos);
     int32_t emitDop(uint8_t* outBuffer, size_t maxBytes, bool pack32Bit, int64_t* outPtsUs, bool* outEos);
@@ -119,6 +124,9 @@ private:
     std::array<float, 4> resampRing_[kMaxChannels]{};
     double resampPhase_ = 0.0;
     bool resampPrimed_ = false;
+    std::atomic<int32_t> noiseShapingMode_{0};
+    double dsdShaperErr_[kMaxChannels][3]{};
+    uint64_t dsdDitherRngState_ = 0x5A17D28F93B4E107ULL;
 };
 
 } // namespace auris

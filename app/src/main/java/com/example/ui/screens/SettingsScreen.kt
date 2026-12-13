@@ -49,6 +49,7 @@ import androidx.compose.material.icons.outlined.NotificationsOff
 import androidx.compose.material.icons.outlined.Palette
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Route
+import androidx.compose.material.icons.outlined.RuleFolder
 import androidx.compose.material.icons.outlined.Security
 import androidx.compose.material.icons.outlined.Shuffle
 import androidx.compose.material.icons.outlined.Speed
@@ -90,6 +91,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.audio.decoder.AndeBenchmarkEngine
 import com.example.audio.decoder.AndeBenchmarkReport
+import com.example.audio.engine.AdaptiveNoiseShapingMode
 import com.example.audio.engine.AppThemeMode
 import com.example.audio.engine.AudioEngineDiagnostics
 import com.example.audio.engine.AudioRoutingPreference
@@ -121,6 +123,8 @@ fun SettingsScreen(
     settings: AudiophileSettings,
     streamLockdownStatus: StreamLockdownStatus = StreamLockdownStatus(),
     rawCoverArtReport: RawArtworkCapabilityReport? = null,
+    autoScanSelectedFoldersOnStartup: Boolean = false,
+    onToggleAutoScanSelectedFoldersOnStartup: (Boolean) -> Unit = {},
     onThemeModeChange: (AppThemeMode) -> Unit = {},
     onToggleRawCoverArt: (Boolean) -> Unit = {},
     isAccelerometerAvailable: Boolean = true,
@@ -148,6 +152,7 @@ fun SettingsScreen(
     onToggleBypassDsp: (Boolean) -> Unit,
     onToggleGapless: (Boolean) -> Unit,
     onDsdPlaybackModeChange: (DsdPlaybackMode) -> Unit = {},
+    onAdaptiveNoiseShapingModeChange: (AdaptiveNoiseShapingMode) -> Unit = {},
     onLatencyProfileChange: (LatencyProfile) -> Unit,
     adaptiveDmaPlanSummary: String = "",
     onToggleAdaptiveDmaBuffer: (Boolean) -> Unit = {},
@@ -637,6 +642,64 @@ fun SettingsScreen(
             }
         }
 
+        // Section: Library & Cold-Boot Startup Scanner
+        SettingsSection(title = "LIBRARY & STARTUP SCANNER") {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 48.dp)
+                    .clickable {
+                        onToggleAutoScanSelectedFoldersOnStartup(!autoScanSelectedFoldersOnStartup)
+                    }
+                    .padding(vertical = 4.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(
+                    modifier = Modifier
+                        .weight(1f)
+                        .padding(end = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.RuleFolder,
+                        contentDescription = null,
+                        tint = if (autoScanSelectedFoldersOnStartup) palette.electricCyan else palette.textTertiary,
+                        modifier = Modifier.size(20.dp)
+                    )
+                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(
+                            text = com.example.data.scanner.ColdBootAutoScanPlanner.AUTO_SCAN_SETTING_LABEL,
+                            color = palette.textPrimary,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            fontFamily = PlusJakartaSans
+                        )
+                        Text(
+                            text = "Runs strictly once when Auris launches cold, scanning only your checked folders while excluding Internal Storage Downloads.",
+                            color = palette.textTertiary,
+                            fontSize = 10.5.sp,
+                            fontFamily = PlusJakartaSans
+                        )
+                    }
+                }
+                Switch(
+                    checked = autoScanSelectedFoldersOnStartup,
+                    onCheckedChange = onToggleAutoScanSelectedFoldersOnStartup,
+                    colors = SwitchDefaults.colors(
+                        checkedThumbColor = palette.accentOnPrimary,
+                        checkedTrackColor = palette.electricCyan,
+                        uncheckedThumbColor = palette.textTertiary,
+                        uncheckedTrackColor = palette.interactiveSurface
+                    ),
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .testTag("auto_scan_startup_switch")
+                )
+            }
+        }
+
         // Section: 5 Audio Transports & Transfer Engine
         SettingsSection(
             title = "AUDIO TRANSPORT & TRANSFER ENGINE",
@@ -710,14 +773,10 @@ fun SettingsScreen(
                     genericDriverDiagnostics.status == GenericDriverConnectionStatus.PERMISSION_DENIED -> "PERMISSION"
                 genericDriverDiagnostics.status == GenericDriverConnectionStatus.OPEN_ERROR -> "USB ERROR"
                 genericDriverDiagnostics.isUsbDacAttached -> genericDriverDiagnostics.uacVersionLabel
-                else -> "LIBUSB 32/384K"
+                else -> "LIBUSB"
             }
-            val genericDescription = when {
-                isGenericSelected && genericDriverDiagnostics.isUsbDacAttached ->
-                    "5. ${genericDriverDiagnostics.deviceName} (${genericDriverDiagnostics.vidPidFormatted}) — ${genericDriverDiagnostics.statusMessage}"
-                else ->
-                    "5. Userspace libusb UAC1/UAC2/UAC3 driver up to 32-bit / 384 kHz. Completely bypasses Android AudioMixer for direct bit-perfect USB DAC output."
-            }
+            val genericDescription =
+                "5. Generic USB Driver via libusb if your device doesn't support Native USB Bit-Perfect."
             OutputEngineOption(
                 title = "Generic Driver (libusb Bit-Perfect)",
                 description = genericDescription,
@@ -1270,6 +1329,121 @@ fun SettingsScreen(
                         Icon(Icons.Default.Check, contentDescription = "Selected", tint = palette.electricCyan, modifier = Modifier.size(18.dp))
                     }
                 }
+            }
+        }
+
+        // Section: Adaptive Noise Shaping (DSD-to-PCM & Final Quantization)
+        SettingsSection(title = "ADAPTIVE NOISE SHAPING") {
+            val activeShapingLabel = signalPath?.noiseShapingStatus ?: "Idle (${settings.adaptiveNoiseShapingMode.title})"
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .aurisGlassPanel(
+                        shape = RoundedCornerShape(12.dp),
+                        tintColor = palette.electricCyan,
+                        tintAlpha = if (palette.isDark) 0.10f else 0.08f,
+                        borderColor = palette.electricCyan.copy(alpha = 0.28f)
+                    )
+                    .padding(horizontal = 10.dp, vertical = 8.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "Active Stage",
+                    color = palette.textSecondary,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Medium,
+                    fontFamily = PlusJakartaSans
+                )
+                Text(
+                    text = activeShapingLabel,
+                    color = palette.electricCyan,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    fontFamily = PlusJakartaSans,
+                    textAlign = TextAlign.End
+                )
+            }
+
+            Spacer(modifier = Modifier.height(4.dp))
+
+            AdaptiveNoiseShapingMode.entries.forEachIndexed { idx, mode ->
+                if (idx > 0) HorizontalDivider(color = palette.glassBorder)
+                val selected = settings.adaptiveNoiseShapingMode == mode
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .minimumInteractiveComponentSize()
+                        .clip(RoundedCornerShape(12.dp))
+                        .clickable { onAdaptiveNoiseShapingModeChange(mode) }
+                        .background(if (selected) palette.electricCyan.copy(alpha = 0.12f) else Color.Transparent)
+                        .border(1.dp, if (selected) palette.electricCyan.copy(alpha = 0.35f) else Color.Transparent, RoundedCornerShape(12.dp))
+                        .padding(10.dp)
+                        .testTag("noise_shaping_option_${mode.name.lowercase()}"),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Row(
+                        modifier = Modifier.weight(1f),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.GraphicEq,
+                            contentDescription = null,
+                            tint = if (selected) palette.electricCyan else palette.textTertiary,
+                            modifier = Modifier.size(20.dp)
+                        )
+                        Column {
+                            Text(
+                                text = mode.title,
+                                color = if (selected) palette.electricCyan else palette.textPrimary,
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                fontFamily = PlusJakartaSans
+                            )
+                            Text(
+                                text = mode.subtitle,
+                                color = palette.textSecondary,
+                                fontSize = 11.sp,
+                                fontFamily = PlusJakartaSans
+                            )
+                        }
+                    }
+                    if (selected) {
+                        Icon(Icons.Default.Check, contentDescription = "Selected", tint = palette.electricCyan, modifier = Modifier.size(18.dp))
+                    }
+                }
+            }
+
+            HorizontalDivider(color = palette.glassBorder)
+
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .aurisGlassPanel(
+                        shape = RoundedCornerShape(12.dp),
+                        tintColor = palette.tubeAmber,
+                        tintAlpha = if (palette.isDark) 0.10f else 0.08f,
+                        borderColor = palette.tubeAmber.copy(alpha = 0.32f)
+                    )
+                    .padding(10.dp)
+                    .testTag("noise_shaping_warning_card"),
+                verticalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                Text(
+                    text = "Audiophile Guidance • Native PCM & Native DSD Stay Untouched",
+                    color = palette.tubeAmber,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    fontFamily = PlusJakartaSans
+                )
+                Text(
+                    text = "Auris automatically bypasses shaping on bit-exact Native PCM and Native DSD / DoP passthrough. Noise shaping never runs continuously on already-quantized audio, and high sample rates (>= 88.2 kHz) bound ultrasonic noise energy to protect downstream analog equipment.",
+                    color = palette.textSecondary,
+                    fontSize = 11.sp,
+                    fontFamily = PlusJakartaSans
+                )
             }
         }
 

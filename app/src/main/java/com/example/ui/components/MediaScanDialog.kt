@@ -47,10 +47,13 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
@@ -66,6 +69,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.data.scanner.ColdBootAutoScanPlanner
 import com.example.data.scanner.HybridScanProgress
 import com.example.data.scanner.StageStatus
 import com.example.ui.ScanProgressState
@@ -80,6 +84,11 @@ fun MediaScanDialog(
     hybridProgress: HybridScanProgress = HybridScanProgress(isScanning = scanProgress.isScanning),
     scanBannerText: String?,
     savedSafFolders: List<String> = emptyList(),
+    persistedSelectedFolders: List<String>? = null,
+    persistedSelectedSafFolders: List<String>? = null,
+    autoScanOnStartupEnabled: Boolean = false,
+    onToggleAutoScanOnStartup: (Boolean) -> Unit = {},
+    onUpdateSelectedScanTargets: (localFolders: List<String>, safUris: List<String>) -> Unit = { _, _ -> },
     onAddSafFolder: (String) -> Unit = {},
     onRemoveSafFolder: (String) -> Unit = {},
     onImportAudioFiles: (List<Uri>) -> Unit = {},
@@ -153,15 +162,46 @@ fun MediaScanDialog(
         list.distinct().filter { File(it).exists() }
     }
 
+    val extraInternalDownloads = remember {
+        val dl = try {
+            Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)?.absolutePath
+        } catch (_: Throwable) {
+            null
+        }
+        listOfNotNull(dl)
+    }
+
     val selectedFolders = remember {
         mutableStateListOf<String>().apply {
-            addAll(standardFolders.take(3))
+            if (persistedSelectedFolders != null) {
+                addAll(persistedSelectedFolders)
+            } else {
+                addAll(
+                    ColdBootAutoScanPlanner.defaultSelectedFoldersExcludingDownloads(
+                        discoveredStandardFolders = standardFolders,
+                        extraInternalDownloadRoots = extraInternalDownloads
+                    )
+                )
+            }
         }
     }
-    val selectedSafUris = remember(savedSafFolders) {
+    val selectedSafUris = remember(savedSafFolders, persistedSelectedSafFolders) {
         mutableStateListOf<String>().apply {
-            addAll(savedSafFolders)
+            if (persistedSelectedSafFolders != null) {
+                addAll(persistedSelectedSafFolders.filter { savedSafFolders.contains(it) })
+            } else {
+                addAll(savedSafFolders)
+            }
         }
+    }
+    LaunchedEffect(persistedSelectedFolders) {
+        if (persistedSelectedFolders != null && selectedFolders.toList() != persistedSelectedFolders) {
+            selectedFolders.clear()
+            selectedFolders.addAll(persistedSelectedFolders)
+        }
+    }
+    val persistFolderTargets: () -> Unit = {
+        onUpdateSelectedScanTargets(selectedFolders.toList(), selectedSafUris.toList())
     }
 
     AlertDialog(
@@ -493,7 +533,13 @@ fun MediaScanDialog(
                                 fontFamily = PlusJakartaSans
                             )
 
-                            standardFolders.forEach { folderPath ->
+                            val displayFolderList = remember(standardFolders, selectedFolders.size) {
+                                (standardFolders + selectedFolders).map {
+                                    ColdBootAutoScanPlanner.normalizePath(it)
+                                }.filter { it.isNotBlank() }.distinct()
+                            }
+
+                            displayFolderList.forEach { folderPath ->
                                 val isChecked = selectedFolders.contains(folderPath)
                                 Row(
                                     modifier = Modifier
@@ -504,6 +550,7 @@ fun MediaScanDialog(
                                         .clickable {
                                             if (isChecked) selectedFolders.remove(folderPath)
                                             else selectedFolders.add(folderPath)
+                                            persistFolderTargets()
                                         }
                                         .padding(horizontal = 8.dp, vertical = 6.dp),
                                     verticalAlignment = Alignment.CenterVertically
@@ -511,8 +558,12 @@ fun MediaScanDialog(
                                     Checkbox(
                                         checked = isChecked,
                                         onCheckedChange = {
-                                            if (it) selectedFolders.add(folderPath)
-                                            else selectedFolders.remove(folderPath)
+                                            if (it && !selectedFolders.contains(folderPath)) {
+                                                selectedFolders.add(folderPath)
+                                            } else if (!it) {
+                                                selectedFolders.remove(folderPath)
+                                            }
+                                            persistFolderTargets()
                                         },
                                         colors = CheckboxDefaults.colors(
                                             checkedColor = palette.electricCyan,
@@ -556,6 +607,7 @@ fun MediaScanDialog(
                                         .clickable {
                                             if (isSafChecked) selectedSafUris.remove(safUri)
                                             else selectedSafUris.add(safUri)
+                                            persistFolderTargets()
                                         }
                                         .padding(horizontal = 8.dp, vertical = 6.dp),
                                     verticalAlignment = Alignment.CenterVertically
@@ -563,8 +615,12 @@ fun MediaScanDialog(
                                     Checkbox(
                                         checked = isSafChecked,
                                         onCheckedChange = {
-                                            if (it) selectedSafUris.add(safUri)
-                                            else selectedSafUris.remove(safUri)
+                                            if (it && !selectedSafUris.contains(safUri)) {
+                                                selectedSafUris.add(safUri)
+                                            } else if (!it) {
+                                                selectedSafUris.remove(safUri)
+                                            }
+                                            persistFolderTargets()
                                         },
                                         colors = CheckboxDefaults.colors(
                                             checkedColor = palette.electricCyan,
@@ -698,9 +754,10 @@ fun MediaScanDialog(
                                 trailingIcon = {
                                     if (customPathInput.isNotBlank()) {
                                         IconButton(onClick = {
-                                            val trimmed = customPathInput.trim()
+                                            val trimmed = ColdBootAutoScanPlanner.normalizePath(customPathInput)
                                             if (trimmed.isNotEmpty() && !selectedFolders.contains(trimmed)) {
                                                 selectedFolders.add(trimmed)
+                                                persistFolderTargets()
                                                 customPathInput = ""
                                             }
                                         }) {
@@ -718,6 +775,63 @@ fun MediaScanDialog(
                                 ),
                                 modifier = Modifier.fillMaxWidth()
                             )
+
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .defaultMinSize(minHeight = 48.dp)
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(palette.pitchBlack.copy(alpha = 0.55f))
+                                    .border(
+                                        width = 0.6.dp,
+                                        color = if (autoScanOnStartupEnabled) palette.electricCyan.copy(alpha = 0.45f) else palette.glassBorder,
+                                        shape = RoundedCornerShape(10.dp)
+                                    )
+                                    .clickable {
+                                        persistFolderTargets()
+                                        onToggleAutoScanOnStartup(!autoScanOnStartupEnabled)
+                                    }
+                                    .padding(horizontal = 10.dp, vertical = 8.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .padding(end = 8.dp),
+                                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                                ) {
+                                    Text(
+                                        text = ColdBootAutoScanPlanner.AUTO_SCAN_SETTING_LABEL,
+                                        color = palette.textPrimary,
+                                        fontSize = 11.5.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        fontFamily = PlusJakartaSans
+                                    )
+                                    Text(
+                                        text = "Runs only on cold launch using selected folders; keeps Internal Storage Downloads excluded.",
+                                        color = palette.textTertiary,
+                                        fontSize = 10.sp,
+                                        fontFamily = PlusJakartaSans
+                                    )
+                                }
+                                Switch(
+                                    checked = autoScanOnStartupEnabled,
+                                    onCheckedChange = { enabled ->
+                                        persistFolderTargets()
+                                        onToggleAutoScanOnStartup(enabled)
+                                    },
+                                    colors = SwitchDefaults.colors(
+                                        checkedThumbColor = palette.accentOnPrimary,
+                                        checkedTrackColor = palette.electricCyan,
+                                        uncheckedThumbColor = palette.textTertiary,
+                                        uncheckedTrackColor = palette.interactiveSurface
+                                    ),
+                                    modifier = Modifier
+                                        .minimumInteractiveComponentSize()
+                                        .testTag("media_scan_auto_scan_startup_switch")
+                                )
+                            }
                         }
                     }
                 }
@@ -742,6 +856,7 @@ fun MediaScanDialog(
                 Button(
                     onClick = {
                         if (scanMode == 1) {
+                            persistFolderTargets()
                             val local = selectedFolders.toList().takeIf { it.isNotEmpty() }
                             val saf = selectedSafUris.toList()
                             onStartScan(local, saf)

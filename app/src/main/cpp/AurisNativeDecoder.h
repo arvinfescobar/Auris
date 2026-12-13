@@ -120,6 +120,8 @@ public:
 
     bool getNextDopMarker() const { return dsdDecoder_.nextDopOddMarker(); }
 
+    void setDsdNoiseShapingMode(int32_t mode) { dsdDecoder_.setNoiseShapingMode(mode); }
+
     bool seekUs(int64_t targetUs);
 
     /**

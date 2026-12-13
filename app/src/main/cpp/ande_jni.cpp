@@ -174,6 +174,19 @@ Java_com_example_audio_nativeengine_NativeDecodeEngine_nativeGetNextDopMarker(
     return (dec && dec->getNextDopMarker()) ? JNI_TRUE : JNI_FALSE;
 }
 
+JNIEXPORT void JNICALL
+Java_com_example_audio_nativeengine_NativeDecodeEngine_nativeSetDsdNoiseShapingMode(
+    JNIEnv* /*env*/,
+    jobject /*thiz*/,
+    jlong handle,
+    jint mode
+) {
+    auto* dec = fromDecoderHandle(handle);
+    if (dec) {
+        dec->setDsdNoiseShapingMode(mode);
+    }
+}
+
 JNIEXPORT jint JNICALL
 Java_com_example_audio_nativeengine_NativeDecodeEngine_nativeReadPacket(
     JNIEnv* env,

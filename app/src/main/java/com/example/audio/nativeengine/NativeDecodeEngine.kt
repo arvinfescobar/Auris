@@ -218,6 +218,14 @@ class NativeDecodeEngine {
         }
     }
 
+    fun setDsdNoiseShapingMode(mode: Int) {
+        val h = nativeHandle
+        if (!NativeAAudioEngine.isNativeLoaded() || h == 0L) return
+        try {
+            nativeSetDsdNoiseShapingMode(h, mode)
+        } catch (_: Throwable) {}
+    }
+
     fun readPacket(
         outBytes: ByteArray,
         metaLongs: LongArray,
@@ -317,6 +325,7 @@ class NativeDecodeEngine {
     ): Boolean
     private external fun nativeGetDsdStreamInfo(handle: Long, outInts: IntArray): Boolean
     private external fun nativeGetNextDopMarker(handle: Long): Boolean
+    private external fun nativeSetDsdNoiseShapingMode(handle: Long, mode: Int)
     private external fun nativeReadPacket(
         handle: Long,
         outBytes: ByteArray,

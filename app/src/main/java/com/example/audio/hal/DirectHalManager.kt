@@ -672,6 +672,7 @@ class DirectHalManager(private val context: Context) {
                 outputEngine == OutputEngineType.USB_GENERIC_LIBUSB -> {
                     routeLabel = "libusb Generic USB DAC"
                     val usbFloor = when {
+                        safeSr >= 705600 -> 16384
                         safeSr >= 352800 -> 8192
                         safeSr >= 176400 -> 4096
                         safeSr >= 88200 -> 2048

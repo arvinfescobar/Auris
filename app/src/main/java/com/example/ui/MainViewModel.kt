@@ -176,6 +176,20 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     )
     val safTreeUris: StateFlow<List<String>> = _safTreeUris.asStateFlow()
 
+    private val _autoScanSelectedFoldersOnStartup = MutableStateFlow(
+        prefs.getBoolean(KEY_AUTO_SCAN_STARTUP, false)
+    )
+    val autoScanSelectedFoldersOnStartup: StateFlow<Boolean> =
+        _autoScanSelectedFoldersOnStartup.asStateFlow()
+
+    private val _selectedScanFolders = MutableStateFlow(loadInitialSelectedScanFolders())
+    val selectedScanFolders: StateFlow<List<String>> = _selectedScanFolders.asStateFlow()
+
+    private val _selectedSafScanUris = MutableStateFlow(loadInitialSelectedSafScanUris())
+    val selectedSafScanUris: StateFlow<List<String>> = _selectedSafScanUris.asStateFlow()
+
+    private var hasEvaluatedColdBootAutoScan = false
+
     private var activeScanJob: Job? = null
     private var drBackgroundJob: Job? = null
     private val inFlightDrKeys = java.util.Collections.synchronizedSet(HashSet<String>())
@@ -704,10 +718,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             repository.purgeTestTracksAndPlaylists()
             dspPresetRepository.seedBuiltInPresetsIfEmpty()
             dspPresetRepository.syncBuiltInPresets()
-            if (repository.hasPendingEnrichment()) {
-                resumePendingEnrichmentInBackground()
-            } else {
-                startBackgroundDynamicRangeWorker()
+            val coldBootStarted = triggerColdBootAutoScanIfEnabled()
+            if (!coldBootStarted) {
+                if (repository.hasPendingEnrichment()) {
+                    resumePendingEnrichmentInBackground()
+                } else {
+                    startBackgroundDynamicRangeWorker()
+                }
             }
         }
 
@@ -939,13 +956,113 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         if (uriString.isBlank()) return
         val updated = (_safTreeUris.value + uriString).distinct().sorted()
         _safTreeUris.value = updated
-        prefs.edit().putStringSet("saf_tree_uris", updated.toSet()).apply()
+        val updatedSelected = (_selectedSafScanUris.value + uriString).distinct().sorted()
+        _selectedSafScanUris.value = updatedSelected
+        prefs.edit()
+            .putStringSet("saf_tree_uris", updated.toSet())
+            .putStringSet(KEY_SELECTED_SAF_SCAN_URIS, updatedSelected.toSet())
+            .putBoolean(KEY_SELECTED_SAF_SCAN_URIS_INITIALIZED, true)
+            .apply()
     }
 
     fun removeSafTreeUri(uriString: String) {
         val updated = _safTreeUris.value.filter { it != uriString }
         _safTreeUris.value = updated
-        prefs.edit().putStringSet("saf_tree_uris", updated.toSet()).apply()
+        val updatedSelected = _selectedSafScanUris.value.filter { it != uriString }
+        _selectedSafScanUris.value = updatedSelected
+        prefs.edit()
+            .putStringSet("saf_tree_uris", updated.toSet())
+            .putStringSet(KEY_SELECTED_SAF_SCAN_URIS, updatedSelected.toSet())
+            .putBoolean(KEY_SELECTED_SAF_SCAN_URIS_INITIALIZED, true)
+            .apply()
+    }
+
+    fun setAutoScanSelectedFoldersOnStartup(enabled: Boolean) {
+        _autoScanSelectedFoldersOnStartup.value = enabled
+        prefs.edit().putBoolean(KEY_AUTO_SCAN_STARTUP, enabled).apply()
+    }
+
+    fun setSelectedScanTargets(localFolders: List<String>, safUris: List<String>) {
+        val cleanLocal = localFolders
+            .map { com.example.data.scanner.ColdBootAutoScanPlanner.normalizePath(it) }
+            .filter { it.isNotBlank() }
+            .distinct()
+        val cleanSaf = safUris
+            .map { it.trim() }
+            .filter { it.isNotBlank() }
+            .distinct()
+        _selectedScanFolders.value = cleanLocal
+        _selectedSafScanUris.value = cleanSaf
+        prefs.edit()
+            .putStringSet(KEY_SELECTED_SCAN_FOLDERS, cleanLocal.toSet())
+            .putBoolean(KEY_SELECTED_SCAN_FOLDERS_INITIALIZED, true)
+            .putStringSet(KEY_SELECTED_SAF_SCAN_URIS, cleanSaf.toSet())
+            .putBoolean(KEY_SELECTED_SAF_SCAN_URIS_INITIALIZED, true)
+            .apply()
+    }
+
+    private fun getInternalDownloadRoots(): List<String> {
+        val dl = try {
+            android.os.Environment.getExternalStoragePublicDirectory(android.os.Environment.DIRECTORY_DOWNLOADS)?.absolutePath
+        } catch (_: Throwable) {
+            null
+        }
+        return listOfNotNull(dl)
+    }
+
+    private fun loadInitialSelectedScanFolders(): List<String> {
+        if (prefs.getBoolean(KEY_SELECTED_SCAN_FOLDERS_INITIALIZED, false)) {
+            return (prefs.getStringSet(KEY_SELECTED_SCAN_FOLDERS, emptySet()) ?: emptySet())
+                .map { com.example.data.scanner.ColdBootAutoScanPlanner.normalizePath(it) }
+                .filter { it.isNotBlank() }
+                .distinct()
+                .sorted()
+        }
+        val extraDl = getInternalDownloadRoots()
+        val discovered = com.example.data.scanner.ColdBootAutoScanPlanner.discoverStandardScanFolders(extraDl)
+        return com.example.data.scanner.ColdBootAutoScanPlanner.defaultSelectedFoldersExcludingDownloads(
+            discoveredStandardFolders = discovered,
+            extraInternalDownloadRoots = extraDl
+        )
+    }
+
+    private fun loadInitialSelectedSafScanUris(): List<String> {
+        if (prefs.getBoolean(KEY_SELECTED_SAF_SCAN_URIS_INITIALIZED, false)) {
+            return (prefs.getStringSet(KEY_SELECTED_SAF_SCAN_URIS, emptySet()) ?: emptySet())
+                .filter { it.isNotBlank() }
+                .distinct()
+                .sorted()
+        }
+        return _safTreeUris.value
+    }
+
+    /**
+     * Evaluates Cold-Boot Auto-Scan once per fresh ViewModel/process startup.
+     * Never fires when toggled Off, never fires on Activity resume, and never triggers a full scan.
+     */
+    private fun triggerColdBootAutoScanIfEnabled(): Boolean {
+        if (hasEvaluatedColdBootAutoScan) return false
+        hasEvaluatedColdBootAutoScan = true
+        if (!_autoScanSelectedFoldersOnStartup.value) return false
+
+        val filtered = com.example.data.scanner.ColdBootAutoScanPlanner.filterSelectedTargetsExcludingInternalDownloads(
+            selectedLocalFolders = _selectedScanFolders.value,
+            selectedSafTreeUris = _selectedSafScanUris.value,
+            extraInternalDownloadRoots = getInternalDownloadRoots()
+        )
+        if (!com.example.data.scanner.ColdBootAutoScanPlanner.shouldTriggerColdBootScan(
+                toggleEnabled = true,
+                hasEvaluatedColdBoot = false,
+                targets = filtered
+            )
+        ) {
+            return false
+        }
+        val customLocal = filtered.localFolders.takeIf { it.isNotEmpty() }
+        val customSaf = filtered.safTreeUris
+        if (customLocal.isNullOrEmpty() && customSaf.isEmpty()) return false
+        startMediaScan(customFolders = customLocal, safTreeUris = customSaf)
+        return true
     }
 
     private fun resumePendingEnrichmentInBackground() {
@@ -1339,6 +1456,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun refreshStreamLockdownPermission() = audioEngine.refreshStreamLockdownPermission()
     fun setLyricsAutoMmapSync(enabled: Boolean) = audioEngine.setLyricsAutoMmapSync(enabled)
     fun setDsdPlaybackMode(mode: com.example.audio.engine.DsdPlaybackMode) = audioEngine.setDsdPlaybackMode(mode)
+    fun setAdaptiveNoiseShapingMode(mode: com.example.audio.engine.AdaptiveNoiseShapingMode) =
+        audioEngine.setAdaptiveNoiseShapingMode(mode)
+    fun isBitPerfectHardwareVolumeRockerActive(): Boolean = audioEngine.isBitPerfectHardwareVolumeRockerActive()
+    fun adjustBitPerfectVolumeStep(direction: Int) = audioEngine.adjustBitPerfectVolumeStep(direction)
     fun adjustLyricsManualOffsetMs(deltaMs: Long) = audioEngine.adjustLyricsManualOffsetMs(deltaMs)
     fun resetLyricsManualOffset() = audioEngine.resetLyricsManualOffset()
     fun adjustLyricsFontSizeSp(deltaSp: Float) = audioEngine.adjustLyricsFontSizeSp(deltaSp)
@@ -1361,5 +1482,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     override fun onCleared() {
         super.onCleared()
         audioEngine.release()
+    }
+
+    companion object {
+        private const val KEY_AUTO_SCAN_STARTUP = "auto_scan_selected_folders_on_startup"
+        private const val KEY_SELECTED_SCAN_FOLDERS = "selected_scan_folders"
+        private const val KEY_SELECTED_SCAN_FOLDERS_INITIALIZED = "selected_scan_folders_initialized"
+        private const val KEY_SELECTED_SAF_SCAN_URIS = "selected_saf_scan_uris"
+        private const val KEY_SELECTED_SAF_SCAN_URIS_INITIALIZED = "selected_saf_scan_uris_initialized"
     }
 }

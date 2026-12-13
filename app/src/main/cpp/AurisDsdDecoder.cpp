@@ -386,6 +386,36 @@ void AurisDsdDecoder::rebuildDecimationLut(int32_t bytesPerStep) {
     }
     resampPhase_ = 0.0;
     resampPrimed_ = false;
+    resetNoiseShaper();
+}
+
+void AurisDsdDecoder::resetNoiseShaper() {
+    for (size_t ch = 0; ch < kMaxChannels; ++ch) {
+        dsdShaperErr_[ch][0] = 0.0;
+        dsdShaperErr_[ch][1] = 0.0;
+        dsdShaperErr_[ch][2] = 0.0;
+    }
+}
+
+void AurisDsdDecoder::setNoiseShapingMode(int32_t mode) {
+    const int32_t clamped = std::clamp(mode, 0, 2);
+    const int32_t prev = noiseShapingMode_.exchange(clamped, std::memory_order_acq_rel);
+    if (prev != clamped) {
+        resetNoiseShaper();
+    }
+}
+
+double AurisDsdDecoder::nextTpdfDither() {
+    auto nextUniform = [&]() -> double {
+        uint64_t x = dsdDitherRngState_;
+        x ^= x << 13;
+        x ^= x >> 7;
+        x ^= x << 17;
+        dsdDitherRngState_ = x;
+        // Convert top 53 bits to [-0.5, +0.5]
+        return (static_cast<double>(x >> 11) * (1.0 / 9007199254740992.0)) - 0.5;
+    };
+    return nextUniform() + nextUniform();
 }
 
 void AurisDsdDecoder::configureOutput(
@@ -408,16 +438,20 @@ void AurisDsdDecoder::configureOutput(
         outputSampleRateHz_ = std::max(44100, info_.dsdSampleRateHz / 16);
         outputAndroidEncoding_ = kAndroidPcm32Bit;
     } else {
-        targetPcmRateHz_ = std::clamp(targetPcmSampleRateHz, 44100, 384000);
+        targetPcmRateHz_ = std::clamp(targetPcmSampleRateHz, 44100, 768000);
         // Byte rate is dsdSampleRateHz / 8 (e.g., 352800 for DSD64, 705600 for DSD128).
         const int32_t byteRate = std::max(88200, info_.dsdSampleRateHz / 8);
-        // Choose intermediate integer-byte step rate >= targetPcmRateHz_ (up to 352800 / 176400)
-        int32_t desiredInterm = (targetPcmRateHz_ >= 176400) ? 352800 : 176400;
-        if (targetPcmRateHz_ == 88200 || targetPcmRateHz_ == 44100) {
+        // Choose intermediate integer-byte step rate matching high-rate targets up to 705.6k/768k
+        int32_t desiredInterm = 176400;
+        if (targetPcmRateHz_ >= 705600) {
+            desiredInterm = 705600;
+        } else if (targetPcmRateHz_ >= 176400) {
+            desiredInterm = 352800;
+        } else if (targetPcmRateHz_ == 88200 || targetPcmRateHz_ == 44100) {
             desiredInterm = targetPcmRateHz_;
         }
         int32_t step = std::clamp(byteRate / desiredInterm, 1, 16);
-        if (step < 2 && byteRate > 352800) {
+        if (step < 2 && byteRate > desiredInterm && desiredInterm <= 352800) {
             step = 2;
         }
         decimIntermediateRateHz_ = std::max(44100, byteRate / step);
@@ -447,6 +481,7 @@ bool AurisDsdDecoder::seekUs(int64_t targetUs) {
     fifoReadOffset_ = 0;
     resampPhase_ = 0.0;
     resampPrimed_ = false;
+    resetNoiseShaper();
     return true;
 }
 
@@ -687,18 +722,67 @@ int32_t AurisDsdDecoder::emitPcmDecimated(uint8_t* outBuffer, size_t maxBytes, i
     size_t writtenFrames = 0;
     uint8_t* dst = outBuffer;
     float tmpCh[kMaxChannels]{};
+    const int32_t nsMode = noiseShapingMode_.load(std::memory_order_acquire);
+    double c1 = 0.0;
+    double c2 = 0.0;
+    double c3 = 0.0;
+    if (nsMode == 1) {
+        // Moderate: conservative 2nd-order FIR error feedback, damped at >= 176.4 kHz
+        if (targetPcmRateHz_ >= 176400) {
+            c1 = -1.0;
+            c2 = 0.25;
+        } else {
+            c1 = -1.5;
+            c2 = 0.5625;
+        }
+    } else if (nsMode == 2) {
+        // Psychoacoustic: 3rd-order at <= 48 kHz, ultrasonic-bounded at >= 88.2 kHz
+        if (targetPcmRateHz_ >= 176400) {
+            c1 = -0.90;
+            c2 = 0.20;
+            c3 = 0.0;
+        } else if (targetPcmRateHz_ >= 88200) {
+            c1 = -1.30;
+            c2 = 0.42;
+            c3 = 0.0;
+        } else {
+            c1 = -1.85;
+            c2 = 1.15;
+            c3 = -0.26;
+        }
+    }
+
+    auto quantizeDsdSample32Le = [&](double sampleNorm, int32_t ch, uint8_t* outPtr) {
+        int32_t s32;
+        if (nsMode <= 0) {
+            s32 = static_cast<int32_t>(
+                std::clamp(sampleNorm * 2147483647.0, -2147483648.0, 2147483647.0)
+            );
+        } else {
+            const double scaled24 = std::clamp(sampleNorm, -1.0, 1.0) * 8388607.0;
+            auto& e = dsdShaperErr_[static_cast<size_t>(ch)];
+            const double shaped = scaled24 - (c1 * e[0] + c2 * e[1] + c3 * e[2]);
+            const double dithered = shaped + nextTpdfDither();
+            const int32_t q24 = static_cast<int32_t>(
+                std::clamp(std::llround(dithered), -8388608LL, 8388607LL)
+            );
+            const double err = std::clamp(static_cast<double>(q24) - shaped, -3.0, 3.0);
+            e[2] = e[1];
+            e[1] = e[0];
+            e[0] = err;
+            s32 = static_cast<int32_t>(static_cast<uint32_t>(q24) << 8);
+        }
+        outPtr[0] = static_cast<uint8_t>(s32 & 0xFF);
+        outPtr[1] = static_cast<uint8_t>((s32 >> 8) & 0xFF);
+        outPtr[2] = static_cast<uint8_t>((s32 >> 16) & 0xFF);
+        outPtr[3] = static_cast<uint8_t>((s32 >> 24) & 0xFF);
+    };
 
     if (directRatio) {
         while (writtenFrames < maxOutFrames) {
             if (!pushNextDecimatedSample(tmpCh)) break;
             for (int32_t ch = 0; ch < chCount; ++ch) {
-                const int32_t s32 = static_cast<int32_t>(
-                    std::clamp(static_cast<double>(tmpCh[ch]) * 2147483647.0, -2147483648.0, 2147483647.0)
-                );
-                dst[0] = static_cast<uint8_t>(s32 & 0xFF);
-                dst[1] = static_cast<uint8_t>((s32 >> 8) & 0xFF);
-                dst[2] = static_cast<uint8_t>((s32 >> 16) & 0xFF);
-                dst[3] = static_cast<uint8_t>((s32 >> 24) & 0xFF);
+                quantizeDsdSample32Le(static_cast<double>(tmpCh[ch]), ch, dst);
                 dst += 4;
             }
             writtenFrames++;
@@ -738,13 +822,7 @@ int32_t AurisDsdDecoder::emitPcmDecimated(uint8_t* outBuffer, size_t maxBytes, i
             for (int32_t ch = 0; ch < chCount; ++ch) {
                 const auto& r = resampRing_[static_cast<size_t>(ch)];
                 const float sample = softLimitDsdSample(hermite4(r[0], r[1], r[2], r[3], resampPhase_));
-                const int32_t s32 = static_cast<int32_t>(
-                    std::clamp(static_cast<double>(sample) * 2147483647.0, -2147483648.0, 2147483647.0)
-                );
-                dst[0] = static_cast<uint8_t>(s32 & 0xFF);
-                dst[1] = static_cast<uint8_t>((s32 >> 8) & 0xFF);
-                dst[2] = static_cast<uint8_t>((s32 >> 16) & 0xFF);
-                dst[3] = static_cast<uint8_t>((s32 >> 24) & 0xFF);
+                quantizeDsdSample32Le(static_cast<double>(sample), ch, dst);
                 dst += 4;
             }
             resampPhase_ += phaseStep;
