@@ -3,7 +3,7 @@
 #include <cstdint>
 #include <vector>
 
-namespace auris {
+namespace cinencci {
 
 enum class SpectralWindowType : int32_t {
     HANN = 0,
@@ -75,4 +75,4 @@ private:
     std::vector<float> fftImR_;
 };
 
-} // namespace auris
+} // namespace cinencci

@@ -4,7 +4,7 @@ import android.util.Log
 
 /**
  * Low-latency JNI bridge to the native Spatial Audio Framework (SAF v1.3.4) +
- * Eigen 3.4.0 spatial DSP engine bundled inside `libauris_aaudio.so`.
+ * Eigen 3.4.0 spatial DSP engine bundled inside `libcinencci_aaudio.so`.
  */
 class NativeSpatialEngine {
 
@@ -245,10 +245,10 @@ class NativeSpatialEngine {
 
         init {
             isLibraryLoaded = runCatching {
-                System.loadLibrary("auris_aaudio")
+                System.loadLibrary("cinencci_aaudio")
                 true
             }.onFailure { err ->
-                runCatching { Log.w(TAG, "libauris_aaudio could not be loaded: ${err.message}") }
+                runCatching { Log.w(TAG, "libcinencci_aaudio could not be loaded: ${err.message}") }
             }.getOrDefault(false)
         }
     }

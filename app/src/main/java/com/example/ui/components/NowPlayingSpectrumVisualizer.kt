@@ -58,7 +58,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.audio.engine.SpectrumVisualizerDamping
 import com.example.audio.engine.SpectrumVisualizerStyle
-import com.example.ui.theme.AurisColors
+import com.example.ui.theme.CinencciColors
 import com.example.ui.theme.PlusJakartaSans
 import kotlin.math.PI
 import kotlin.math.abs
@@ -123,7 +123,7 @@ fun SpectrumVisualizerConfigDialog(
     onSetEnabled: (Boolean) -> Unit,
     onDismiss: () -> Unit
 ) {
-    val palette = AurisColors
+    val palette = CinencciColors
     val primaryTone = if (palette.isDark) {
         lerp(palette.textPrimary, palette.electricCyan, 0.38f)
     } else {
@@ -176,7 +176,7 @@ fun SpectrumVisualizerConfigDialog(
 
                 Box(
                     modifier = Modifier
-                        .aurisGlassPanel(
+                        .cinencciGlassPanel(
                             shape = RoundedCornerShape(100.dp),
                             tintColor = if (isEnabled) palette.electricCyan else palette.secondarySurface,
                             tintAlpha = if (isEnabled) 0.16f else 0.55f,
@@ -220,7 +220,7 @@ fun SpectrumVisualizerConfigDialog(
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(74.dp)
-                        .aurisGlassPanel(
+                        .cinencciGlassPanel(
                             shape = RoundedCornerShape(14.dp),
                             tintColor = palette.secondarySurface,
                             tintAlpha = if (palette.isDark) 0.62f else 0.74f,
@@ -372,7 +372,7 @@ fun NowPlayingSpectrumCanvas(
     showColor: Boolean = false,
     modifier: Modifier = Modifier
 ) {
-    val palette = AurisColors
+    val palette = CinencciColors
 
     val targetBands = remember(spectrumBands, isPlaying) {
         FloatArray(DISPLAY_BAR_COUNT) { idx ->
@@ -671,7 +671,7 @@ private fun VisualizerConfigChip(
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val palette = AurisColors
+    val palette = CinencciColors
     Box(
         modifier = modifier
             .defaultMinSize(minHeight = 36.dp)

@@ -66,7 +66,7 @@ import com.example.audio.spatial.SafSpatialMode
 import com.example.audio.spatial.SafSurroundLayout
 import com.example.audio.spatial.SafVirtualLayout
 import com.example.audio.spatial.SpatialRuntimeState
-import com.example.ui.theme.AurisColors
+import com.example.ui.theme.CinencciColors
 import com.example.ui.theme.AuroraColors
 import com.example.ui.theme.MistySlateColors
 import com.example.ui.theme.PlusJakartaSans
@@ -106,7 +106,7 @@ fun PeqResponseCanvas(
     isPeqEnabled: Boolean = true,
     modifier: Modifier = Modifier
 ) {
-    val palette = AurisColors
+    val palette = CinencciColors
     val textMeasurer = rememberTextMeasurer()
     var draggedIndex by remember { mutableIntStateOf(-1) }
     val logSpan = remember { log10(DSP_FREQ_RATIO) }
@@ -475,7 +475,7 @@ fun FirResponseAndWaveformCanvas(
     summary: FirImpulseSummary,
     modifier: Modifier = Modifier
 ) {
-    val palette = AurisColors
+    val palette = CinencciColors
     val textMeasurer = rememberTextMeasurer()
     val logSpan = remember { log10(DSP_FREQ_RATIO) }
 
@@ -633,7 +633,7 @@ fun DynamicsTransferCanvas(
     telemetry: DynamicsTelemetry,
     modifier: Modifier = Modifier
 ) {
-    val palette = AurisColors
+    val palette = CinencciColors
     val textMeasurer = rememberTextMeasurer()
     Row(
         modifier = modifier
@@ -748,7 +748,7 @@ fun HarmonicTransferCanvas(
     config: HarmonicConfig,
     modifier: Modifier = Modifier
 ) {
-    val palette = AurisColors
+    val palette = CinencciColors
     Column(
         modifier = modifier
             .fillMaxWidth()
@@ -817,7 +817,7 @@ fun AnalysisVisualizersCanvas(
     snapshot: AudioAnalysisSnapshot,
     modifier: Modifier = Modifier
 ) {
-    val palette = AurisColors
+    val palette = CinencciColors
     Column(
         modifier = modifier
             .fillMaxWidth()
@@ -1000,7 +1000,7 @@ fun SpatialSoundfieldCanvas(
     spatialRuntimeState: SpatialRuntimeState,
     modifier: Modifier = Modifier
 ) {
-    val palette = AurisColors
+    val palette = CinencciColors
     val saf = spatialConfig.safConfig
     val activeMode = SafSpatialMode.fromCode(saf.modeCode)
     val telemetry = spatialRuntimeState.telemetry

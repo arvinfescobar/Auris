@@ -3,7 +3,7 @@
 #include <algorithm>
 #include <cmath>
 
-namespace auris {
+namespace cinencci {
 
 namespace {
 constexpr double kPi = 3.14159265358979323846;
@@ -325,4 +325,4 @@ bool SpectralAnalyzerKernel::computeLogSpectrum(
     return true;
 }
 
-} // namespace auris
+} // namespace cinencci

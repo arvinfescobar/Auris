@@ -43,7 +43,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.example.ui.theme.AurisColors
+import com.example.ui.theme.CinencciColors
 import com.example.ui.theme.PlusJakartaSans
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -177,7 +177,7 @@ fun AlphabetScroller(
     availableLetters: Set<Char> = letters.toSet(),
     onInteraction: ((Boolean) -> Unit)? = null
 ) {
-    val palette = AurisColors
+    val palette = CinencciColors
     var isTouching by remember { mutableStateOf(false) }
     var activeLetter by remember { mutableStateOf<Char?>(null) }
     var scrollerHeight by remember { mutableIntStateOf(0) }

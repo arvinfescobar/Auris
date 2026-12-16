@@ -29,12 +29,12 @@ class ExampleRobolectricTest {
     fun `read string and launcher icon from context`() {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val appName = context.getString(R.string.app_name)
-        assertEquals("Auris", appName)
+        assertEquals("Cinencci", appName)
         assertNotNull(context.getDrawable(R.mipmap.ic_launcher))
         assertNotNull(context.getDrawable(R.mipmap.ic_launcher_round))
-        assertNotNull(context.getDrawable(R.drawable.auris_splash_logo))
+        assertNotNull(context.getDrawable(R.drawable.ic_cinencci_splash_logo))
         assertNotNull(context.getDrawable(R.drawable.ic_launcher_monochrome))
-        assertNotNull(context.getDrawable(R.drawable.ic_auris_notif_mono))
+        assertNotNull(context.getDrawable(R.drawable.ic_cinencci_notif_mono))
     }
 
     @Test
@@ -237,10 +237,10 @@ class ExampleRobolectricTest {
     @Test
     fun `test widget playback state update syncs shuffle and repeat`() {
         val context = ApplicationProvider.getApplicationContext<Context>()
-        com.example.ui.widget.AurisMusicWidgetProvider.updatePlaybackState(
+        com.example.ui.widget.CinencciMusicWidgetProvider.updatePlaybackState(
             context = context,
             title = "Studio Reference",
-            artist = "Auris Test",
+            artist = "Cinencci Test",
             album = "Acoustics",
             isPlaying = true,
             artworkDrawable = null,
@@ -288,7 +288,7 @@ class ExampleRobolectricTest {
     @Test
     fun `test cancelling decoder via stop or new play never triggers stale completion`() {
         val context = ApplicationProvider.getApplicationContext<Context>()
-        val decoder = com.example.audio.decoder.AurisMediaDecoder(context)
+        val decoder = com.example.audio.decoder.CinencciMediaDecoder(context)
         val dsp = com.example.audio.dsp.DspProcessor()
         var completions = 0
         val track = com.example.data.model.Track(
@@ -596,36 +596,36 @@ class ExampleRobolectricTest {
 
         // Case 1: Decoder echoes ENCODING_PCM_FLOAT but emits 16-bit 96kHz PCM -> PTS ratio catches 2 B/sample => ENCODING_PCM_16BIT
         val fakeFloat16 = buildPcm16Bytes(framesPerBuffer)
-        val resolved16 = com.example.audio.decoder.AurisMediaDecoder.verifyDecodedPcmEncoding(
+        val resolved16 = com.example.audio.decoder.CinencciMediaDecoder.verifyDecodedPcmEncoding(
             reportedEncoding = android.media.AudioFormat.ENCODING_PCM_FLOAT,
             sampleRate = sampleRate,
             channelCount = channels,
             frames = listOf(
-                com.example.audio.decoder.AurisMediaDecoder.PreRolledPcmFrame(fakeFloat16, 0L, 0),
-                com.example.audio.decoder.AurisMediaDecoder.PreRolledPcmFrame(fakeFloat16, deltaPtsUs, 0)
+                com.example.audio.decoder.CinencciMediaDecoder.PreRolledPcmFrame(fakeFloat16, 0L, 0),
+                com.example.audio.decoder.CinencciMediaDecoder.PreRolledPcmFrame(fakeFloat16, deltaPtsUs, 0)
             )
         )
         assertEquals(android.media.AudioFormat.ENCODING_PCM_16BIT, resolved16)
 
         // Case 2: Single-buffer fallback when PTS delta unavailable -> IEEE-754 subnormal/exponent check rejects 16-bit int bytes
-        assertFalse(com.example.audio.decoder.AurisMediaDecoder.looksLikeValidPcmFloat(fakeFloat16))
-        val singleBufResolved16 = com.example.audio.decoder.AurisMediaDecoder.verifyDecodedPcmEncoding(
+        assertFalse(com.example.audio.decoder.CinencciMediaDecoder.looksLikeValidPcmFloat(fakeFloat16))
+        val singleBufResolved16 = com.example.audio.decoder.CinencciMediaDecoder.verifyDecodedPcmEncoding(
             reportedEncoding = android.media.AudioFormat.ENCODING_PCM_FLOAT,
             sampleRate = sampleRate,
             channelCount = channels,
-            frames = listOf(com.example.audio.decoder.AurisMediaDecoder.PreRolledPcmFrame(fakeFloat16, 0L, 0))
+            frames = listOf(com.example.audio.decoder.CinencciMediaDecoder.PreRolledPcmFrame(fakeFloat16, 0L, 0))
         )
         assertEquals(android.media.AudioFormat.ENCODING_PCM_16BIT, singleBufResolved16)
 
         // Case 3: Decoder echoes ENCODING_PCM_FLOAT but emits 24-bit packed bytes -> PTS ratio catches 3 B/sample => ENCODING_PCM_24BIT_PACKED
         val fakeFloat24 = buildPcm24PackedBytes(framesPerBuffer)
-        val resolved24 = com.example.audio.decoder.AurisMediaDecoder.verifyDecodedPcmEncoding(
+        val resolved24 = com.example.audio.decoder.CinencciMediaDecoder.verifyDecodedPcmEncoding(
             reportedEncoding = android.media.AudioFormat.ENCODING_PCM_FLOAT,
             sampleRate = sampleRate,
             channelCount = channels,
             frames = listOf(
-                com.example.audio.decoder.AurisMediaDecoder.PreRolledPcmFrame(fakeFloat24, 0L, 0),
-                com.example.audio.decoder.AurisMediaDecoder.PreRolledPcmFrame(fakeFloat24, deltaPtsUs, 0)
+                com.example.audio.decoder.CinencciMediaDecoder.PreRolledPcmFrame(fakeFloat24, 0L, 0),
+                com.example.audio.decoder.CinencciMediaDecoder.PreRolledPcmFrame(fakeFloat24, deltaPtsUs, 0)
             )
         )
         assertEquals(android.media.AudioFormat.ENCODING_PCM_24BIT_PACKED, resolved24)
@@ -634,18 +634,18 @@ class ExampleRobolectricTest {
         val realFloatNormal = buildPcmFloatBytes(framesPerBuffer, 0.35f)
         val realFloatQuiet = buildPcmFloatBytes(framesPerBuffer, 0.0002f)
         val silenceBytes = ByteArray(framesPerBuffer * 8)
-        assertTrue(com.example.audio.decoder.AurisMediaDecoder.looksLikeValidPcmFloat(realFloatNormal))
-        assertTrue(com.example.audio.decoder.AurisMediaDecoder.looksLikeValidPcmFloat(realFloatQuiet))
-        assertTrue(com.example.audio.decoder.AurisMediaDecoder.looksLikeValidPcmFloat(silenceBytes))
+        assertTrue(com.example.audio.decoder.CinencciMediaDecoder.looksLikeValidPcmFloat(realFloatNormal))
+        assertTrue(com.example.audio.decoder.CinencciMediaDecoder.looksLikeValidPcmFloat(realFloatQuiet))
+        assertTrue(com.example.audio.decoder.CinencciMediaDecoder.looksLikeValidPcmFloat(silenceBytes))
         assertEquals(
             android.media.AudioFormat.ENCODING_PCM_FLOAT,
-            com.example.audio.decoder.AurisMediaDecoder.verifyDecodedPcmEncoding(
+            com.example.audio.decoder.CinencciMediaDecoder.verifyDecodedPcmEncoding(
                 reportedEncoding = android.media.AudioFormat.ENCODING_PCM_FLOAT,
                 sampleRate = sampleRate,
                 channelCount = channels,
                 frames = listOf(
-                    com.example.audio.decoder.AurisMediaDecoder.PreRolledPcmFrame(realFloatNormal, 0L, 0),
-                    com.example.audio.decoder.AurisMediaDecoder.PreRolledPcmFrame(realFloatQuiet, deltaPtsUs, 0)
+                    com.example.audio.decoder.CinencciMediaDecoder.PreRolledPcmFrame(realFloatNormal, 0L, 0),
+                    com.example.audio.decoder.CinencciMediaDecoder.PreRolledPcmFrame(realFloatQuiet, deltaPtsUs, 0)
                 )
             )
         )
@@ -654,13 +654,13 @@ class ExampleRobolectricTest {
         val int32Bytes = buildPcm32IntBytes(framesPerBuffer)
         assertEquals(
             android.media.AudioFormat.ENCODING_PCM_32BIT,
-            com.example.audio.decoder.AurisMediaDecoder.verifyDecodedPcmEncoding(
+            com.example.audio.decoder.CinencciMediaDecoder.verifyDecodedPcmEncoding(
                 reportedEncoding = android.media.AudioFormat.ENCODING_PCM_FLOAT,
                 sampleRate = sampleRate,
                 channelCount = channels,
                 frames = listOf(
-                    com.example.audio.decoder.AurisMediaDecoder.PreRolledPcmFrame(int32Bytes, 0L, 0),
-                    com.example.audio.decoder.AurisMediaDecoder.PreRolledPcmFrame(int32Bytes, deltaPtsUs, 0)
+                    com.example.audio.decoder.CinencciMediaDecoder.PreRolledPcmFrame(int32Bytes, 0L, 0),
+                    com.example.audio.decoder.CinencciMediaDecoder.PreRolledPcmFrame(int32Bytes, deltaPtsUs, 0)
                 ),
                 apiLevel = android.os.Build.VERSION_CODES.UPSIDE_DOWN_CAKE
             )
@@ -788,7 +788,7 @@ class ExampleRobolectricTest {
             context,
             com.example.data.db.AppDatabase::class.java
         ).allowMainThreadQueries().build()
-        val scanDir = File(context.cacheDir, "auris_zero_dup_scan_test").apply {
+        val scanDir = File(context.cacheDir, "cinencci_zero_dup_scan_test").apply {
             deleteRecursively()
             mkdirs()
         }
@@ -1140,7 +1140,7 @@ class ExampleRobolectricTest {
 
         // 24-bit packed LE: exact 3 bytes/sample (no timing/speed drift)
         val out24 = ByteArray(samples.size * 3)
-        val written24 = com.example.audio.decoder.AurisMediaDecoder.packFloatsToPcm24PackedLe(
+        val written24 = com.example.audio.decoder.CinencciMediaDecoder.packFloatsToPcm24PackedLe(
             floats = samples,
             sampleCount = samples.size,
             outBytes = out24
@@ -1167,7 +1167,7 @@ class ExampleRobolectricTest {
 
         // 32-bit signed integer LE: exact 4 bytes/sample (no timing/speed drift)
         val out32 = ByteArray(samples.size * 4)
-        val written32 = com.example.audio.decoder.AurisMediaDecoder.packFloatsToPcm32Le(
+        val written32 = com.example.audio.decoder.CinencciMediaDecoder.packFloatsToPcm32Le(
             floats = samples,
             sampleCount = samples.size,
             outBytes = out32

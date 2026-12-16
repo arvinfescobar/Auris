@@ -19,7 +19,10 @@ sealed class ProfileImportResult {
  */
 class MaterialYouRepository(context: Context) {
 
-    private val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+    private val appContext = context.applicationContext
+    private val prefs = appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).also { target ->
+        migrateLegacyPrefsIfNeeded(appContext, target)
+    }
 
     private val _activeConfig = MutableStateFlow(loadActiveConfig())
     val activeConfig: StateFlow<MaterialYouConfig> = _activeConfig.asStateFlow()
@@ -123,10 +126,10 @@ class MaterialYouRepository(context: Context) {
         return true
     }
 
-    fun exportActiveAsJson(profileName: String = "Auris Material You Studio"): String {
+    fun exportActiveAsJson(profileName: String = "Cinencci Material You Studio"): String {
         val profile = MaterialYouProfile(
             id = "export_${UUID.randomUUID()}",
-            name = profileName.trim().ifBlank { "Auris Material You" }.take(48),
+            name = profileName.trim().ifBlank { "Cinencci Material You" }.take(48),
             isBuiltIn = false,
             schemaVersion = MaterialYouProfile.CURRENT_PROFILE_SCHEMA_VERSION,
             updatedAtMs = System.currentTimeMillis(),
@@ -211,14 +214,40 @@ class MaterialYouRepository(context: Context) {
     }
 
     companion object {
-        const val PREFS_NAME = "auris_material_you_studio_v1"
+        const val PREFS_NAME = "cinencci_material_you_studio_v1"
+        private const val LEGACY_PREFS_NAME = "auris_material_you_studio_v1"
+        private const val KEY_MIGRATED = "my_studio_legacy_migrated_v1"
         private const val KEY_ACTIVE_CONFIG_JSON = "active_config_json"
         private const val KEY_USER_PROFILES_JSON = "user_profiles_json"
         private const val KEY_ACTIVE_PROFILE_ID = "active_profile_id"
         const val BUILTIN_DYNAMIC_ID = "builtin_dynamic_studio"
 
+        private fun migrateLegacyPrefsIfNeeded(context: Context, target: android.content.SharedPreferences) {
+            if (target.contains(KEY_MIGRATED) || target.contains(KEY_ACTIVE_CONFIG_JSON)) return
+            val legacy = context.getSharedPreferences(LEGACY_PREFS_NAME, Context.MODE_PRIVATE)
+            if (legacy.all.isNotEmpty()) {
+                val editor = target.edit()
+                for ((k, v) in legacy.all) {
+                    when (v) {
+                        is Boolean -> editor.putBoolean(k, v)
+                        is Int -> editor.putInt(k, v)
+                        is Long -> editor.putLong(k, v)
+                        is Float -> editor.putFloat(k, v)
+                        is String -> editor.putString(k, v)
+                        is Set<*> -> @Suppress("UNCHECKED_CAST") editor.putStringSet(k, v as Set<String>)
+                    }
+                }
+                editor.putBoolean(KEY_MIGRATED, true).apply()
+            } else {
+                target.edit().putBoolean(KEY_MIGRATED, true).apply()
+            }
+        }
+
         fun loadActiveConfigSnapshot(context: Context): MaterialYouConfig {
-            val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            val appCtx = context.applicationContext
+            val prefs = appCtx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).also {
+                migrateLegacyPrefsIfNeeded(appCtx, it)
+            }
             val raw = prefs.getString(KEY_ACTIVE_CONFIG_JSON, null) ?: return MaterialYouConfig()
             return try {
                 deserializeConfig(JSONObject(raw))
@@ -320,7 +349,7 @@ class MaterialYouRepository(context: Context) {
 
         fun exportProfileToJson(profile: MaterialYouProfile): String {
             return JSONObject().apply {
-                put("format", "auris.materialyou.profile")
+                put("format", "cinencci.materialyou.profile")
                 put("schemaVersion", MaterialYouProfile.CURRENT_PROFILE_SCHEMA_VERSION)
                 put("name", profile.name)
                 put("exportedAtMs", System.currentTimeMillis())
@@ -340,7 +369,7 @@ class MaterialYouRepository(context: Context) {
                     return ProfileImportResult.Error("Unsupported Material You profile schemaVersion: $schema")
                 }
                 val fmt = root.optString("format", "")
-                if (fmt.isNotEmpty() && fmt != "auris.materialyou.profile") {
+                if (fmt.isNotEmpty() && fmt != "cinencci.materialyou.profile" && fmt != "auris.materialyou.profile") {
                     return ProfileImportResult.Error("Invalid profile format header: $fmt")
                 }
                 val configObj = root.optJSONObject("config")
@@ -567,7 +596,7 @@ class MaterialYouRepository(context: Context) {
                 put("fastLaunchEnabled", c.splash.fastLaunchEnabled)
             })
             put("widgets", JSONObject().apply {
-                AurisWidgetKind.entries.forEach { kind ->
+                CinencciWidgetKind.entries.forEach { kind ->
                     put(kind.name, serializeWidget(c.widgets.forKind(kind)))
                 }
             })
@@ -813,11 +842,11 @@ class MaterialYouRepository(context: Context) {
             ) else d.splash
 
             val widgets = if (wObj != null) d.widgets.copy(
-                studio = deserializeWidget(wObj.optJSONObject(AurisWidgetKind.STUDIO.name), d.widgets.studio),
-                glass = deserializeWidget(wObj.optJSONObject(AurisWidgetKind.GLASS.name), d.widgets.glass),
-                compact = deserializeWidget(wObj.optJSONObject(AurisWidgetKind.COMPACT.name), d.widgets.compact),
-                cover = deserializeWidget(wObj.optJSONObject(AurisWidgetKind.COVER.name), d.widgets.cover),
-                frost = deserializeWidget(wObj.optJSONObject(AurisWidgetKind.FROST.name), d.widgets.frost)
+                studio = deserializeWidget(wObj.optJSONObject(CinencciWidgetKind.STUDIO.name), d.widgets.studio),
+                glass = deserializeWidget(wObj.optJSONObject(CinencciWidgetKind.GLASS.name), d.widgets.glass),
+                compact = deserializeWidget(wObj.optJSONObject(CinencciWidgetKind.COMPACT.name), d.widgets.compact),
+                cover = deserializeWidget(wObj.optJSONObject(CinencciWidgetKind.COVER.name), d.widgets.cover),
+                frost = deserializeWidget(wObj.optJSONObject(CinencciWidgetKind.FROST.name), d.widgets.frost)
             ) else d.widgets
 
             return sanitizeConfig(

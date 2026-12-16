@@ -5,7 +5,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 
 // ==========================================
-// AURIS — OBSIDIAN GRAPHITE & MISTY WHITE
+// CINENCCI — OBSIDIAN GRAPHITE & MISTY WHITE
 // ==========================================
 
 // Core Obsidian Graphite Constants (Dark Palette)
@@ -58,11 +58,11 @@ val GlimmeringSilver = ElectricCyan
 val GlimmeringSilverGlow = Color(0xFFF8FAFC)
 val BrushedPlatinum = Color(0xFFCBD5E1)
 val SilverMuted = Color(0xFF94A3B8)
-val AurisGold = ElectricCyan
-val AurisGoldGlow = Color(0xFFE2E8F0)
+val CinencciGold = ElectricCyan
+val CinencciGoldGlow = Color(0xFFE2E8F0)
 val HiResGold = ElectricCyan
 val HiResGoldGlow = Color(0xFFE2E8F0)
-val AurisSilver = ElectricCyan
+val CinencciSilver = ElectricCyan
 
 val GlassDarkBackground = NoirDarkBackground
 val GlassSurfaceDark = NoirDarkBackground
@@ -77,7 +77,7 @@ val TextWhiteSecondary = TextSecondary
 val TextWhiteTertiary = TextTertiary
 
 @Immutable
-data class AurisPalette(
+data class CinencciPalette(
     val isDark: Boolean,
     val pitchBlack: Color,
     val darkBackground: Color,
@@ -99,7 +99,7 @@ data class AurisPalette(
     val glassSheen: Color
 )
 
-val DarkAurisPalette = AurisPalette(
+val DarkCinencciPalette = CinencciPalette(
     isDark = true,
     pitchBlack = Color(0xFF07080A),          // Deep charcoal-black base
     darkBackground = Color(0xFF0D0F13),      // Ambient obsidian-graphite backdrop
@@ -121,7 +121,7 @@ val DarkAurisPalette = AurisPalette(
     glassSheen = Color(0x28F1F5F9)           // Soft smoked-glass top highlight
 )
 
-val LightAurisPalette = AurisPalette(
+val LightCinencciPalette = CinencciPalette(
     isDark = false,
     pitchBlack = Color(0xFFEAF0F6),          // Soft frosted misty white canvas (gentle on eyes)
     darkBackground = Color(0xFFE0E8F1),      // Soft cool atmospheric mist layer

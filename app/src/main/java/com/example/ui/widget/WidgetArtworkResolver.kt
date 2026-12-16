@@ -11,16 +11,23 @@ import android.graphics.Color
 import android.graphics.ImageDecoder
 import android.graphics.Matrix
 import android.graphics.Paint
-import android.graphics.RectF
 import android.graphics.Shader
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import androidx.core.content.ContextCompat
+import com.example.audio.radio.RadioCompatibilityValidator
 import com.example.data.art.ArtworkManager
 import com.example.data.model.Track
-import com.example.ui.theme.materialyou.AurisWidgetKind
+import com.example.ui.theme.materialyou.CinencciWidgetKind
 import com.example.ui.theme.materialyou.SingleWidgetConfig
 import com.example.ui.theme.materialyou.WidgetArtworkFitMode
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import java.io.ByteArrayOutputStream
 import java.io.File
+import java.security.MessageDigest
+import java.util.concurrent.TimeUnit
 import kotlin.math.roundToInt
 
 data class WidgetDisplayProfile(
@@ -32,7 +39,7 @@ data class WidgetDisplayProfile(
 )
 
 data class WidgetArtworkGeometry(
-    val kind: AurisWidgetKind,
+    val kind: CinencciWidgetKind,
     val containerWidthDp: Float,
     val containerHeightDp: Float,
     val artSideDp: Float,
@@ -59,6 +66,17 @@ internal object WidgetArtworkResolver {
     const val WIDGET_FALLBACK_MAX_PX = 256
     const val ABS_MAX_ADAPTIVE_PX = 352
     private const val REDUCED_DETAIL_MAX_PX = 224
+    private const val MAX_REMOTE_IMAGE_BYTES = 262_144
+    private const val REMOTE_CACHE_TTL_MS = 24L * 60L * 60L * 1000L
+
+    private val remoteImageClient: OkHttpClient by lazy {
+        OkHttpClient.Builder()
+            .connectTimeout(4, TimeUnit.SECONDS)
+            .readTimeout(4, TimeUnit.SECONDS)
+            .followRedirects(true)
+            .followSslRedirects(true)
+            .build()
+    }
 
     fun captureDisplayProfile(context: Context): WidgetDisplayProfile {
         val dm = context.resources.displayMetrics
@@ -117,22 +135,22 @@ internal object WidgetArtworkResolver {
         val scale = (widgetCfg?.artworkSizeScale ?: 1.0f).coerceIn(0.70f, 1.30f)
 
         val artSideDp = when (spec.kind) {
-            AurisWidgetKind.COMPACT -> {
+            CinencciWidgetKind.COMPACT -> {
                 val maxByW = (availW - 172f).coerceAtLeast(32f)
                 val maxByH = (availH - 14f).coerceAtLeast(32f)
                 minOf(42f * scale, maxByW, maxByH).coerceIn(32f, 64f)
             }
-            AurisWidgetKind.GLASS, AurisWidgetKind.FROST -> {
+            CinencciWidgetKind.GLASS, CinencciWidgetKind.FROST -> {
                 val maxByW = (availW - 152f).coerceAtLeast(48f)
                 val maxByH = (availH - 70f).coerceAtLeast(48f)
                 minOf(64f * scale, maxByW, maxByH).coerceIn(48f, 112f)
             }
-            AurisWidgetKind.STUDIO -> {
+            CinencciWidgetKind.STUDIO -> {
                 val maxByW = (availW - 32f).coerceAtLeast(88f)
                 val maxByH = (availH - 110f).coerceAtLeast(88f)
                 minOf(maxByW, maxByH * scale).coerceIn(88f, 440f)
             }
-            AurisWidgetKind.COVER -> {
+            CinencciWidgetKind.COVER -> {
                 val rawSide = minOf(availW, availH)
                 (rawSide * scale.coerceAtMost(1.0f)).coerceIn(96f, 480f)
             }
@@ -151,12 +169,12 @@ internal object WidgetArtworkResolver {
         val quantizedPx = (((clampedPx + 8) / 16) * 16).coerceIn(48, effectiveCapPx)
 
         val defaultRadius = when (spec.kind) {
-            AurisWidgetKind.COMPACT -> 12f
-            AurisWidgetKind.COVER -> 24f
+            CinencciWidgetKind.COMPACT -> 12f
+            CinencciWidgetKind.COVER -> 24f
             else -> 16f
         }
         val cornerDp = (widgetCfg?.artworkCornerRadiusDp ?: defaultRadius).coerceIn(0f, 28f)
-        val isCircle = widgetCfg?.artworkCircle == true && spec.kind != AurisWidgetKind.COVER
+        val isCircle = widgetCfg?.artworkCircle == true && spec.kind != CinencciWidgetKind.COVER
         val fitMode = widgetCfg?.artworkFitMode ?: WidgetArtworkFitMode.CROP
 
         return WidgetArtworkGeometry(
@@ -171,12 +189,12 @@ internal object WidgetArtworkResolver {
         )
     }
 
-    fun defaultWidgetDimensionsDp(kind: AurisWidgetKind): Pair<Float, Float> = when (kind) {
-        AurisWidgetKind.COMPACT -> 250f to 56f
-        AurisWidgetKind.GLASS -> 260f to 124f
-        AurisWidgetKind.FROST -> 260f to 124f
-        AurisWidgetKind.COVER -> 160f to 160f
-        AurisWidgetKind.STUDIO -> 280f to 220f
+    fun defaultWidgetDimensionsDp(kind: CinencciWidgetKind): Pair<Float, Float> = when (kind) {
+        CinencciWidgetKind.COMPACT -> 250f to 56f
+        CinencciWidgetKind.GLASS -> 260f to 124f
+        CinencciWidgetKind.FROST -> 260f to 124f
+        CinencciWidgetKind.COVER -> 160f to 160f
+        CinencciWidgetKind.STUDIO -> 280f to 220f
     }
 
     fun renderAdaptiveArtwork(
@@ -233,9 +251,87 @@ internal object WidgetArtworkResolver {
     }
 
     /**
-     * Loads and samples artwork in true 32-bit ARGB_8888 color (avoiding RGB_565 banding and low-quality
-     * thumbnails when cleaner 1080p or original files exist), never upscaling small sources and never
-     * mutating original media library files.
+     * Bounded synchronous download + disk cache for remote station favicons (`http://` / `https://`),
+     * respecting Android NetworkSecurityPolicy cleartext rules and strict TLS validation.
+     */
+    fun loadRemoteImageBoundedToDisk(
+        context: Context,
+        imageUrl: String?
+    ): String? {
+        val raw = imageUrl?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+        val lower = raw.lowercase()
+        if (!lower.startsWith("https://") && !lower.startsWith("http://")) return null
+
+        val parsedUri = try { Uri.parse(raw) } catch (_: Throwable) { null } ?: return null
+        val scheme = parsedUri.scheme?.lowercase() ?: return null
+        val host = parsedUri.host?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+        if (scheme == "http" && !RadioCompatibilityValidator.defaultCleartextPolicyCheck(host)) {
+            return null
+        }
+
+        val artDir = File(context.cacheDir, "artwork").apply { mkdirs() }
+        val hash = sha256Hex(raw).take(24)
+        val cacheFile = File(artDir, "radio_$hash.img")
+        if (cacheFile.exists() && cacheFile.length() > 0L) {
+            val age = System.currentTimeMillis() - cacheFile.lastModified()
+            if (age in 0L..REMOTE_CACHE_TTL_MS) {
+                return cacheFile.absolutePath
+            }
+        }
+
+        return try {
+            val req = Request.Builder()
+                .url(raw)
+                .header("User-Agent", "CinencciAudioPlayer/1.13.0")
+                .header("Accept", "image/*")
+                .get()
+                .build()
+            remoteImageClient.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) return@use null
+                val ct = resp.header("Content-Type")?.lowercase().orEmpty()
+                if (ct.contains("text/html") || ct.contains("application/json")) return@use null
+                val body = resp.body ?: return@use null
+                val bytes = body.byteStream().use { input ->
+                    val out = ByteArrayOutputStream()
+                    val buf = ByteArray(8192)
+                    var total = 0
+                    while (total < MAX_REMOTE_IMAGE_BYTES) {
+                        val read = input.read(buf, 0, minOf(buf.size, MAX_REMOTE_IMAGE_BYTES - total))
+                        if (read <= 0) break
+                        out.write(buf, 0, read)
+                        total += read
+                    }
+                    out.toByteArray()
+                }
+                if (bytes.isEmpty()) return@use null
+
+                val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+                if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return@use null
+
+                val tmpFile = File(artDir, "radio_$hash.tmp")
+                tmpFile.writeBytes(bytes)
+                if (tmpFile.renameTo(cacheFile)) {
+                    cacheFile.absolutePath
+                } else {
+                    cacheFile.writeBytes(bytes)
+                    tmpFile.delete()
+                    cacheFile.absolutePath
+                }
+            }
+        } catch (_: Throwable) {
+            if (cacheFile.exists() && cacheFile.length() > 0L) cacheFile.absolutePath else null
+        }
+    }
+
+    private fun sha256Hex(value: String): String {
+        val digest = MessageDigest.getInstance("SHA-256").digest(value.toByteArray(Charsets.UTF_8))
+        return digest.joinToString("") { "%02x".format(it) }
+    }
+
+    /**
+     * Loads and samples artwork in true 32-bit ARGB_8888 color, never upscaling local files and
+     * supporting both remote radio station artwork URLs and VectorDrawable emblems.
      */
     private fun loadSourceBoundedWithoutUpscaling(
         context: Context,
@@ -244,7 +340,14 @@ internal object WidgetArtworkResolver {
         trackFallback: Track?,
         maxTargetPx: Int
     ): Pair<Bitmap, Boolean>? {
-        // Prefer full-precision 1080p / external artwork over lossy 512px JPEG thumbnails when available
+        val remoteLocalPath = loadRemoteImageBoundedToDisk(context, artworkUri)
+        if (!remoteLocalPath.isNullOrBlank()) {
+            val remoteBmp = decodeLocalFileTrueColor(remoteLocalPath, maxTargetPx)
+            if (remoteBmp != null) {
+                return remoteBmp to true
+            }
+        }
+
         val preferredSource = resolveHighestQualitySource(context, artworkUri, trackFallback)
 
         if (!preferredSource.isNullOrBlank()) {
@@ -262,8 +365,10 @@ internal object WidgetArtworkResolver {
         }
 
         val fallbackSource = preferredSource ?: artworkUri
-        val resolvedFromManager = if (!fallbackSource.isNullOrBlank() || trackFallback != null) {
-            // Request >= 640px so ArtworkManager avoids its <=512px RGB_565 / LOW_RAM downgrade
+        val resolvedFromManager = if ((!fallbackSource.isNullOrBlank() &&
+                !fallbackSource.startsWith("http://", ignoreCase = true) &&
+                !fallbackSource.startsWith("https://", ignoreCase = true)) || trackFallback != null
+        ) {
             val decodeHintPx = maxOf(maxTargetPx * 2, 640)
             ArtworkManager.loadSampledBitmapBlocking(
                 context = context,
@@ -318,17 +423,17 @@ internal object WidgetArtworkResolver {
         return artworkUri
     }
 
-    private fun decodeLocalFileTrueColor(source: String?, maxTargetPx: Int): Bitmap? {
+    internal fun decodeLocalFileTrueColor(source: String?, maxTargetPx: Int): Bitmap? {
         if (source.isNullOrBlank()) return null
         val path = when {
             source.startsWith("file://") -> source.removePrefix("file://")
             source.startsWith("content://") -> return null
+            source.startsWith("http://", ignoreCase = true) || source.startsWith("https://", ignoreCase = true) -> return null
             else -> source
         }
         val f = File(path)
         if (!f.exists() || !f.canRead() || f.length() == 0L) return null
 
-        // Target ~2x maxTargetPx during decode (without exceeding source) so canvas downscale is crisp & anti-aliased
         val decodeCeil = (maxTargetPx * 2).coerceIn(maxTargetPx, 768)
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
@@ -386,31 +491,46 @@ internal object WidgetArtworkResolver {
         if (artworkDrawable.isNullOrBlank()) return null
         val resId = context.resources.getIdentifier(artworkDrawable, "drawable", context.packageName)
         if (resId == 0) return null
-        return try {
+        try {
             val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
             BitmapFactory.decodeResource(context.resources, resId, bounds)
-            var sample = 1
-            while ((bounds.outWidth / (sample * 2)) >= maxPx &&
-                (bounds.outHeight / (sample * 2)) >= maxPx
-            ) {
-                sample *= 2
+            if (bounds.outWidth > 0 && bounds.outHeight > 0) {
+                var sample = 1
+                while ((bounds.outWidth / (sample * 2)) >= maxPx &&
+                    (bounds.outHeight / (sample * 2)) >= maxPx
+                ) {
+                    sample *= 2
+                }
+                val opts = BitmapFactory.Options().apply {
+                    inSampleSize = sample
+                    inPreferredConfig = config
+                }
+                val bmp = BitmapFactory.decodeResource(context.resources, resId, opts)
+                if (ArtworkManager.validateBitmap(bmp)) return bmp
             }
-            val opts = BitmapFactory.Options().apply {
-                inSampleSize = sample
-                inPreferredConfig = config
+        } catch (_: Throwable) {
+        }
+
+        // Fallback for VectorDrawable / LayerDrawable XML resources (e.g. ic_cinencci_splash_logo)
+        return try {
+            val drawable = ContextCompat.getDrawable(context, resId) ?: return null
+            val side = maxPx.coerceIn(48, ABS_MAX_ADAPTIVE_PX)
+            val w = drawable.intrinsicWidth.takeIf { it in 1..side } ?: side
+            val h = drawable.intrinsicHeight.takeIf { it in 1..side } ?: side
+            val targetSide = maxOf(w, h).coerceIn(48, side)
+            val outBmp = Bitmap.createBitmap(targetSide, targetSide, config)
+            val canvas = Canvas(outBmp)
+            drawable.setBounds(0, 0, targetSide, targetSide)
+            drawable.draw(canvas)
+            if (ArtworkManager.validateBitmap(outBmp)) outBmp else {
+                outBmp.recycle()
+                null
             }
-            val bmp = BitmapFactory.decodeResource(context.resources, resId, opts)
-            if (ArtworkManager.validateBitmap(bmp)) bmp else null
         } catch (_: Throwable) {
             null
         }
     }
 
-    /**
-     * Produces a strict 1:1 square true-color ARGB_8888 bitmap bounded to <= min(targetMaxPx, nativeSide)
-     * without upscaling. Keeps square edges for framed widgets so XML clipToOutline clips crisply
-     * against the 1dp border stroke, or renders a smooth circular mask when selected.
-     */
     internal fun formatSquareArtworkBitmap(
         source: Bitmap,
         targetMaxPx: Int,
@@ -419,13 +539,11 @@ internal object WidgetArtworkResolver {
         val srcW = source.width.coerceAtLeast(1)
         val srcH = source.height.coerceAtLeast(1)
 
-        // Never upscale past intrinsic dimensions!
         val outSide = when (geometry.fitMode) {
             WidgetArtworkFitMode.CROP -> minOf(targetMaxPx, minOf(srcW, srcH)).coerceAtLeast(1)
             WidgetArtworkFitMode.FIT -> minOf(targetMaxPx, maxOf(srcW, srcH)).coerceAtLeast(1)
         }
 
-        // Fast path: already square, matches size, crop mode, ARGB_8888, and no circular mask needed
         if (srcW == srcH &&
             srcW == outSide &&
             !geometry.isCircle &&
@@ -475,10 +593,6 @@ internal object WidgetArtworkResolver {
         return result
     }
 
-    /**
-     * Produces a crisp 32-bit ARGB_8888 bitmap strictly bounded under WIDGET_MAX_IPC_BYTES
-     * for universal RemoteViews.setImageViewBitmap() delivery across all launchers.
-     */
     private fun createBoundedArgb8888Bitmap(source: Bitmap, maxPx: Int): Bitmap? {
         return try {
             val w = source.width.coerceAtLeast(1)

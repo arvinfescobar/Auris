@@ -1,5 +1,5 @@
-#ifndef AURIS_SAF_CBLAS_H
-#define AURIS_SAF_CBLAS_H
+#ifndef CINENCCI_SAF_CBLAS_H
+#define CINENCCI_SAF_CBLAS_H
 
 #include <stddef.h>
 
@@ -151,4 +151,4 @@ void cblas_zgemm(
 }
 #endif
 
-#endif // AURIS_SAF_CBLAS_H
+#endif // CINENCCI_SAF_CBLAS_H

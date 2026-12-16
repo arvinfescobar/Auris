@@ -4,16 +4,27 @@ import android.content.Context
 import org.json.JSONObject
 
 /**
- * Versioned local configuration store for Auris Engine settings.
+ * Versioned local configuration store for Cinencci Engine settings.
  * Preserves user-selected preferences atomically across app restarts, route switches,
  * track changes, USB DAC connect/disconnect cycles, and hardware fallback events.
  */
 class EnginePreferencesStore(context: Context) {
 
-    private val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+    private val appContext = context.applicationContext
+    private val prefs = appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
 
     fun loadSettings(): AudiophileSettings {
-        val raw = prefs.getString(KEY_SETTINGS_JSON, null) ?: return AudiophileSettings()
+        var raw = prefs.getString(KEY_SETTINGS_JSON, null)
+        if (raw == null) {
+            val legacyPrefs = appContext.getSharedPreferences(LEGACY_PREFS_NAME, Context.MODE_PRIVATE)
+            raw = legacyPrefs.getString(KEY_SETTINGS_JSON, null)
+            if (raw != null) {
+                val migrated = deserialize(raw)
+                saveSettings(migrated)
+                return migrated
+            }
+            return AudiophileSettings()
+        }
         return deserialize(raw)
     }
 
@@ -74,11 +85,12 @@ class EnginePreferencesStore(context: Context) {
     }
 
     companion object {
-        const val PREFS_NAME = "auris_engine_config_v1"
+        const val PREFS_NAME = "cinencci_engine_config_v1"
+        private const val LEGACY_PREFS_NAME = "auris_engine_config_v1"
         const val KEY_SCHEMA_VERSION = "schema_version"
         const val KEY_SETTINGS_JSON = "engine_settings_json"
         const val KEY_LAST_UPDATED_MS = "last_updated_ms"
-        const val CURRENT_SCHEMA_VERSION = 3
+        const val CURRENT_SCHEMA_VERSION = 4
 
         fun serialize(settings: AudiophileSettings): String {
             return JSONObject().apply {
@@ -114,7 +126,7 @@ class EnginePreferencesStore(context: Context) {
                 put("spectrumVisualizerDamping", settings.spectrumVisualizerDamping.name)
                 put("spectrumVisualizerShowPeaks", settings.spectrumVisualizerShowPeaks)
                 put("isSpectrumColorEnabled", settings.isSpectrumColorEnabled)
-                put("isAurisSoundEnabled", settings.isAurisSoundEnabled)
+                put("isCinencciSoundEnabled", settings.isCinencciSoundEnabled)
                 put("isShakeToShuffleEnabled", settings.isShakeToShuffleEnabled)
                 put("shakeSensitivity", settings.shakeSensitivity.name)
             }.toString()
@@ -156,7 +168,10 @@ class EnginePreferencesStore(context: Context) {
                     spectrumVisualizerDamping = parseEnum(obj.optString("spectrumVisualizerDamping", defaults.spectrumVisualizerDamping.name), defaults.spectrumVisualizerDamping),
                     spectrumVisualizerShowPeaks = obj.optBoolean("spectrumVisualizerShowPeaks", defaults.spectrumVisualizerShowPeaks),
                     isSpectrumColorEnabled = obj.optBoolean("isSpectrumColorEnabled", defaults.isSpectrumColorEnabled),
-                    isAurisSoundEnabled = obj.optBoolean("isAurisSoundEnabled", defaults.isAurisSoundEnabled),
+                    isCinencciSoundEnabled = obj.optBoolean(
+                        "isCinencciSoundEnabled",
+                        obj.optBoolean("isAurisSoundEnabled", defaults.isCinencciSoundEnabled)
+                    ),
                     isShakeToShuffleEnabled = obj.optBoolean("isShakeToShuffleEnabled", defaults.isShakeToShuffleEnabled),
                     shakeSensitivity = parseEnum(obj.optString("shakeSensitivity", defaults.shakeSensitivity.name), defaults.shakeSensitivity)
                 )

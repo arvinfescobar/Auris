@@ -13,7 +13,7 @@ import com.example.data.model.Track
 import com.example.ui.components.SyncedLyricsOverlay
 import com.example.ui.components.computeKineticLineStyle
 import com.example.ui.components.formatLyricTimestampBadge
-import com.example.ui.theme.AurisTheme
+import com.example.ui.theme.CinencciTheme
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
@@ -143,7 +143,7 @@ class DirectAiffAndLyricsTest {
         var seekTarget = -1L
 
         composeTestRule.setContent {
-            AurisTheme(darkTheme = true, isMaterialYou = false) {
+            CinencciTheme(darkTheme = true, isMaterialYou = false) {
                 val listState = rememberLazyListState()
                 SyncedLyricsOverlay(
                     visible = true,
@@ -250,7 +250,7 @@ class DirectAiffAndLyricsTest {
             .array()
 
         val totalBodySize = 4 + 8 + commBytes.size + (commBytes.size and 1) + 8 + ssndPayload.size + (ssndPayload.size and 1)
-        val file = File.createTempFile("auris_test_", ".aiff")
+        val file = File.createTempFile("cinencci_test_", ".aiff")
         file.outputStream().use { fos ->
             val hdr = ByteBuffer.allocate(12).order(ByteOrder.BIG_ENDIAN)
             hdr.put("FORM".toByteArray(Charsets.US_ASCII))

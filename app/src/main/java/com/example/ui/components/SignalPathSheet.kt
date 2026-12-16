@@ -56,7 +56,7 @@ import com.example.audio.engine.AudioEngineDiagnostics
 import com.example.audio.engine.PlaybackBadgeTone
 import com.example.audio.engine.PlaybackStatusPresentation
 import com.example.audio.engine.SignalPathInfo
-import com.example.ui.theme.AurisColors
+import com.example.ui.theme.CinencciColors
 import com.example.ui.theme.PlusJakartaSans
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
@@ -68,7 +68,7 @@ fun SignalPathSheet(
     onOpenDeviceCapabilities: (() -> Unit)? = null,
     onDismiss: () -> Unit
 ) {
-    val palette = AurisColors
+    val palette = CinencciColors
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
@@ -326,7 +326,7 @@ fun SignalPathSheet(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .aurisGlassPanel(
+                    .cinencciGlassPanel(
                         shape = RoundedCornerShape(16.dp),
                         tintColor = palette.secondarySurface,
                         tintAlpha = if (palette.isDark) 0.58f else 0.68f
@@ -389,7 +389,7 @@ fun SignalPathSheet(
             FlowRow(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .aurisGlassPanel(
+                    .cinencciGlassPanel(
                         shape = RoundedCornerShape(18.dp),
                         tintColor = palette.secondarySurface,
                         tintAlpha = if (palette.isDark) 0.58f else 0.68f
@@ -417,7 +417,7 @@ fun SignalPathSheet(
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .aurisGlassPanel(
+                        .cinencciGlassPanel(
                             shape = RoundedCornerShape(14.dp),
                             tintColor = palette.electricCyan,
                             tintAlpha = 0.14f,
@@ -447,7 +447,7 @@ fun SignalPathSheet(
 
 @Composable
 private fun TelemetryKvRow(label: String, value: String) {
-    val palette = AurisColors
+    val palette = CinencciColors
     Row(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.SpaceBetween,
@@ -482,12 +482,12 @@ private fun TruthAuditCard(
     verifiedBadge: String,
     reason: String
 ) {
-    val palette = AurisColors
+    val palette = CinencciColors
     val accent = if (isVerified) palette.bitPerfectEmerald else palette.errorRed
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .aurisGlassPanel(
+            .cinencciGlassPanel(
                 shape = RoundedCornerShape(14.dp),
                 tintColor = palette.secondarySurface,
                 tintAlpha = if (palette.isDark) 0.58f else 0.68f,
@@ -561,11 +561,11 @@ private fun SignalNodeCard(
     accentColor: Color,
     badge: String
 ) {
-    val palette = AurisColors
+    val palette = CinencciColors
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .aurisGlassPanel(
+            .cinencciGlassPanel(
                 shape = RoundedCornerShape(18.dp),
                 tintColor = palette.secondarySurface,
                 tintAlpha = if (palette.isDark) 0.58f else 0.68f,
@@ -650,7 +650,7 @@ private fun SignalNodeCard(
 
 @Composable
 private fun SignalFlowArrow() {
-    val palette = AurisColors
+    val palette = CinencciColors
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -668,7 +668,7 @@ private fun SignalFlowArrow() {
 
 @Composable
 private fun SpecItem(label: String, value: String) {
-    val palette = AurisColors
+    val palette = CinencciColors
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
         modifier = Modifier.widthIn(min = 76.dp)

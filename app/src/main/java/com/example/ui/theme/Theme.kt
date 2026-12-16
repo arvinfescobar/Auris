@@ -16,9 +16,9 @@ import com.example.ui.theme.materialyou.LocalMaterialYouRuntime
 import com.example.ui.theme.materialyou.MaterialYouConfig
 import com.example.ui.theme.materialyou.MaterialYouRuntime
 import com.example.ui.theme.materialyou.rememberMaterialYouRuntime
-import com.example.ui.theme.materialyou.toHarmonizedAurisPalette
+import com.example.ui.theme.materialyou.toHarmonizedCinencciPalette
 
-val AurisShapes = Shapes(
+val CinencciShapes = Shapes(
     extraSmall = RoundedCornerShape(8.dp),
     small = RoundedCornerShape(12.dp),
     medium = RoundedCornerShape(18.dp),
@@ -26,63 +26,63 @@ val AurisShapes = Shapes(
     extraLarge = RoundedCornerShape(28.dp)
 )
 
-val LocalAurisPalette = staticCompositionLocalOf { DarkAurisPalette }
+val LocalCinencciPalette = staticCompositionLocalOf { DarkCinencciPalette }
 
-val AurisColors: AurisPalette
+val CinencciColors: CinencciPalette
     @Composable
     @ReadOnlyComposable
-    get() = LocalAurisPalette.current
+    get() = LocalCinencciPalette.current
 
 private val NoirAuroraColorScheme = darkColorScheme(
-    primary = DarkAurisPalette.electricCyan,
-    onPrimary = DarkAurisPalette.accentOnPrimary,
-    primaryContainer = DarkAurisPalette.elevatedSurface,
-    onPrimaryContainer = DarkAurisPalette.textPrimary,
+    primary = DarkCinencciPalette.electricCyan,
+    onPrimary = DarkCinencciPalette.accentOnPrimary,
+    primaryContainer = DarkCinencciPalette.elevatedSurface,
+    onPrimaryContainer = DarkCinencciPalette.textPrimary,
     secondary = AuroraBlue,
-    onSecondary = DarkAurisPalette.accentOnPrimary,
-    secondaryContainer = DarkAurisPalette.secondarySurface,
-    onSecondaryContainer = DarkAurisPalette.textSecondary,
+    onSecondary = DarkCinencciPalette.accentOnPrimary,
+    secondaryContainer = DarkCinencciPalette.secondarySurface,
+    onSecondaryContainer = DarkCinencciPalette.textSecondary,
     tertiary = ElectricViolet,
-    onTertiary = DarkAurisPalette.textPrimary,
-    background = DarkAurisPalette.pitchBlack,
-    onBackground = DarkAurisPalette.textPrimary,
-    surface = DarkAurisPalette.darkBackground,
-    onSurface = DarkAurisPalette.textPrimary,
-    surfaceVariant = DarkAurisPalette.elevatedSurface,
-    onSurfaceVariant = DarkAurisPalette.textSecondary,
-    surfaceContainer = DarkAurisPalette.elevatedSurface,
-    surfaceContainerHigh = DarkAurisPalette.secondarySurface,
-    surfaceContainerHighest = DarkAurisPalette.interactiveSurface,
-    outline = DarkAurisPalette.glassBorder,
-    outlineVariant = DarkAurisPalette.glassBorderSubtle
+    onTertiary = DarkCinencciPalette.textPrimary,
+    background = DarkCinencciPalette.pitchBlack,
+    onBackground = DarkCinencciPalette.textPrimary,
+    surface = DarkCinencciPalette.darkBackground,
+    onSurface = DarkCinencciPalette.textPrimary,
+    surfaceVariant = DarkCinencciPalette.elevatedSurface,
+    onSurfaceVariant = DarkCinencciPalette.textSecondary,
+    surfaceContainer = DarkCinencciPalette.elevatedSurface,
+    surfaceContainerHigh = DarkCinencciPalette.secondarySurface,
+    surfaceContainerHighest = DarkCinencciPalette.interactiveSurface,
+    outline = DarkCinencciPalette.glassBorder,
+    outlineVariant = DarkCinencciPalette.glassBorderSubtle
 )
 
 private val LightAuroraColorScheme = lightColorScheme(
-    primary = LightAurisPalette.electricCyan,
-    onPrimary = LightAurisPalette.accentOnPrimary,
-    primaryContainer = LightAurisPalette.elevatedSurface,
-    onPrimaryContainer = LightAurisPalette.textPrimary,
+    primary = LightCinencciPalette.electricCyan,
+    onPrimary = LightCinencciPalette.accentOnPrimary,
+    primaryContainer = LightCinencciPalette.elevatedSurface,
+    onPrimaryContainer = LightCinencciPalette.textPrimary,
     secondary = Color(0xFF475569),
-    onSecondary = LightAurisPalette.accentOnPrimary,
-    secondaryContainer = LightAurisPalette.secondarySurface,
-    onSecondaryContainer = LightAurisPalette.textSecondary,
+    onSecondary = LightCinencciPalette.accentOnPrimary,
+    secondaryContainer = LightCinencciPalette.secondarySurface,
+    onSecondaryContainer = LightCinencciPalette.textSecondary,
     tertiary = Color(0xFF64748B),
-    onTertiary = LightAurisPalette.accentOnPrimary,
-    background = LightAurisPalette.pitchBlack,
-    onBackground = LightAurisPalette.textPrimary,
-    surface = LightAurisPalette.darkBackground,
-    onSurface = LightAurisPalette.textPrimary,
-    surfaceVariant = LightAurisPalette.elevatedSurface,
-    onSurfaceVariant = LightAurisPalette.textSecondary,
-    surfaceContainer = LightAurisPalette.elevatedSurface,
-    surfaceContainerHigh = LightAurisPalette.secondarySurface,
-    surfaceContainerHighest = LightAurisPalette.interactiveSurface,
-    outline = LightAurisPalette.glassBorder,
-    outlineVariant = LightAurisPalette.glassBorderSubtle
+    onTertiary = LightCinencciPalette.accentOnPrimary,
+    background = LightCinencciPalette.pitchBlack,
+    onBackground = LightCinencciPalette.textPrimary,
+    surface = LightCinencciPalette.darkBackground,
+    onSurface = LightCinencciPalette.textPrimary,
+    surfaceVariant = LightCinencciPalette.elevatedSurface,
+    onSurfaceVariant = LightCinencciPalette.textSecondary,
+    surfaceContainer = LightCinencciPalette.elevatedSurface,
+    surfaceContainerHigh = LightCinencciPalette.secondarySurface,
+    surfaceContainerHighest = LightCinencciPalette.interactiveSurface,
+    outline = LightCinencciPalette.glassBorder,
+    outlineVariant = LightCinencciPalette.glassBorderSubtle
 )
 
 @Composable
-fun AurisTheme(
+fun CinencciTheme(
     darkTheme: Boolean = true,
     isMaterialYou: Boolean = false,
     materialYouConfig: MaterialYouConfig? = null,
@@ -99,18 +99,18 @@ fun AurisTheme(
     )
 
     if (myRuntime.isActive) {
-        val palette = myRuntime.colorScheme.toHarmonizedAurisPalette(
+        val palette = myRuntime.colorScheme.toHarmonizedCinencciPalette(
             isDark = myRuntime.isDark,
             customAccentArgb = myRuntime.config.color.customAccentArgb
         )
         val cardRadius = myRuntime.config.library.cardCornerRadiusDp.coerceIn(4f, 28f)
-        val shapes = AurisShapes.copy(
+        val shapes = CinencciShapes.copy(
             small = RoundedCornerShape((cardRadius * 0.7f).coerceAtLeast(4f).dp),
             medium = RoundedCornerShape(cardRadius.dp),
             large = RoundedCornerShape((cardRadius + 4f).dp)
         )
         CompositionLocalProvider(
-            LocalAurisPalette provides palette,
+            LocalCinencciPalette provides palette,
             LocalMaterialYouRuntime provides myRuntime
         ) {
             MaterialTheme(
@@ -121,16 +121,16 @@ fun AurisTheme(
             )
         }
     } else {
-        val palette = if (darkTheme) DarkAurisPalette else LightAurisPalette
+        val palette = if (darkTheme) DarkCinencciPalette else LightCinencciPalette
         val colorScheme = if (darkTheme) NoirAuroraColorScheme else LightAuroraColorScheme
         CompositionLocalProvider(
-            LocalAurisPalette provides palette,
+            LocalCinencciPalette provides palette,
             LocalMaterialYouRuntime provides MaterialYouRuntime(isActive = false)
         ) {
             MaterialTheme(
                 colorScheme = colorScheme,
                 typography = Typography,
-                shapes = AurisShapes,
+                shapes = CinencciShapes,
                 content = content
             )
         }
@@ -142,7 +142,7 @@ fun ResonaTheme(
     darkTheme: Boolean = true,
     content: @Composable () -> Unit
 ) {
-    AurisTheme(darkTheme = darkTheme, content = content)
+    CinencciTheme(darkTheme = darkTheme, content = content)
 }
 
 @Composable
@@ -151,5 +151,5 @@ fun MyApplicationTheme(
     dynamicColor: Boolean = false,
     content: @Composable () -> Unit
 ) {
-    AurisTheme(darkTheme = darkTheme, content = content)
+    CinencciTheme(darkTheme = darkTheme, content = content)
 }

@@ -26,7 +26,7 @@ enum class GenericDriverConnectionStatus(val label: String) {
     PERMISSION_DENIED("USB Host Permission Denied"),
     READY("USB DAC Ready for Generic Driver"),
     STREAMING_BIT_PERFECT("Generic Driver USB Bit-Perfect Active"),
-    STREAMING_WITH_DSP("Generic Driver USB + Auris DSP Active"),
+    STREAMING_WITH_DSP("Generic Driver USB + Cinencci DSP Active"),
     OPEN_ERROR("Generic Driver USB Open Failed")
 }
 
@@ -82,7 +82,7 @@ class UsbGenericDriverManager(context: Context) {
     }
     private val usbStreamWakeLock: PowerManager.WakeLock? = try {
         (appContext.getSystemService(Context.POWER_SERVICE) as? PowerManager)
-            ?.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "Auris:UsbGenericStreaming")
+            ?.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "Cinencci:UsbGenericStreaming")
             ?.apply { setReferenceCounted(false) }
     } catch (_: Throwable) {
         null
@@ -309,7 +309,7 @@ class UsbGenericDriverManager(context: Context) {
             val nativeEngine = NativeUsbDacEngine()
             if (!nativeEngine.isAvailable()) {
                 try { conn.close() } catch (_: Throwable) {}
-                val msg = "Native libusb1.0 / AurisUsbDacEngine shared library unavailable."
+                val msg = "Native libusb1.0 / CinencciUsbDacEngine shared library unavailable."
                 appendDiagnosticEvent("ERROR: $msg")
                 updateStateLocked(
                     status = GenericDriverConnectionStatus.OPEN_ERROR,
@@ -427,7 +427,7 @@ class UsbGenericDriverManager(context: Context) {
                 ?: if (isDspBypassed) {
                     "libusb UAC bit-perfect streaming active."
                 } else {
-                    "libusb UAC streaming with Auris DSP active."
+                    "libusb UAC streaming with Cinencci DSP active."
                 }
             updateStateLocked(
                 status = status,

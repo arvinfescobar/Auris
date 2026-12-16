@@ -53,8 +53,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.ui.theme.materialyou.AppIconVariant
-import com.example.ui.theme.materialyou.AurisMaterialYou
-import com.example.ui.theme.materialyou.AurisWidgetKind
+import com.example.ui.theme.materialyou.CinencciMaterialYou
+import com.example.ui.theme.materialyou.CinencciWidgetKind
 import com.example.ui.theme.materialyou.MaterialYouAppIconConfig
 import com.example.ui.theme.materialyou.MaterialYouConfig
 import com.example.ui.theme.materialyou.MaterialYouProfile
@@ -77,7 +77,7 @@ fun StudioAppIconSection(
     onSelectAppIcon: (AppIconVariant) -> Unit
 ) {
     val scheme = MaterialTheme.colorScheme
-    val my = AurisMaterialYou
+    val my = CinencciMaterialYou
 
     StudioSectionCard(
         title = "Launcher App Icon Variant",
@@ -223,7 +223,7 @@ fun StudioWidgetsSection(
     onRefreshWidgets: () -> Unit
 ) {
     val scheme = MaterialTheme.colorScheme
-    var selectedKind by remember { mutableStateOf(AurisWidgetKind.STUDIO) }
+    var selectedKind by remember { mutableStateOf(CinencciWidgetKind.STUDIO) }
     val wCfg = config.forKind(selectedKind)
 
     StudioSectionCard(
@@ -234,7 +234,7 @@ fun StudioWidgetsSection(
     ) {
         StudioChoiceChips(
             label = "Widget Layout",
-            items = AurisWidgetKind.entries,
+            items = CinencciWidgetKind.entries,
             selected = selectedKind,
             itemLabel = { it.label },
             onSelect = { selectedKind = it },
@@ -361,7 +361,7 @@ fun StudioProfilesSection(
     onImportJson: (String) -> ProfileImportResult
 ) {
     val scheme = MaterialTheme.colorScheme
-    val my = AurisMaterialYou
+    val my = CinencciMaterialYou
     val context = LocalContext.current
     @Suppress("DEPRECATION")
     val clipboard = LocalClipboardManager.current
@@ -378,7 +378,7 @@ fun StudioProfilesSection(
     ) { uri ->
         if (uri != null) {
             try {
-                val json = onExportJson("Auris Material You Studio")
+                val json = onExportJson("Cinencci Material You Studio")
                 context.contentResolver.openOutputStream(uri)?.use { out ->
                     out.write(json.toByteArray(Charsets.UTF_8))
                 }
@@ -420,7 +420,7 @@ fun StudioProfilesSection(
                 Text("Save As New Profile")
             }
             OutlinedButton(
-                onClick = { exportDocLauncher.launch("auris_material_you_profile.json") },
+                onClick = { exportDocLauncher.launch("cinencci_material_you_profile.json") },
                 modifier = Modifier.testTag("export_profile_file_button")
             ) {
                 Icon(Icons.Default.FileUpload, contentDescription = null, modifier = Modifier.size(16.dp))
@@ -429,7 +429,7 @@ fun StudioProfilesSection(
             }
             OutlinedButton(
                 onClick = {
-                    val json = onExportJson("Auris Material You Studio")
+                    val json = onExportJson("Cinencci Material You Studio")
                     clipboard.setText(AnnotatedString(json))
                 },
                 modifier = Modifier.testTag("copy_profile_json_button")

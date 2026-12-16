@@ -119,14 +119,14 @@ import com.example.data.model.Track
 import com.example.ui.LibraryFilter
 import com.example.ui.LibrarySortOption
 import com.example.ui.components.AlphabetScrollerOverlay
-import com.example.ui.components.AurisMarqueeText
+import com.example.ui.components.CinencciMarqueeText
 import com.example.ui.components.PlayAsPositionDialog
 import com.example.ui.components.TrackItem
-import com.example.ui.components.aurisGlassPanel
+import com.example.ui.components.cinencciGlassPanel
 import com.example.ui.components.resolveAlphabetJumpIndex
-import com.example.ui.theme.AurisColors
+import com.example.ui.theme.CinencciColors
 import com.example.ui.theme.PlusJakartaSans
-import com.example.ui.theme.materialyou.AurisMaterialYou
+import com.example.ui.theme.materialyou.CinencciMaterialYou
 import com.example.ui.theme.materialyou.MaterialYouSwitch
 import com.example.ui.theme.materialyou.TypographyRole
 import com.example.ui.theme.materialyou.materialYouLibraryCard
@@ -236,8 +236,8 @@ fun LibraryScreen(
     onOpenLibraryStudio: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
-    val palette = AurisColors
-    val my = AurisMaterialYou
+    val palette = CinencciColors
+    val my = CinencciMaterialYou
     val scheme = MaterialTheme.colorScheme
     val libCfg = if (my.isActive) my.config.library else null
     val compCfg = if (my.isActive) my.config.components else null
@@ -855,7 +855,7 @@ fun LibraryScreen(
                                             RoundedCornerShape(searchRadius.coerceAtMost(18.dp))
                                         )
                                 } else {
-                                    m.aurisGlassPanel(
+                                    m.cinencciGlassPanel(
                                         shape = RoundedCornerShape(18.dp),
                                         tintColor = if (enabledFormats.isNotEmpty()) palette.electricCyan else palette.elevatedSurface,
                                         tintAlpha = if (enabledFormats.isNotEmpty()) 0.22f else (if (palette.isDark) 0.70f else 0.72f),
@@ -912,7 +912,7 @@ fun LibraryScreen(
                                                     RoundedCornerShape(12.dp)
                                                 )
                                         } else {
-                                            m.aurisGlassPanel(
+                                            m.cinencciGlassPanel(
                                                 shape = RoundedCornerShape(12.dp),
                                                 tintColor = if (isSelected) palette.electricCyan else palette.elevatedSurface,
                                                 tintAlpha = if (isSelected) 0.92f else (if (palette.isDark) 0.68f else 0.72f),
@@ -961,7 +961,7 @@ fun LibraryScreen(
                                                     RoundedCornerShape(12.dp)
                                                 )
                                         } else {
-                                            m.aurisGlassPanel(
+                                            m.cinencciGlassPanel(
                                                 shape = RoundedCornerShape(12.dp),
                                                 tintColor = if (isSelected) palette.electricCyan else palette.elevatedSurface,
                                                 tintAlpha = if (isSelected) 0.92f else (if (palette.isDark) 0.68f else 0.72f),
@@ -1018,7 +1018,7 @@ fun LibraryScreen(
                                             .background(if (isHiResFilter) scheme.secondaryContainer else scheme.surfaceContainer)
                                             .border(1.dp, if (isHiResFilter) scheme.secondary else scheme.outlineVariant, RoundedCornerShape(10.dp))
                                     } else {
-                                        m.aurisGlassPanel(
+                                        m.cinencciGlassPanel(
                                             shape = RoundedCornerShape(10.dp),
                                             tintColor = if (isHiResFilter) palette.electricCyan else palette.elevatedSurface,
                                             tintAlpha = if (isHiResFilter) 0.20f else (if (palette.isDark) 0.68f else 0.72f),
@@ -1055,7 +1055,7 @@ fun LibraryScreen(
                                                 .background(scheme.surfaceContainer)
                                                 .border(1.dp, scheme.outlineVariant, RoundedCornerShape(10.dp))
                                         } else {
-                                            m.aurisGlassPanel(
+                                            m.cinencciGlassPanel(
                                                 shape = RoundedCornerShape(10.dp),
                                                 tintAlpha = if (palette.isDark) 0.68f else 0.72f
                                             )
@@ -1117,7 +1117,7 @@ fun LibraryScreen(
                                             .background(scheme.surfaceContainer)
                                             .border(1.dp, scheme.outlineVariant, RoundedCornerShape(10.dp))
                                     } else {
-                                        m.aurisGlassPanel(
+                                        m.cinencciGlassPanel(
                                             shape = RoundedCornerShape(10.dp),
                                             tintAlpha = if (palette.isDark) 0.68f else 0.72f
                                         )
@@ -1148,7 +1148,7 @@ fun LibraryScreen(
                                         .background(scheme.surfaceContainer)
                                         .border(1.dp, scheme.outlineVariant, RoundedCornerShape(10.dp))
                                 } else {
-                                    m.aurisGlassPanel(
+                                    m.cinencciGlassPanel(
                                         shape = RoundedCornerShape(10.dp),
                                         tintAlpha = if (palette.isDark) 0.68f else 0.72f
                                     )
@@ -1488,7 +1488,7 @@ fun LibraryScreen(
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(bottom = 12.dp)
-                            .aurisGlassPanel(
+                            .cinencciGlassPanel(
                                 shape = RoundedCornerShape(18.dp),
                                 tintAlpha = if (palette.isDark) 0.68f else 0.72f,
                                 borderColor = palette.electricCyan.copy(alpha = 0.35f)
@@ -1583,7 +1583,7 @@ fun LibraryScreen(
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(bottom = 12.dp)
-                            .aurisGlassPanel(
+                            .cinencciGlassPanel(
                                 shape = RoundedCornerShape(16.dp),
                                 tintAlpha = if (palette.isDark) 0.68f else 0.72f,
                                 borderColor = palette.electricCyan.copy(alpha = 0.35f)
@@ -1722,7 +1722,7 @@ fun AlbumDetailScreen(
     onAddToQueueList: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val palette = AurisColors
+    val palette = CinencciColors
     val context = LocalContext.current
 
     Column(
@@ -1760,7 +1760,7 @@ fun AlbumDetailScreen(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .aurisGlassPanel(shape = RoundedCornerShape(18.dp))
+                .cinencciGlassPanel(shape = RoundedCornerShape(18.dp))
                 .padding(14.dp),
             horizontalArrangement = Arrangement.spacedBy(14.dp),
             verticalAlignment = Alignment.CenterVertically
@@ -1774,7 +1774,7 @@ fun AlbumDetailScreen(
                     .border(0.5.dp, palette.glassBorder, RoundedCornerShape(10.dp)),
                 contentAlignment = Alignment.Center
             ) {
-                com.example.data.art.AurisArtworkImage(
+                com.example.data.art.CinencciArtworkImage(
                     artworkUri = album.artworkUri,
                     artworkDrawable = album.artworkDrawable,
                     track = album.tracks.firstOrNull(),
@@ -1790,14 +1790,14 @@ fun AlbumDetailScreen(
             }
 
             Column(modifier = Modifier.weight(1f)) {
-                AurisMarqueeText(
+                CinencciMarqueeText(
                     text = album.albumTitle,
                     color = palette.textPrimary,
                     fontSize = 17.sp,
                     fontWeight = FontWeight.Bold,
                     modifier = Modifier.testTag("album_detail_title")
                 )
-                AurisMarqueeText(
+                CinencciMarqueeText(
                     text = album.artist,
                     color = palette.electricCyan,
                     fontSize = 13.sp,
@@ -1921,7 +1921,7 @@ fun ArtistDetailScreen(
     onAddToQueueList: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val palette = AurisColors
+    val palette = CinencciColors
     val durationText = formatAlbumDurationSummary(tracks.sumOf { it.durationMs })
     val albumCount = tracks.map { it.album }.distinct().size
 
@@ -1958,7 +1958,7 @@ fun ArtistDetailScreen(
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .aurisGlassPanel(shape = RoundedCornerShape(18.dp))
+                .cinencciGlassPanel(shape = RoundedCornerShape(18.dp))
                 .padding(16.dp)
         ) {
             Row(
@@ -1980,7 +1980,7 @@ fun ArtistDetailScreen(
                     contentAlignment = Alignment.Center
                 ) {
                     if (artistAvatarTrack != null) {
-                        com.example.data.art.AurisArtworkImage(
+                        com.example.data.art.CinencciArtworkImage(
                             artworkUri = artistAvatarTrack.artworkUri,
                             artworkDrawable = artistAvatarTrack.artworkDrawable,
                             track = artistAvatarTrack,
@@ -1999,7 +1999,7 @@ fun ArtistDetailScreen(
                 }
 
                 Column(modifier = Modifier.weight(1f)) {
-                    AurisMarqueeText(
+                    CinencciMarqueeText(
                         text = artistName,
                         color = palette.textPrimary,
                         fontSize = 18.sp,
@@ -2039,7 +2039,7 @@ fun ArtistDetailScreen(
                     Box(
                         modifier = Modifier
                             .width(126.dp)
-                            .aurisGlassPanel(shape = RoundedCornerShape(14.dp))
+                            .cinencciGlassPanel(shape = RoundedCornerShape(14.dp))
                             .clickable { onAlbumClick(alb) }
                             .padding(8.dp)
                     ) {
@@ -2052,7 +2052,7 @@ fun ArtistDetailScreen(
                                     .background(palette.pitchBlack),
                                 contentAlignment = Alignment.Center
                             ) {
-                                com.example.data.art.AurisArtworkImage(
+                                com.example.data.art.CinencciArtworkImage(
                                     artworkUri = alb.artworkUri,
                                     artworkDrawable = alb.artworkDrawable,
                                     track = alb.tracks.firstOrNull(),
@@ -2067,7 +2067,7 @@ fun ArtistDetailScreen(
                                 )
                             }
                             Spacer(modifier = Modifier.height(6.dp))
-                            AurisMarqueeText(
+                            CinencciMarqueeText(
                                 text = alb.albumTitle,
                                 color = palette.textPrimary,
                                 fontSize = 11.5.sp,
@@ -2127,7 +2127,7 @@ fun FolderDetailScreen(
     onAddToQueueList: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val palette = AurisColors
+    val palette = CinencciColors
     Column(
         modifier = modifier
             .fillMaxSize()
@@ -2161,7 +2161,7 @@ fun FolderDetailScreen(
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .aurisGlassPanel(shape = RoundedCornerShape(18.dp))
+                .cinencciGlassPanel(shape = RoundedCornerShape(18.dp))
                 .padding(14.dp)
         ) {
             Row(
@@ -2232,7 +2232,7 @@ fun PlaylistDetailScreen(
     onReorder: (List<Long>) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val palette = AurisColors
+    val palette = CinencciColors
     val playlistTracks by remember(playlist.id) { getTracksFlow(playlist.id) }
         .collectAsState(initial = emptyList())
 
@@ -2323,7 +2323,7 @@ fun PlaylistDetailScreen(
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .aurisGlassPanel(
+                                    .cinencciGlassPanel(
                                         shape = RoundedCornerShape(14.dp),
                                         tintColor = palette.secondarySurface,
                                         tintAlpha = if (palette.isDark) 0.62f else 0.72f
@@ -2406,7 +2406,7 @@ fun PlaylistDetailScreen(
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .aurisGlassPanel(shape = RoundedCornerShape(18.dp))
+                .cinencciGlassPanel(shape = RoundedCornerShape(18.dp))
                 .padding(14.dp)
         ) {
             Row(
@@ -2645,11 +2645,11 @@ private fun ActionButton(
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val palette = AurisColors
+    val palette = CinencciColors
     Box(
         modifier = modifier
             .heightIn(min = 40.dp)
-            .aurisGlassPanel(
+            .cinencciGlassPanel(
                 shape = RoundedCornerShape(16.dp),
                 tintColor = if (isPrimary) palette.electricCyan else palette.elevatedSurface,
                 tintAlpha = if (isPrimary) 0.92f else (if (palette.isDark) 0.68f else 0.72f),
@@ -2683,7 +2683,7 @@ private fun ActionButton(
 
 @Composable
 private fun EmptyCategoryView(text: String) {
-    val palette = AurisColors
+    val palette = CinencciColors
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -2713,8 +2713,8 @@ private fun AlbumGridCard(
     rawArtworkEnabled: Boolean = false,
     onClick: () -> Unit
 ) {
-    val palette = AurisColors
-    val my = AurisMaterialYou
+    val palette = CinencciColors
+    val my = CinencciMaterialYou
     val scheme = MaterialTheme.colorScheme
     val libCfg = if (my.isActive) my.config.library else null
     val artStyle = if (my.isActive) my.config.artwork.albumGrid else null
@@ -2733,7 +2733,7 @@ private fun AlbumGridCard(
     } else {
         Modifier
             .fillMaxWidth()
-            .aurisGlassPanel(shape = RoundedCornerShape(16.dp))
+            .cinencciGlassPanel(shape = RoundedCornerShape(16.dp))
             .clickable { onClick() }
             .padding(8.dp)
             .testTag("album_grid_card_$albumTitle")
@@ -2758,7 +2758,7 @@ private fun AlbumGridCard(
                     .padding(artPad),
                 contentAlignment = Alignment.Center
             ) {
-                com.example.data.art.AurisArtworkImage(
+                com.example.data.art.CinencciArtworkImage(
                     artworkUri = artworkUri,
                     artworkDrawable = artworkDrawable,
                     track = fallbackTrack,
@@ -2782,7 +2782,7 @@ private fun AlbumGridCard(
                 Spacer(modifier = Modifier.height(8.dp))
 
                 if (libCfg == null || libCfg.showTrackAlbum) {
-                    AurisMarqueeText(
+                    CinencciMarqueeText(
                         text = albumTitle,
                         color = if (my.isActive) scheme.onSurface else palette.textPrimary,
                         fontSize = 13.5.sp,
@@ -2792,7 +2792,7 @@ private fun AlbumGridCard(
                 }
 
                 if (libCfg == null || libCfg.showTrackArtist) {
-                    AurisMarqueeText(
+                    CinencciMarqueeText(
                         text = artist,
                         color = if (my.isActive) scheme.onSurfaceVariant else palette.textSecondary,
                         fontSize = 11.5.sp,
@@ -2811,7 +2811,7 @@ private fun AlbumGridCard(
     }
 }
 
-// Artist Card: rounded square artwork matching Auris square album presentation
+// Artist Card: rounded square artwork matching Cinencci square album presentation
 @Composable
 private fun ArtistRowCard(
     artistName: String,
@@ -2820,8 +2820,8 @@ private fun ArtistRowCard(
     rawArtworkEnabled: Boolean = false,
     onClick: () -> Unit
 ) {
-    val palette = AurisColors
-    val my = AurisMaterialYou
+    val palette = CinencciColors
+    val my = CinencciMaterialYou
     val scheme = MaterialTheme.colorScheme
     val libCfg = if (my.isActive) my.config.library else null
     val artStyle = if (my.isActive) my.config.artwork.artistGrid else null
@@ -2837,7 +2837,7 @@ private fun ArtistRowCard(
                 if (libCfg != null) {
                     m.materialYouLibraryCard(libCfg.cardStyle, libCfg.cardCornerRadiusDp, libCfg.cardElevationDp, libCfg.customCardContainerArgb)
                 } else {
-                    m.aurisGlassPanel(shape = RoundedCornerShape(16.dp))
+                    m.cinencciGlassPanel(shape = RoundedCornerShape(16.dp))
                 }
             }
             .clickable { onClick() }
@@ -2856,7 +2856,7 @@ private fun ArtistRowCard(
             contentAlignment = Alignment.Center
         ) {
             if (representativeTrack != null) {
-                com.example.data.art.AurisArtworkImage(
+                com.example.data.art.CinencciArtworkImage(
                     artworkUri = representativeTrack.artworkUri,
                     artworkDrawable = representativeTrack.artworkDrawable,
                     track = representativeTrack,
@@ -2885,7 +2885,7 @@ private fun ArtistRowCard(
         }
 
         Column(modifier = Modifier.weight(1f)) {
-            AurisMarqueeText(
+            CinencciMarqueeText(
                 text = artistName,
                 color = if (my.isActive) scheme.onSurface else palette.textPrimary,
                 fontSize = 14.sp,
@@ -2911,11 +2911,11 @@ private fun PlaylistRowCard(
     onDelete: (() -> Unit)?,
     onClick: () -> Unit
 ) {
-    val palette = AurisColors
+    val palette = CinencciColors
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .aurisGlassPanel(shape = RoundedCornerShape(18.dp))
+            .cinencciGlassPanel(shape = RoundedCornerShape(18.dp))
             .clickable { onClick() }
             .padding(horizontal = 14.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -2975,11 +2975,11 @@ private fun FolderRowCard(
     onToggleVisibility: () -> Unit,
     onClick: () -> Unit
 ) {
-    val palette = AurisColors
+    val palette = CinencciColors
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .aurisGlassPanel(shape = RoundedCornerShape(18.dp))
+            .cinencciGlassPanel(shape = RoundedCornerShape(18.dp))
             .clickable(enabled = !folderGroup.isHidden) { onClick() }
             .padding(horizontal = 14.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -3040,8 +3040,8 @@ private fun TrackGridCard(
     rawArtworkEnabled: Boolean = false,
     onClick: () -> Unit
 ) {
-    val palette = AurisColors
-    val my = AurisMaterialYou
+    val palette = CinencciColors
+    val my = CinencciMaterialYou
     val scheme = MaterialTheme.colorScheme
     val libCfg = if (my.isActive) my.config.library else null
     val artStyle = if (my.isActive) my.config.artwork.trackList else null
@@ -3062,7 +3062,7 @@ private fun TrackGridCard(
                         if (isCurrentTrack) styled.background(scheme.primaryContainer.copy(alpha = 0.55f)) else styled
                     }
                 } else {
-                    m.aurisGlassPanel(
+                    m.cinencciGlassPanel(
                         shape = RoundedCornerShape(16.dp),
                         tintColor = if (isCurrentTrack) palette.electricCyan else palette.elevatedSurface,
                         tintAlpha = if (isCurrentTrack) 0.14f else (if (palette.isDark) 0.70f else 0.72f),
@@ -3083,7 +3083,7 @@ private fun TrackGridCard(
                     .border(0.5.dp, if (my.isActive) scheme.outlineVariant else palette.glassBorder, artShape),
                 contentAlignment = Alignment.Center
             ) {
-                com.example.data.art.AurisArtworkImage(
+                com.example.data.art.CinencciArtworkImage(
                     artworkUri = track.artworkUri,
                     artworkDrawable = track.artworkDrawable,
                     track = track,
@@ -3105,7 +3105,7 @@ private fun TrackGridCard(
             Column(modifier = if (libCfg?.edgeToEdgeArtwork == true) Modifier.padding(10.dp) else Modifier) {
                 Spacer(modifier = Modifier.height(8.dp))
                 if (libCfg == null || libCfg.showTrackTitle) {
-                    AurisMarqueeText(
+                    CinencciMarqueeText(
                         text = track.title,
                         color = if (isCurrentTrack) (if (my.isActive) scheme.primary else palette.electricCyan) else (if (my.isActive) scheme.onSurface else palette.textPrimary),
                         fontSize = 13.sp,
@@ -3114,7 +3114,7 @@ private fun TrackGridCard(
                     )
                 }
                 if (libCfg == null || libCfg.showTrackArtist) {
-                    AurisMarqueeText(
+                    CinencciMarqueeText(
                         text = track.artist,
                         color = if (my.isActive) scheme.onSurfaceVariant else palette.textSecondary,
                         fontSize = 11.sp,
@@ -3152,8 +3152,8 @@ private fun AlbumRowCard(
     rawArtworkEnabled: Boolean = false,
     onClick: () -> Unit
 ) {
-    val palette = AurisColors
-    val my = AurisMaterialYou
+    val palette = CinencciColors
+    val my = CinencciMaterialYou
     val scheme = MaterialTheme.colorScheme
     val libCfg = if (my.isActive) my.config.library else null
     val artStyle = if (my.isActive) my.config.artwork.albumGrid else null
@@ -3169,7 +3169,7 @@ private fun AlbumRowCard(
                 if (libCfg != null) {
                     m.materialYouLibraryCard(libCfg.cardStyle, libCfg.cardCornerRadiusDp, libCfg.cardElevationDp, libCfg.customCardContainerArgb)
                 } else {
-                    m.aurisGlassPanel(shape = RoundedCornerShape(16.dp))
+                    m.cinencciGlassPanel(shape = RoundedCornerShape(16.dp))
                 }
             }
             .clickable { onClick() }
@@ -3185,7 +3185,7 @@ private fun AlbumRowCard(
                 .border(0.5.dp, if (my.isActive) scheme.outlineVariant else palette.glassBorder, artShape),
             contentAlignment = Alignment.Center
         ) {
-            com.example.data.art.AurisArtworkImage(
+            com.example.data.art.CinencciArtworkImage(
                 artworkUri = album.artworkUri,
                 artworkDrawable = album.artworkDrawable,
                 track = album.tracks.firstOrNull(),
@@ -3201,7 +3201,7 @@ private fun AlbumRowCard(
         }
         Column(modifier = Modifier.weight(1f)) {
             if (libCfg == null || libCfg.showTrackAlbum) {
-                AurisMarqueeText(
+                CinencciMarqueeText(
                     text = album.albumTitle,
                     color = if (my.isActive) scheme.onSurface else palette.textPrimary,
                     fontSize = 14.sp,
@@ -3210,7 +3210,7 @@ private fun AlbumRowCard(
                 )
             }
             if (libCfg == null || libCfg.showTrackArtist) {
-                AurisMarqueeText(
+                CinencciMarqueeText(
                     text = album.artist,
                     color = if (my.isActive) scheme.onSurfaceVariant else palette.textSecondary,
                     fontSize = 12.sp,
@@ -3235,8 +3235,8 @@ private fun ArtistGridCard(
     rawArtworkEnabled: Boolean = false,
     onClick: () -> Unit
 ) {
-    val palette = AurisColors
-    val my = AurisMaterialYou
+    val palette = CinencciColors
+    val my = CinencciMaterialYou
     val scheme = MaterialTheme.colorScheme
     val libCfg = if (my.isActive) my.config.library else null
     val artStyle = if (my.isActive) my.config.artwork.artistGrid else null
@@ -3251,7 +3251,7 @@ private fun ArtistGridCard(
                 if (libCfg != null) {
                     m.materialYouLibraryCard(libCfg.cardStyle, libCfg.cardCornerRadiusDp, libCfg.cardElevationDp, libCfg.customCardContainerArgb)
                 } else {
-                    m.aurisGlassPanel(shape = RoundedCornerShape(16.dp))
+                    m.cinencciGlassPanel(shape = RoundedCornerShape(16.dp))
                 }
             }
             .clickable { onClick() }
@@ -3271,7 +3271,7 @@ private fun ArtistGridCard(
             contentAlignment = Alignment.Center
         ) {
             if (representativeTrack != null) {
-                com.example.data.art.AurisArtworkImage(
+                com.example.data.art.CinencciArtworkImage(
                     artworkUri = representativeTrack.artworkUri,
                     artworkDrawable = representativeTrack.artworkDrawable,
                     track = representativeTrack,
@@ -3290,7 +3290,7 @@ private fun ArtistGridCard(
         }
         Column(modifier = if (libCfg?.edgeToEdgeArtwork == true) Modifier.padding(10.dp) else Modifier) {
             Spacer(modifier = Modifier.height(8.dp))
-            AurisMarqueeText(
+            CinencciMarqueeText(
                 text = artistName,
                 color = if (my.isActive) scheme.onSurface else palette.textPrimary,
                 fontSize = 13.5.sp,
@@ -3314,11 +3314,11 @@ private fun PlaylistGridCard(
     onDelete: () -> Unit,
     onClick: () -> Unit
 ) {
-    val palette = AurisColors
+    val palette = CinencciColors
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .aurisGlassPanel(shape = RoundedCornerShape(18.dp))
+            .cinencciGlassPanel(shape = RoundedCornerShape(18.dp))
             .clickable { onClick() }
             .padding(12.dp)
     ) {
@@ -3366,11 +3366,11 @@ private fun FolderGridCard(
     onToggleVisibility: () -> Unit,
     onClick: () -> Unit
 ) {
-    val palette = AurisColors
+    val palette = CinencciColors
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .aurisGlassPanel(shape = RoundedCornerShape(18.dp))
+            .cinencciGlassPanel(shape = RoundedCornerShape(18.dp))
             .clickable(enabled = !folderGroup.isHidden) { onClick() }
             .padding(12.dp)
     ) {

@@ -68,7 +68,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.BuildConfig
-import com.example.ui.theme.AurisColors
+import com.example.ui.theme.CinencciColors
 import com.example.ui.theme.PlusJakartaSans
 
 sealed class InfoSheetType {
@@ -121,7 +121,7 @@ private fun readAppBuildMeta(context: Context): BuildMetaInfo {
 fun InformationAndSupportSection(
     modifier: Modifier = Modifier
 ) {
-    val palette = AurisColors
+    val palette = CinencciColors
     var activeSheet by remember { mutableStateOf<InfoSheetType?>(null) }
 
     Column(modifier = modifier.fillMaxWidth()) {
@@ -138,14 +138,14 @@ fun InformationAndSupportSection(
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .aurisGlassPanel(shape = RoundedCornerShape(18.dp))
+                .cinencciGlassPanel(shape = RoundedCornerShape(18.dp))
                 .padding(4.dp)
         ) {
             Column {
                 InfoItemRow(
                     icon = Icons.Default.Info,
-                    title = "About Auris",
-                    subtitle = "App identity, version, USB DAC & hybrid scanner architecture",
+                    title = "About Cinencci",
+                    subtitle = "App identity, version, USB DAC, ASCA & hybrid scanner architecture",
                     onClick = { activeSheet = InfoSheetType.About },
                     testTag = "info_about_row"
                 )
@@ -155,7 +155,7 @@ fun InformationAndSupportSection(
                 InfoItemRow(
                     icon = Icons.Default.MenuBook,
                     title = "Audio Engineering Glossary",
-                    subtitle = "Searchable A–E reference for Auris audio engine, PCM & DSP terms",
+                    subtitle = "Searchable A–E reference for Cinencci audio engine, ASCA & DSP terms",
                     onClick = { activeSheet = InfoSheetType.Glossary },
                     testTag = "info_glossary_row"
                 )
@@ -165,7 +165,7 @@ fun InformationAndSupportSection(
                 InfoItemRow(
                     icon = Icons.Default.Lock,
                     title = "Privacy Policy",
-                    subtitle = "Zero telemetry, MediaStore/SAF, UAC inspection & gyroscope",
+                    subtitle = "Zero telemetry, local storage, UAC inspection & radio directory requests",
                     onClick = { activeSheet = InfoSheetType.Privacy },
                     testTag = "info_privacy_row"
                 )
@@ -225,7 +225,7 @@ private fun InfoItemRow(
     onClick: () -> Unit,
     testTag: String? = null
 ) {
-    val palette = AurisColors
+    val palette = CinencciColors
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -279,7 +279,7 @@ private fun InfoDetailBottomSheet(
     sheetType: InfoSheetType,
     onDismiss: () -> Unit
 ) {
-    val palette = AurisColors
+    val palette = CinencciColors
     val context = LocalContext.current
     val buildMeta = remember(context) { readAppBuildMeta(context) }
 
@@ -307,7 +307,7 @@ private fun InfoDetailBottomSheet(
             ) {
                 Text(
                     text = when (sheetType) {
-                        InfoSheetType.About -> "ABOUT AURIS"
+                        InfoSheetType.About -> "ABOUT CINENCCI"
                         InfoSheetType.Glossary -> "AUDIO ENGINEERING GLOSSARY"
                         InfoSheetType.Privacy -> "PRIVACY POLICY"
                         InfoSheetType.Licenses -> "OPEN-SOURCE LICENSES"
@@ -333,21 +333,22 @@ private fun InfoDetailBottomSheet(
                 InfoSheetType.Glossary -> Unit
                 InfoSheetType.About -> {
                     InfoParagraphTitle("Application Overview")
-                    InfoDetailRow("Application", "Auris")
+                    InfoDetailRow("Application", "CINENCCI")
                     InfoDetailRow("Version", buildMeta.versionName)
                     InfoDetailRow("Build", buildMeta.buildNumber)
                     InfoDetailRow("Developer", "Arvin Escobar")
                     InfoDetailRow("Platform", "Android (API ${Build.VERSION.SDK_INT})")
                     InfoDetailRow("Architecture", "MVVM • Kotlin Coroutines • Jetpack Compose")
-                    InfoDetailRow("Decode Engine", "ANDE (Direct RIFF/WAVE PCM • NDK MediaCodec • NEON)")
+                    InfoDetailRow("Decode Engine", "ANDE (Direct FLAC/WAV/AIFF/ALAC/DSD • MediaCodec • NEON)")
                     InfoDetailRow("Audio Core", "AAudio MMAP Exclusive & AudioTrack Direct HAL")
+                    InfoDetailRow("Cinencci Sound", "ASCA 64-Bit Adaptive Spectral Correction")
                     InfoDetailRow("Spatial Audio", "Native SAF v1.3.4 • Custom SOFA • 3-DOF Gyroscope")
-                    InfoDetailRow("USB Audio", "Android 14+ AudioMixerAttributes & UAC Descriptors")
+                    InfoDetailRow("USB Audio", "Android 14+ AudioMixerAttributes, libusb UAC & DoP/DSD")
                     InfoDetailRow("Library Engine", "4-Stage MediaStore-First + Filesystem / SAF")
 
                     Spacer(modifier = Modifier.height(14.dp))
                     Text(
-                        text = "Description:\nAuris is an offline-first Android music player engineered for unmodified local playback via the Auris Native Decode Engine (ANDE), verified direct HAL, Android 14+ USB DAC bit-perfect mixer routing (AudioMixerAttributes) & UAC descriptor inspection, high-speed 4-stage MediaStore/SAF library scanning, 64-bit parametric DSP, native SAF 3D spatial audio with custom SOFA & local gyroscope head tracking, and zero cloud telemetry.",
+                        text = "Description:\nCINENCCI is a premium Android music and Internet radio player engineered for unmodified local playback via the Cinencci Native Decode Engine (ANDE), verified direct HAL, Android 14+ USB DAC bit-perfect mixer routing & UAC descriptor inspection, high-speed 4-stage MediaStore/SAF library scanning, 64-bit parametric DSP with Cinencci Sound (ASCA adaptive spectral correction), native SAF 3D spatial audio with custom SOFA & local gyroscope head tracking, Internet Radio streaming, and zero telemetry.",
                         color = palette.textSecondary,
                         fontSize = 12.sp,
                         fontFamily = PlusJakartaSans,
@@ -356,13 +357,14 @@ private fun InfoDetailBottomSheet(
                 }
 
                 InfoSheetType.Privacy -> {
-                    InfoParagraphTitle("Local Storage, Permissions & Zero Telemetry")
+                    InfoParagraphTitle("Local Storage, Radio Streaming & Zero Telemetry")
                     Text(
-                        text = "1. Hybrid Media Discovery & SAF Folder Access:\nAuris requests READ_MEDIA_AUDIO (or READ_EXTERNAL_STORAGE on Android 12 and below) to query Android's MediaStore audio index, scan unindexed folders (such as .nomedia directories and removable SD cards), and extract embedded tags and cover art. When using Select Folders or importing custom .sofa / FIR files with the system picker, Auris retains read-only persistable Storage Access Framework grants solely for your chosen items. Audio files never leave your device, and cleanup/deduplication only manages database entries—never deleting physical music files.\n\n" +
+                        text = "1. Hybrid Media Discovery & SAF Folder Access:\nCinencci requests READ_MEDIA_AUDIO (or READ_EXTERNAL_STORAGE on Android 12 and below) to query Android's MediaStore audio index, scan unindexed folders (such as .nomedia directories and removable SD cards), and extract embedded tags and cover art. When using Select Folders or importing custom .sofa / FIR files with the system picker, Cinencci retains read-only persistable Storage Access Framework grants solely for your chosen items. Audio files never leave your device, and cleanup/deduplication only manages database entries—never deleting physical music files.\n\n" +
                                "2. On-Device Database & Downsampled Artwork Cache:\nYour indexed library, incremental MediaStore checkpoints, custom playlists, track bookmarks, and custom DSP presets are stored locally in an app-private Room SQLite database. Library list thumbnails are downsampled (<= 512px) and Now Playing display artwork is cached at <= 1080px inside a local cache directory and trimmed automatically under system memory pressure.\n\n" +
-                               "3. USB DAC Hardware & Read-Only UAC Descriptor Inspection:\nWhen an external USB DAC is attached, Auris inspects AudioDeviceInfo, AudioMixerAttributes (Android 14+), and read-only UsbManager UAC 1.0/2.0/3.0 descriptors (vendor ID, product ID, sample rates above 192 kHz, and PCM/DSD formats) strictly to verify routing and report genuine hardware capabilities on-device.\n\n" +
-                               "4. Local-Only Head Tracking Sensor Access:\nWhen Head Tracking is explicitly enabled in Studio DSP Spatial Audio, Auris listens to Android's on-device TYPE_ROTATION_VECTOR sensor strictly during active spatial playback to rotate binaural HRIR orientation locally in memory. Zero motion telemetry is recorded or transmitted.\n\n" +
-                               "5. Zero Analytics & Explicit External Links:\nAuris collects zero usage analytics, crash telemetry, or tracking identifiers and makes zero background network requests. External documentation, license links, and the developer GitHub profile open in your browser only when you tap them.",
+                               "3. USB DAC Hardware & Read-Only UAC Descriptor Inspection:\nWhen an external USB DAC is attached, Cinencci inspects AudioDeviceInfo, AudioMixerAttributes (Android 14+), and read-only UsbManager UAC 1.0/2.0/3.0 descriptors (vendor ID, product ID, sample rates, and PCM/DSD formats) strictly to verify routing and report genuine hardware capabilities on-device.\n\n" +
+                               "4. Local-Only Head Tracking Sensor Access:\nWhen Head Tracking is explicitly enabled in Studio DSP Spatial Audio, Cinencci listens to Android's on-device TYPE_ROTATION_VECTOR sensor strictly during active spatial playback to rotate binaural HRIR orientation locally in memory. Zero motion telemetry is recorded or transmitted.\n\n" +
+                               "5. Radio Streaming Connections & On-Device Cache:\nWhen you use Internet Radio Streaming, Cinencci connects to public Radio Browser directory servers to fetch station listings and search results, and connects directly to the audio stream URL of the broadcaster you choose to play. Radio station directory caches, Favorites, and Recently Played history are stored strictly on-device in app-private storage.\n\n" +
+                               "6. Zero Analytics & Explicit External Links:\nCinencci collects zero usage analytics, advertising IDs, crash telemetry, or user tracking data. No personal library files or listening profiles are uploaded. External documentation, license links, and the developer GitHub profile open in your browser only when you tap them.",
                         color = palette.textSecondary,
                         fontSize = 12.5.sp,
                         fontFamily = PlusJakartaSans,
@@ -371,7 +373,7 @@ private fun InfoDetailBottomSheet(
                 }
 
                 InfoSheetType.Licenses -> {
-                    InfoParagraphTitle("Open-Source Dependencies Used in Auris")
+                    InfoParagraphTitle("Open-Source Dependencies Used in Cinencci")
                     ClickableReferenceCard(
                         title = "AndroidX Core, Activity, Lifecycle & Jetpack Compose",
                         badge = "Apache License 2.0",
@@ -438,7 +440,7 @@ private fun InfoDetailBottomSheet(
                     ClickableReferenceCard(
                         title = "Google Sans Flex Variable Font",
                         badge = "SIL OFL 1.1",
-                        subtitle = "Copyright (c) Google LLC.\nLicensed under the SIL Open Font License, Version 1.1. Provides multi-axis variable typography (wght, wdth, slnt, opsz, GRAD, ROND) for the Auris Material You experience.",
+                        subtitle = "Copyright (c) Google LLC.\nLicensed under the SIL Open Font License, Version 1.1. Provides multi-axis variable typography (wght, wdth, slnt, opsz, GRAD, ROND) for the Cinencci Material You experience.",
                         urlLabel = "https://fonts.google.com/specimen/Google+Sans+Flex",
                         onClick = { openExternalUrl(context, "https://fonts.google.com/specimen/Google+Sans+Flex") }
                     )
@@ -494,7 +496,7 @@ private fun InfoDetailBottomSheet(
                     ClickableReferenceCard(
                         title = "MediaStore Shared Audio Storage",
                         badge = "Android Storage",
-                        subtitle = "Official MediaStore.Audio.Media API powering Auris' cursor-first discovery, version checks, and GENERATION_MODIFIED incremental delta scans.",
+                        subtitle = "Official MediaStore.Audio.Media API powering Cinencci's cursor-first discovery, version checks, and GENERATION_MODIFIED incremental delta scans.",
                         urlLabel = "https://developer.android.com/training/data-storage/shared/media",
                         onClick = { openExternalUrl(context, "https://developer.android.com/training/data-storage/shared/media") }
                     )
@@ -511,7 +513,7 @@ private fun InfoDetailBottomSheet(
                     ClickableReferenceCard(
                         title = "Android NDK",
                         badge = "Integrated • v28.2.13676358",
-                        subtitle = "Native C++17 toolchain compiling ANDE (direct pread() RIFF/RF64 WAV reader, libmediandk decoder worker, ARM64 NEON SIMD PCM kernels via <arm_neon.h>), AAudio MMAP engine, and SAF v1.3.4.",
+                        subtitle = "Native C++17 toolchain compiling ANDE (direct pread() RIFF/RF64 WAV, FLAC, ALAC, DSD, AIFF decoders, ARM64 NEON SIMD PCM kernels via <arm_neon.h>), AAudio MMAP engine, libusb DAC transport, and SAF v1.3.4.",
                         urlLabel = "https://developer.android.com/ndk",
                         onClick = { openExternalUrl(context, "https://developer.android.com/ndk") }
                     )
@@ -546,7 +548,7 @@ private fun InfoDetailBottomSheet(
                     ClickableReferenceCard(
                         title = "Jetpack Compose & Material 3",
                         badge = "UI Toolkit",
-                        subtitle = "Declarative UI architecture and Material Design 3 adaptive components powering Auris.",
+                        subtitle = "Declarative UI architecture and Material Design 3 adaptive components powering Cinencci.",
                         urlLabel = "https://developer.android.com/develop/ui/compose",
                         onClick = { openExternalUrl(context, "https://developer.android.com/develop/ui/compose") }
                     )
@@ -575,6 +577,13 @@ private fun InfoDetailBottomSheet(
                         onClick = { openExternalUrl(context, "https://www.loc.gov/preservation/digital/formats/fdd/fdd000001.shtml") }
                     )
                     ClickableReferenceCard(
+                        title = "DSD (.dsf / .dff) — Direct Stream Digital",
+                        badge = "1-Bit • Native DSD / DoP / PCM",
+                        subtitle = "Sony DSF and Philips DSDIFF high-rate 1-bit delta-sigma containers (DSD64–DSD512) supporting Direct Native DSD, DoP transport over USB DACs, or precision 64-bit multi-stage decimation to linear PCM.",
+                        urlLabel = "https://www.dsd-guide.com/",
+                        onClick = { openExternalUrl(context, "https://www.dsd-guide.com/") }
+                    )
+                    ClickableReferenceCard(
                         title = "MP3 (.mp3) — MPEG-1/2 Audio Layer III",
                         badge = "ISO/IEC 11172-3 • Universal",
                         subtitle = "Perceptual CBR/VBR MPEG Layer III decoding via hardware-accelerated Android MediaCodec with ID3v2 metadata, APIC cover art, USLT/SYLT lyrics, and ReplayGain.",
@@ -584,14 +593,14 @@ private fun InfoDetailBottomSheet(
                     ClickableReferenceCard(
                         title = "AAC (.aac) — Advanced Audio Coding (ADTS)",
                         badge = "ISO/IEC 14496-3 • Lossy",
-                        subtitle = "Raw ADTS-framed AAC-LC, HE-AAC, and HE-AAC v2 bitstreams decoded smoothly to high-precision linear PCM for Auris Engine routing and Studio DSP processing.",
+                        subtitle = "Raw ADTS-framed AAC-LC, HE-AAC, and HE-AAC v2 bitstreams decoded smoothly to high-precision linear PCM for Cinencci Engine routing and Studio DSP processing.",
                         urlLabel = "https://developer.android.com/media/platform/supported-formats",
                         onClick = { openExternalUrl(context, "https://developer.android.com/media/platform/supported-formats") }
                     )
                     ClickableReferenceCard(
                         title = "M4A (.m4a) — MPEG-4 Audio (AAC & ALAC)",
                         badge = "ISO BMFF • AAC / ANDE ALAC",
-                        subtitle = "ISO/IEC 14496-12 MP4 container supporting both AAC (MediaCodec) and Apple Lossless ALAC (decoded natively in Auris ANDE) with iTunes-style moov/udta/meta tags and cover art.",
+                        subtitle = "ISO/IEC 14496-12 MP4 container supporting both AAC (MediaCodec) and Apple Lossless ALAC (decoded natively in Cinencci ANDE) with iTunes-style moov/udta/meta tags and cover art.",
                         urlLabel = "https://developer.android.com/media/platform/supported-formats",
                         onClick = { openExternalUrl(context, "https://developer.android.com/media/platform/supported-formats") }
                     )
@@ -627,7 +636,7 @@ private fun InfoDetailBottomSheet(
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(top = 6.dp)
-                            .aurisGlassPanel(
+                            .cinencciGlassPanel(
                                 shape = RoundedCornerShape(12.dp),
                                 tintColor = palette.secondarySurface,
                                 tintAlpha = if (palette.isDark) 0.56f else 0.66f
@@ -635,7 +644,7 @@ private fun InfoDetailBottomSheet(
                             .padding(12.dp)
                     ) {
                         Text(
-                            text = "Note on Proprietary Formats: Direct Stream Digital (.dsf / .dff) and proprietary licensed MQA hardware unfolding are excluded to preserve bit-accurate open PCM playback.",
+                            text = "Note on Proprietary Containers: Proprietary licensed MQA hardware unfolding is excluded to preserve bit-accurate open PCM and verified DSD/DoP playback.",
                             color = palette.textTertiary,
                             fontSize = 11.sp,
                             lineHeight = 16.sp,
@@ -659,7 +668,7 @@ private fun InfoDetailBottomSheet(
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .aurisGlassPanel(
+                            .cinencciGlassPanel(
                                 shape = RoundedCornerShape(16.dp),
                                 tintColor = palette.secondarySurface,
                                 tintAlpha = if (palette.isDark) 0.58f else 0.68f
@@ -740,7 +749,7 @@ private fun openExternalUrl(context: Context, url: String) {
 
 @Composable
 private fun InfoParagraphTitle(title: String) {
-    val palette = AurisColors
+    val palette = CinencciColors
     Text(
         text = title,
         color = palette.textPrimary,
@@ -753,7 +762,7 @@ private fun InfoParagraphTitle(title: String) {
 
 @Composable
 private fun InfoDetailRow(label: String, value: String) {
-    val palette = AurisColors
+    val palette = CinencciColors
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -789,12 +798,12 @@ private fun ClickableReferenceCard(
     urlLabel: String,
     onClick: () -> Unit
 ) {
-    val palette = AurisColors
+    val palette = CinencciColors
     Box(
         modifier = Modifier
             .fillMaxWidth()
             .padding(vertical = 4.dp)
-            .aurisGlassPanel(
+            .cinencciGlassPanel(
                 shape = RoundedCornerShape(14.dp),
                 tintColor = palette.secondarySurface,
                 tintAlpha = if (palette.isDark) 0.58f else 0.68f
@@ -818,7 +827,7 @@ private fun ClickableReferenceCard(
                 )
                 Box(
                     modifier = Modifier
-                        .aurisGlassPanel(
+                        .cinencciGlassPanel(
                             shape = RoundedCornerShape(100.dp),
                             tintColor = palette.electricCyan,
                             tintAlpha = 0.12f,

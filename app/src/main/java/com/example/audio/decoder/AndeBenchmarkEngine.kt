@@ -45,7 +45,7 @@ data class AndeBenchmarkReport(
 )
 
 /**
- * Genuine runtime benchmark harness for Auris Native Decode Engine (ANDE).
+ * Genuine runtime benchmark harness for Cinencci Native Decode Engine (ANDE).
  * Measures real wall time, CPU time, MB/s throughput, heap/native buffer footprint,
  * and simultaneous Studio DSP headroom—never synthesizing fake multipliers or static numbers.
  */

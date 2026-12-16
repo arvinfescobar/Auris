@@ -1,5 +1,5 @@
-#ifndef AURIS_LOCK_FREE_RING_BUFFER_H
-#define AURIS_LOCK_FREE_RING_BUFFER_H
+#ifndef CINENCCI_LOCK_FREE_RING_BUFFER_H
+#define CINENCCI_LOCK_FREE_RING_BUFFER_H
 
 #include <algorithm>
 #include <atomic>
@@ -7,7 +7,7 @@
 #include <cstring>
 #include <vector>
 
-namespace auris {
+namespace cinencci {
 
 /**
  * Single-Producer / Single-Consumer (SPSC) lock-free byte ring buffer.
@@ -131,6 +131,6 @@ private:
     alignas(64) std::atomic<uint64_t> readIndex_{0};
 };
 
-} // namespace auris
+} // namespace cinencci
 
-#endif // AURIS_LOCK_FREE_RING_BUFFER_H
+#endif // CINENCCI_LOCK_FREE_RING_BUFFER_H

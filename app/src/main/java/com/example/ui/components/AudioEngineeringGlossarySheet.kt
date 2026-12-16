@@ -59,7 +59,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.example.ui.theme.AurisColors
+import com.example.ui.theme.CinencciColors
 import com.example.ui.theme.PlusJakartaSans
 
 enum class GlossaryCategory(val code: String, val title: String) {
@@ -76,7 +76,7 @@ data class AudioGlossaryEntry(
     val term: String,
     val conciseDefinition: String,
     val technicalExplanation: String,
-    val relationToAuris: String
+    val relationToCinencci: String
 )
 
 object AudioEngineeringGlossaryCatalog {
@@ -89,7 +89,7 @@ object AudioEngineeringGlossaryCatalog {
                 term = "AAudio",
                 conciseDefinition = "Low-latency native Android C/C++ audio stream API introduced in Android 8.0.",
                 technicalExplanation = "AAudio bypasses higher-level Java managed wrappers to write PCM frames directly into shared or exclusive ring buffers with predictable callback timing and performance mode hints (AAUDIO_PERFORMANCE_MODE_LOW_LATENCY).",
-                relationToAuris = "Auris implements a dedicated C++ AAudio engine (aaudio_jni.cpp) supporting both MMAP Exclusive and Shared streams, configurable performance profiles, and sample-accurate position reporting."
+                relationToCinencci = "Cinencci implements a dedicated C++ AAudio engine (aaudio_jni.cpp) supporting both MMAP Exclusive and Shared streams, configurable performance profiles, and sample-accurate position reporting."
             ),
             AudioGlossaryEntry(
                 id = "aaudio_mmap_exclusive",
@@ -97,7 +97,7 @@ object AudioEngineeringGlossaryCatalog {
                 term = "AAudio MMAP Exclusive",
                 conciseDefinition = "Direct kernel-to-DSP DMA memory mapping that eliminates Android AudioFlinger mixing.",
                 technicalExplanation = "When supported by the device HAL, AAudio allocates an MMAP hardware buffer shared exclusively between the application process and the audio DSP/DAC driver, avoiding intermediate OS mixing threads and resampling.",
-                relationToAuris = "Auris requests AAUDIO_SHARING_MODE_EXCLUSIVE with MMAP enabled and verifies the actual granted stream policy and sharing mode in real time—never reporting EXCLUSIVE unless confirmed by the native AAudio stream."
+                relationToCinencci = "Cinencci requests AAUDIO_SHARING_MODE_EXCLUSIVE with MMAP enabled and verifies the actual granted stream policy and sharing mode in real time—never reporting EXCLUSIVE unless confirmed by the native AAudio stream."
             ),
             AudioGlossaryEntry(
                 id = "audioflinger",
@@ -105,7 +105,7 @@ object AudioEngineeringGlossaryCatalog {
                 term = "AudioFlinger",
                 conciseDefinition = "Android's core system audio server responsible for mixing multiple audio streams.",
                 technicalExplanation = "AudioFlinger receives streams from standard apps, mixes them together at a common system sample rate (typically 48 kHz), applies device-wide effects (equalizers, loudness limiters, spatializer), and forwards the composite buffer to the HAL.",
-                relationToAuris = "When MMAP Exclusive or Android 14+ USB Bit-Perfect routing is unavailable, Auris falls back cleanly to Shared/Standard mixing and transparently reflects the true path in the signal badge and Capabilities Inspector."
+                relationToCinencci = "When MMAP Exclusive or Android 14+ USB Bit-Perfect routing is unavailable, Cinencci falls back cleanly to Shared/Standard mixing and transparently reflects the true path in the signal badge and Capabilities Inspector."
             ),
             AudioGlossaryEntry(
                 id = "audiomixerattributes",
@@ -113,7 +113,7 @@ object AudioEngineeringGlossaryCatalog {
                 term = "AudioMixerAttributes",
                 conciseDefinition = "Android 14+ (API 34) API enabling bit-perfect USB DAC mixer negotiation.",
                 technicalExplanation = "Allows apps to request MIXER_BEHAVIOR_BIT_PERFECT for a specific USB AudioDeviceInfo and AudioFormat via AudioManager.setPreferredMixerAttributes, instructing the Android mixer to skip volume attenuation, mixing, and DSP on that route.",
-                relationToAuris = "Auris queries supported mixer configurations and registers active mixer attribute listeners on Android 14+ to verify genuine hardware BIT_PERFECT USB DAC routing without guesswork."
+                relationToCinencci = "Cinencci queries supported mixer configurations and registers active mixer attribute listeners on Android 14+ to verify genuine hardware BIT_PERFECT USB DAC routing without guesswork."
             ),
             AudioGlossaryEntry(
                 id = "audiotrack",
@@ -121,7 +121,7 @@ object AudioEngineeringGlossaryCatalog {
                 term = "AudioTrack",
                 conciseDefinition = "Android SDK PCM streaming API supporting managed, direct, and hardware offload paths.",
                 technicalExplanation = "Provides low-level Java/Kotlin playback using native sample rates, 16-bit, 24-bit, 32-bit integer or IEEE float encodings, performance mode flags, and direct hardware buffer sizing.",
-                relationToAuris = "Used in Auris as the AudioTrack Direct / Offload output engine and as the verified Android 14+ USB Bit-Perfect transport when Direct HAL or MMAP Exclusive is not active."
+                relationToCinencci = "Used in Cinencci as the AudioTrack Direct / Offload output engine and as the verified Android 14+ USB Bit-Perfect transport when Direct HAL or MMAP Exclusive is not active."
             ),
             AudioGlossaryEntry(
                 id = "audiotrack_direct_offload",
@@ -129,7 +129,7 @@ object AudioEngineeringGlossaryCatalog {
                 term = "AudioTrack Direct / Offload",
                 conciseDefinition = "Direct hardware PCM routing option that lowers CPU overhead and supports native sample rates.",
                 technicalExplanation = "Routes uncompressed or direct PCM output with reduced mixer intervention on compatible HAL routes, allowing sample-rate switching and improved power efficiency compared to standard software mixing.",
-                relationToAuris = "Selectable in Auris Engine under Output Engine ('AudioTrack Direct Offload') and audited against actual hardware sample rates and encodings."
+                relationToCinencci = "Selectable in Cinencci Engine under Output Engine ('AudioTrack Direct Offload') and audited against actual hardware sample rates and encodings."
             ),
             AudioGlossaryEntry(
                 id = "hal",
@@ -137,7 +137,7 @@ object AudioEngineeringGlossaryCatalog {
                 term = "HAL (Hardware Abstraction Layer)",
                 conciseDefinition = "Vendor boundary translating Android audio commands into chipset and codec driver calls.",
                 technicalExplanation = "Audio HAL implementations define whether fast MMAP tunnels, RAW PCM, direct sample rates (e.g., 88.2/96/192 kHz), or USB bit-perfect endpoints actually exist on a specific phone or tablet.",
-                relationToAuris = "Auris never overrides or fakes HAL status: Engine Truth Audit separates user-requested flags from actual verified HAL stream attributes."
+                relationToCinencci = "Cinencci never overrides or fakes HAL status: Engine Truth Audit separates user-requested flags from actual verified HAL stream attributes."
             ),
 
             // B. PCM & Signal Integrity
@@ -147,7 +147,7 @@ object AudioEngineeringGlossaryCatalog {
                 term = "Bit Depth",
                 conciseDefinition = "Number of bits used to represent each PCM sample's amplitude precision.",
                 technicalExplanation = "16-bit PCM offers ~96 dB theoretical dynamic range (144 dB for 24-bit; virtually unlimited floating-point headroom for 32-bit float/64-bit internal processing). Higher internal bit depth avoids cumulative rounding noise during DSP.",
-                relationToAuris = "Auris decodes 16/24/32-bit PCM cleanly, processes active Studio DSP at 64-bit double precision, and selects output encodings (INT16, INT24, INT32, FLOAT) supported by the active hardware route."
+                relationToCinencci = "Cinencci decodes 16/24/32-bit PCM cleanly, processes active Studio DSP and Cinencci Sound at 64-bit double precision, and selects output encodings (INT16, INT24, INT32, FLOAT) supported by the active hardware route."
             ),
             AudioGlossaryEntry(
                 id = "bit_perfect",
@@ -155,7 +155,7 @@ object AudioEngineeringGlossaryCatalog {
                 term = "Bit-Perfect Output",
                 conciseDefinition = "Delivery of audio samples from file to DAC without alteration, resampling, or DSP.",
                 technicalExplanation = "Every bit of decoded PCM arrives at the DAC unchanged at its native sample rate and bit depth—zero OS software volume scaling, mixing, spatializing, or sample rate conversion.",
-                relationToAuris = "Requires Direct PCM enabled, Studio DSP / Auris Sound bypassed, and either a verified Android 14+ USB BIT_PERFECT mixer path or verified Direct HAL exclusive path matching the track's native format."
+                relationToCinencci = "Requires Direct PCM enabled, Studio DSP / Cinencci Sound bypassed, and either a verified Android 14+ USB BIT_PERFECT / libusb path or verified Direct HAL exclusive path matching the track's native format."
             ),
             AudioGlossaryEntry(
                 id = "clipping",
@@ -163,7 +163,7 @@ object AudioEngineeringGlossaryCatalog {
                 term = "Clipping",
                 conciseDefinition = "Waveform distortion occurring when sample peaks exceed 0.0 dBFS digital maximum.",
                 technicalExplanation = "Boosted EQ bands, harmonics, convolution peaks, or inter-sample overs exceeding +/-1.0 normalized amplitude get hard-truncated, introducing harsh odd-order harmonic distortion.",
-                relationToAuris = "Auris measures real-time sample and true-peak overs in both the DSP processor and the Now Playing Volume Pop-up (turning red on clip) and provides Anti-Clipping Guard headroom reduction."
+                relationToCinencci = "Cinencci measures real-time sample and true-peak overs in both the DSP processor and the Now Playing Volume Pop-up (turning red on clip) and provides Anti-Clipping Guard headroom reduction."
             ),
             AudioGlossaryEntry(
                 id = "dbfs",
@@ -171,15 +171,15 @@ object AudioEngineeringGlossaryCatalog {
                 term = "dBFS (Decibels Full Scale)",
                 conciseDefinition = "Digital amplitude scale where 0.0 dBFS is the highest unclipped representable signal.",
                 technicalExplanation = "All digital signals sit at or below 0.0 dBFS during final integer conversion. Attenuation moves downward into negative dBFS (e.g., -6.0 dBFS halves peak amplitude).",
-                relationToAuris = "Auris displays analog volume attenuation in dBFS, measures true-peak levels in dBFS, and maintains 0.0 dBFS unity gain when Digital Volume Bypass is active."
+                relationToCinencci = "Cinencci displays analog volume attenuation in dBFS, measures true-peak levels in dBFS, and maintains 0.0 dBFS unity gain when Digital Volume Bypass is active."
             ),
             AudioGlossaryEntry(
                 id = "direct_pcm",
                 category = GlossaryCategory.PCM_SIGNAL_INTEGRITY,
                 term = "Direct PCM Mode",
-                conciseDefinition = "Auris transport preference that requests unmodified native-rate PCM hardware routing.",
+                conciseDefinition = "Cinencci transport preference that requests unmodified native-rate PCM hardware routing.",
                 technicalExplanation = "Attempts to bypass software resampling and system DSP when the active audio device supports the track's exact sample rate and PCM encoding natively.",
-                relationToAuris = "Configurable in Engine ('Direct PCM Mode'); automatically falls back safely when DSP is active or hardware requires sample-rate matching."
+                relationToCinencci = "Configurable in Engine ('Direct PCM Mode'); automatically falls back safely when DSP is active or hardware requires sample-rate matching."
             ),
             AudioGlossaryEntry(
                 id = "dynamic_range",
@@ -187,7 +187,7 @@ object AudioEngineeringGlossaryCatalog {
                 term = "Dynamic Range (DR)",
                 conciseDefinition = "Difference between a recording's loudest peak passages and average loudness level.",
                 technicalExplanation = "Measured using the TT Dynamic Range crest-factor methodology: audio is split into overlapping/contiguous 3-second PCM blocks, comparing the 2nd-highest block peak against the RMS energy of the top 20% loudest blocks—never inferred from bit depth, sample rate, codec, or file size.",
-                relationToAuris = "Auris first reads recognized embedded DR metadata tags (FLAC/Vorbis, ID3v2 TXXX, MP4) when present, otherwise computes DR offline from decoded PCM audio without touching live playback, or reports Unavailable until verified."
+                relationToCinencci = "Cinencci first reads recognized embedded DR metadata tags (FLAC/Vorbis, ID3v2 TXXX, MP4) when present, otherwise computes DR offline from decoded PCM audio without touching live playback, or reports Unavailable until verified."
             ),
             AudioGlossaryEntry(
                 id = "gapless_playback",
@@ -195,7 +195,7 @@ object AudioEngineeringGlossaryCatalog {
                 term = "Gapless Playback",
                 conciseDefinition = "Seamless sample-continuous transition between adjacent album tracks without silence gaps.",
                 technicalExplanation = "Live albums, classical suites, and concept records split seamlessly across file boundaries require pre-decoding the upcoming track and stripping encoder padding/pre-skip cleanly.",
-                relationToAuris = "When enabled in Engine, Auris pre-queues and feeds the next stream into the continuous playback loop without tearing down the active audio sink."
+                relationToCinencci = "When enabled in Engine, Cinencci pre-queues and feeds the next stream into the continuous playback loop without tearing down the active audio sink."
             ),
             AudioGlossaryEntry(
                 id = "linear_raw_pcm",
@@ -203,7 +203,7 @@ object AudioEngineeringGlossaryCatalog {
                 term = "Linear PCM / RAW PCM",
                 conciseDefinition = "Uncompressed pulse-code modulation samples representing instantaneous audio pressure levels.",
                 technicalExplanation = "RAW PCM prioritizes uncompressed integer/float frames directly on low-latency FAST/RAW HAL paths while requesting OS spatializer and system effect bypass without falsely claiming exclusive DAC ownership.",
-                relationToAuris = "Can be enabled independently or alongside Direct PCM Mode in Auris Engine to optimize shared, AudioTrack, Bluetooth, or USB routes."
+                relationToCinencci = "Can be enabled independently or alongside Direct PCM Mode in Cinencci Engine to optimize shared, AudioTrack, Bluetooth, or USB routes."
             ),
             AudioGlossaryEntry(
                 id = "resampling",
@@ -211,7 +211,7 @@ object AudioEngineeringGlossaryCatalog {
                 term = "Resampling / SRC",
                 conciseDefinition = "Mathematical conversion of audio from one sample rate to another (e.g., 44.1 kHz to 48 kHz).",
                 technicalExplanation = "Hardware clocks that only accept fixed rates (such as 48 kHz internal phone speakers or certain Bluetooth links) require SRC interpolation, which must use clean anti-imaging filtering to avoid aliasing.",
-                relationToAuris = "Auris preserves native track sample rates whenever supported by the sink (especially USB DACs) and only adapts rates cleanly when required by hardware constraints or FIR alignment."
+                relationToCinencci = "Cinencci preserves native track sample rates whenever supported by the sink (especially USB DACs) and only adapts rates cleanly when required by hardware constraints or FIR alignment."
             ),
             AudioGlossaryEntry(
                 id = "sample_rate",
@@ -219,7 +219,7 @@ object AudioEngineeringGlossaryCatalog {
                 term = "Sample Rate",
                 conciseDefinition = "Number of amplitude snapshots captured per second (Hz or kHz).",
                 technicalExplanation = "By the Nyquist theorem, a sample rate f_s captures frequencies up to f_s / 2 (e.g., 44.1 kHz covers >20 kHz audible range, while 96 kHz / 192 kHz extend ultrasonic bandwidth and allow gentler anti-aliasing filters).",
-                relationToAuris = "Auris tracks source vs. hardware negotiated sample rates up to 384/768 kHz and displays actual active output sample rates in Engine Diagnostics."
+                relationToCinencci = "Cinencci tracks source vs. hardware negotiated sample rates up to 384/768 kHz and displays actual active output sample rates in Engine Diagnostics."
             ),
 
             // C. Audio Transport & Hardware
@@ -229,7 +229,7 @@ object AudioEngineeringGlossaryCatalog {
                 term = "Adaptive DMA Buffer Size",
                 conciseDefinition = "Dynamic ring-buffer scaling that adjusts hardware frame count based on route and CPU load.",
                 technicalExplanation = "Different outputs (USB DAC, Bluetooth A2DP, wired jack, MMAP vs. Shared) and heavy FIR/spatial loads have vastly different scheduling margins. Adaptive scaling raises DMA frames when needed to eliminate clicks without manual guesswork.",
-                relationToAuris = "Enabled in Engine; dynamically computes safe DMA burst frames while respecting the user's selected Latency Profile as a minimum baseline."
+                relationToCinencci = "Enabled in Engine; dynamically computes safe DMA burst frames while respecting the user's selected Latency Profile as a minimum baseline."
             ),
             AudioGlossaryEntry(
                 id = "digital_volume_bypass",
@@ -237,23 +237,23 @@ object AudioEngineeringGlossaryCatalog {
                 term = "Android Digital Volume Bypass",
                 conciseDefinition = "Locks digital PCM output gain at 0.0 dBFS unity for downstream analog or DAC amplification.",
                 technicalExplanation = "Digital volume attenuation reduces effective bit depth at low listening levels. Locking 0.0 dBFS preserves full source resolution into external headphone amplifiers or hardware USB DAC volume controls.",
-                relationToAuris = "Available in Engine and verified per route in AudioEngine; disables software digital scaling when hardware control is intended."
+                relationToCinencci = "Available in Engine and verified per route in AudioEngine; disables software digital scaling when hardware control is intended."
             ),
             AudioGlossaryEntry(
                 id = "mixer_effects_bypass",
                 category = GlossaryCategory.TRANSPORT_HARDWARE,
                 term = "Android Mixer & Effects Bypass",
                 conciseDefinition = "Requests disabling device-level sound enhancers, Dolby/spatializer, and OEM normalizers.",
-                technicalExplanation = "Sets stream bypass flags (such as OS Spatializer exemption and non-effect audio attributes) so system OEM equalizers or aggressive DRC limiters do not color Auris's clean output.",
-                relationToAuris = "Controlled via 'Bypass Android Mixer & Effects' in Auris Engine."
+                technicalExplanation = "Sets stream bypass flags (such as OS Spatializer exemption and non-effect audio attributes) so system OEM equalizers or aggressive DRC limiters do not color Cinencci's clean output.",
+                relationToCinencci = "Controlled via 'Bypass Android Mixer & Effects' in Cinencci Engine."
             ),
             AudioGlossaryEntry(
                 id = "stream_lockdown",
                 category = GlossaryCategory.TRANSPORT_HARDWARE,
-                term = "Auris Stream Lockdown",
+                term = "Cinencci Stream Lockdown",
                 conciseDefinition = "Priority Do Not Disturb playback protection that prevents notification ducks and interruptions.",
                 technicalExplanation = "Acquires exclusive AUDIOFOCUS_GAIN and activates Priority DND (explicitly allowing media and optionally silencing alarms) during active exclusive playback, restoring your prior DND state when paused or stopped.",
-                relationToAuris = "Managed safely in Auris Engine with explicit Notification Policy permission verification."
+                relationToCinencci = "Managed safely in Cinencci Engine with explicit Notification Policy permission verification."
             ),
             AudioGlossaryEntry(
                 id = "bluetooth_a2dp",
@@ -261,7 +261,7 @@ object AudioEngineeringGlossaryCatalog {
                 term = "Bluetooth A2DP & Codecs",
                 conciseDefinition = "Wireless stereo audio profile carrying SBC, AAC, aptX, aptX HD, or LDAC bitstreams.",
                 technicalExplanation = "Bluetooth compresses PCM over wireless RF using a negotiated codec configuration (bit depth, sample rate, and bitrate) between phone and headphones.",
-                relationToAuris = "Auris inspects real negotiated Bluetooth A2DP codec telemetry, applies conservative adaptive DMA buffers for RF jitter resilience, and exposes dedicated Bluetooth sink status in Engine."
+                relationToCinencci = "Cinencci inspects real negotiated Bluetooth A2DP codec telemetry, applies conservative adaptive DMA buffers for RF jitter resilience, and exposes dedicated Bluetooth sink status in Engine."
             ),
             AudioGlossaryEntry(
                 id = "dac",
@@ -269,7 +269,7 @@ object AudioEngineeringGlossaryCatalog {
                 term = "DAC (Digital-to-Analog Converter)",
                 conciseDefinition = "Hardware silicon translating discrete digital PCM numbers into continuous analog voltage.",
                 technicalExplanation = "Quality depends on clock precision (low jitter), reconstruction filtering, channel separation, and analog output stage linearity.",
-                relationToAuris = "Auris supports both internal phone/tablet DACs and external USB-C DACs/dongles with full capability inspection."
+                relationToCinencci = "Cinencci supports both internal phone/tablet DACs and external USB-C DACs/dongles with full capability inspection."
             ),
             AudioGlossaryEntry(
                 id = "dma_ring_buffer",
@@ -277,7 +277,7 @@ object AudioEngineeringGlossaryCatalog {
                 term = "DMA Ring Buffer",
                 conciseDefinition = "Circular hardware memory queue bridging decoded audio frames to the DAC clock.",
                 technicalExplanation = "The audio thread writes ahead into the ring buffer while DMA hardware reads out at fixed clock intervals. Smaller buffers reduce latency; larger buffers absorb background CPU spikes.",
-                relationToAuris = "Configurable across 10 Latency Profiles from 64 frames (~1.3 ms) up to 32,768 frames (~682.7 ms) in Auris Engine."
+                relationToCinencci = "Configurable across 10 Latency Profiles from 64 frames (~1.3 ms) up to 32,768 frames (~682.7 ms) in Cinencci Engine."
             ),
             AudioGlossaryEntry(
                 id = "buffer_underrun",
@@ -285,15 +285,15 @@ object AudioEngineeringGlossaryCatalog {
                 term = "Buffer Underrun (XRun)",
                 conciseDefinition = "Audible click or dropout caused when the audio thread fails to refill the DMA buffer in time.",
                 technicalExplanation = "Occurs if decoding, convolution, or OS background scheduling stalls longer than the buffer headroom allows before the DAC reaches the end of queued samples.",
-                relationToAuris = "Tracked in real time by Auris (shown in FIR Engine Status and ANDE Benchmark diagnostics) and mitigated by Adaptive DMA Buffer scaling."
+                relationToCinencci = "Tracked in real time by Cinencci (shown in FIR Engine Status and ANDE Benchmark diagnostics) and mitigated by Adaptive DMA Buffer scaling."
             ),
             AudioGlossaryEntry(
                 id = "usb_uac",
                 category = GlossaryCategory.TRANSPORT_HARDWARE,
                 term = "USB Audio Class (UAC 1.0/2.0/3.0)",
                 conciseDefinition = "Standard USB protocol governing external DAC sample rates, bit depths, and clock sync.",
-                technicalExplanation = "Asynchronous UAC 2.0/3.0 interfaces let the external DAC's precision master oscillator pace incoming audio packets from the Android host, overcoming phone clock jitter and supporting 192–768 kHz PCM.",
-                relationToAuris = "Auris reads USB host descriptors alongside AudioDeviceInfo and Android 14+ AudioMixerAttributes to display true USB DAC capabilities."
+                technicalExplanation = "Asynchronous UAC 2.0/3.0 interfaces let the external DAC's precision master oscillator pace incoming audio packets from the Android host, overcoming phone clock jitter and supporting 192–768 kHz PCM plus DoP/DSD.",
+                relationToCinencci = "Cinencci reads USB host descriptors alongside AudioDeviceInfo and Android 14+ AudioMixerAttributes, and supports userspace libusb UAC direct transport when needed."
             ),
 
             // D. DSP & Processing
@@ -303,7 +303,7 @@ object AudioEngineeringGlossaryCatalog {
                 term = "64-bit Double-Precision DSP",
                 conciseDefinition = "IEEE-754 double-precision (64-bit) floating-point filter math eliminating truncation distortion.",
                 technicalExplanation = "Low-frequency biquad IIR filters and steep EQ coefficients suffer precision loss at 32-bit float due to narrow pole placement near DC. Computing filter states in 64-bit Double preserves transparent phase and noise floor below -300 dB.",
-                relationToAuris = "Core math foundation of Auris's Studio DSP pipeline (`DspProcessor.kt`), running Parametric EQ, Crossfeed, Tube Warmth, Pultec, and Stereo Width at 64-bit internal precision."
+                relationToCinencci = "Core math foundation of Cinencci's Studio DSP pipeline (`DspProcessor.kt`) and Cinencci Sound (ASCA), running Parametric EQ, Crossfeed, Harmonic Saturation, Dynamics, and Stereo Width at 64-bit internal precision."
             ),
             AudioGlossaryEntry(
                 id = "ambisonics",
@@ -311,7 +311,7 @@ object AudioEngineeringGlossaryCatalog {
                 term = "Ambisonics (ACN / SN3D)",
                 conciseDefinition = "Full-sphere 3D soundfield representation encoded via spherical harmonic components.",
                 technicalExplanation = "Represents directional pressure and velocity fields across orders (1st–3rd order) using ACN channel ordering and SN3D normalization so an entire 3D acoustic scene can be rotated continuously before binaural decoding.",
-                relationToAuris = "Implemented natively in C++ (`AurisSpatialEngine.cpp`) using SAF spherical harmonics, supporting 1st–3rd order decoding, ACN/FuMa, SN3D/N3D, and scene Yaw/Pitch rotation."
+                relationToCinencci = "Implemented natively in C++ (`CinencciSpatialEngine.cpp`) using SAF spherical harmonics, supporting 1st–3rd order decoding, ACN/FuMa, SN3D/N3D, and scene Yaw/Pitch rotation."
             ),
             AudioGlossaryEntry(
                 id = "anti_clipping_guard",
@@ -319,15 +319,15 @@ object AudioEngineeringGlossaryCatalog {
                 term = "Anti-Clipping Guard",
                 conciseDefinition = "Automatic headroom protection that detects digital clipping and scales playback cleanly.",
                 technicalExplanation = "Monitors decoded/processed signal peaks per track playback and smoothly steps attenuation down when clipping occurs instead of pumping gain up and down mid-phrase.",
-                relationToAuris = "Integrated both into Studio DSP true-peak protection and the Now Playing vertical Volume Pop-up SVG Anti-Clipping Guard toggle."
+                relationToCinencci = "Integrated both into Studio DSP true-peak protection and the Now Playing vertical Volume Pop-up Anti-Clipping Guard toggle."
             ),
             AudioGlossaryEntry(
-                id = "auris_sound_profile",
+                id = "cinencci_sound_profile",
                 category = GlossaryCategory.DSP_PROCESSING,
-                term = "Auris Sound",
-                conciseDefinition = "Single-tap external-output virtual loudspeaker acoustic profile projecting a 3m reference stereo soundstage.",
-                technicalExplanation = "Uses dual-channel FIR convolution and interaural time/level/cross-talk modeling to project out-of-head stereo loudspeaker imaging with early reflections and extended 20 Hz–30 kHz response while protecting peaks.",
-                relationToAuris = "Appears in Now Playing controls exclusively when wired headphones, USB DAC, or Bluetooth output is connected; renders without clipping or duplicate DSP collisions."
+                term = "Cinencci Sound (ASCA)",
+                conciseDefinition = "Single-tap content-adaptive spectral correction algorithm (ASCA) in IEEE-754 64-bit precision.",
+                technicalExplanation = "Continuously analyzes incoming music off the audio callback via lock-free multiresolution STFT and 24-band Glasberg-Moore ERB auditory modeling, evaluating simultaneous masking, temporal pre/post-masking transient preservation, narrowband sibilance (5–9.8 kHz), upper-mid harshness resonances (2–5.4 kHz), and broad spectral separation to drive smoothly slewed 64-bit dynamic TDF-II parametric filters without static coloration or compressor pumping.",
+                relationToCinencci = "Appears as a single-tap toggle in Now Playing when wired headphones, USB DAC, or Bluetooth output is connected; coexists with PEQ, FIR Convolution, and SAF Spatial while leaving native sample rates untouched and bypassing bit-perfect flags cleanly while active."
             ),
             AudioGlossaryEntry(
                 id = "binaural_rendering",
@@ -335,7 +335,7 @@ object AudioEngineeringGlossaryCatalog {
                 term = "Binaural Rendering",
                 conciseDefinition = "Headphone spatialization using human ear acoustic cues to localize sounds in 3D space.",
                 technicalExplanation = "Convolves audio sources with left/right ear directional impulse responses incorporating Interaural Time Differences (ITD), Interaural Level Differences (ILD), and pinna spectral notches.",
-                relationToAuris = "Drives Auris's native C++ SAF Binaural 3D, Virtual Speaker, Surround, and SOFA HRTF spatial rendering modes."
+                relationToCinencci = "Drives Cinencci's native C++ SAF Binaural 3D, Virtual Speaker, Surround, and SOFA HRTF spatial rendering modes."
             ),
             AudioGlossaryEntry(
                 id = "crossfeed",
@@ -343,7 +343,7 @@ object AudioEngineeringGlossaryCatalog {
                 term = "Crossfeed",
                 conciseDefinition = "Subtle delayed, low-pass filtered L/R bleed reducing exaggerated headphone stereo fatigue.",
                 technicalExplanation = "On physical speakers, your right ear hears the left speaker slightly delayed (~220–300 us) and shadowed by your head above ~700 Hz. Crossfeed restores this natural acoustic cue on headphones.",
-                relationToAuris = "Dedicated stage inside Auris Acoustics (`DspCrossfeedStage`) with adjustable blend amount and head-shadow cutoff frequency."
+                relationToCinencci = "Dedicated stage inside Cinencci Acoustics (`CrossfeedConfig`) with adjustable blend amount and head-shadow cutoff frequency."
             ),
             AudioGlossaryEntry(
                 id = "fdn_room_acoustics",
@@ -351,7 +351,7 @@ object AudioEngineeringGlossaryCatalog {
                 term = "FDN Room Acoustics",
                 conciseDefinition = "Feedback Delay Network reverberator synthesizing realistic early reflections and room decay.",
                 technicalExplanation = "Combines discrete early-reflection taps with an orthogonal multi-delay feedback matrix to create diffuse, metallic-free room ambience parameterized by size and RT60.",
-                relationToAuris = "Executed in C++ inside `AurisSpatialEngine.cpp` to place virtual speakers or binaural sources in a natural listening room."
+                relationToCinencci = "Executed in C++ inside `CinencciSpatialEngine.cpp` to place virtual speakers or binaural sources in a natural listening room."
             ),
             AudioGlossaryEntry(
                 id = "fir_convolution",
@@ -359,7 +359,7 @@ object AudioEngineeringGlossaryCatalog {
                 term = "FIR Filter / Convolution",
                 conciseDefinition = "Finite Impulse Response filtering capable of arbitrary magnitude and phase responses.",
                 technicalExplanation = "Convolves incoming PCM audio with a measured or synthesized impulse response (.wav IR or built-in calibration profile), enabling linear-phase room correction, headphone target curves, and speaker modeling.",
-                relationToAuris = "Powered by `FirImpulseEngine` and partitioned FFT overlap-add convolution with adaptive CPU-calibrated tap budgets and custom .WAV IR import."
+                relationToCinencci = "Powered by `FirImpulseEngine` and partitioned FFT overlap-add convolution with adaptive CPU-calibrated tap budgets and custom .WAV IR import."
             ),
             AudioGlossaryEntry(
                 id = "head_tracking_3dof",
@@ -367,7 +367,7 @@ object AudioEngineeringGlossaryCatalog {
                 term = "Head Tracking (3-DOF)",
                 conciseDefinition = "Real-time yaw, pitch, and roll head orientation anchoring virtual sources in physical space.",
                 technicalExplanation = "Samples device IMU rotation vectors during playback and rotates spatial rendering coordinates oppositely to listener head motion so virtual speakers stay anchored in front of you.",
-                relationToAuris = "Uses Android's `TYPE_ROTATION_VECTOR` sensor locally in memory with instant Recenter support and automatic release when playback pauses."
+                relationToCinencci = "Uses Android's `TYPE_ROTATION_VECTOR` sensor locally in memory with instant Recenter support and automatic release when playback pauses."
             ),
             AudioGlossaryEntry(
                 id = "hrir_hrtf",
@@ -375,7 +375,7 @@ object AudioEngineeringGlossaryCatalog {
                 term = "HRIR / HRTF",
                 conciseDefinition = "Head-Related Impulse Response / Transfer Function describing ear pinna, head, and torso filtering.",
                 technicalExplanation = "Time-domain HRIR (or frequency-domain HRTF) pairs measured around a human head or dummy torso capture directional filtering across azimuth and elevation.",
-                relationToAuris = "Auris bundles the KEMAR minimal-phase HRIR dataset natively and supports importing custom measured `.sofa` HRTF files."
+                relationToCinencci = "Cinencci bundles the KEMAR minimal-phase HRIR dataset natively and supports importing custom measured `.sofa` HRTF files."
             ),
             AudioGlossaryEntry(
                 id = "parametric_eq",
@@ -383,7 +383,7 @@ object AudioEngineeringGlossaryCatalog {
                 term = "Parametric Equalizer (PEQ)",
                 conciseDefinition = "Precision multi-band equalizer with independent frequency, gain, Q-factor, and filter slope control.",
                 technicalExplanation = "Unlike fixed graphic EQs, parametric biquad filters target exact acoustic resonances or headphone dips (peaking, low/high shelf) without disturbing neighboring octaves.",
-                relationToAuris = "Auris provides a 10-band 64-bit Parametric EQ stage with real-time frequency response visualization and custom preset persistence."
+                relationToCinencci = "Cinencci provides a 10-band 64-bit Parametric EQ stage with real-time frequency response visualization and custom preset persistence."
             ),
             AudioGlossaryEntry(
                 id = "sofa_format",
@@ -391,15 +391,15 @@ object AudioEngineeringGlossaryCatalog {
                 term = "SOFA (AES69 Standard)",
                 conciseDefinition = "Spatially Oriented Format for Acoustics standardizing HDF5/NetCDF-4 HRTF & directivity files.",
                 technicalExplanation = "Stores multi-direction impulse responses (`Data.IR`), source positions (`SourcePosition`), receiver geometry (`R=1` or `R=2`), and sample rate metadata inside structured HDF5 datasets.",
-                relationToAuris = "Auris includes a dedicated native C++ `.sofa` loader (`AurisSofaReader.cpp` / `libmysofa` / `zlib`) plus a standalone SOFA spatial mode in Acoustics."
+                relationToCinencci = "Cinencci includes a dedicated native C++ `.sofa` loader (`CinencciSofaReader.cpp` / `libmysofa` / `zlib`) plus a standalone SOFA spatial mode in Acoustics."
             ),
             AudioGlossaryEntry(
                 id = "saf",
                 category = GlossaryCategory.DSP_PROCESSING,
                 term = "Spatial Audio Framework (SAF)",
-                conciseDefinition = "Open-source C/C++ spatial audio engineering library powering Auris's native 3D DSP core.",
+                conciseDefinition = "Open-source C/C++ spatial audio engineering library powering Cinencci's native 3D DSP core.",
                 technicalExplanation = "Provides vectorized spherical harmonic transforms, VBAP/AllRAD speaker panning, binaural SH/HRIR decoding, Eigen linear algebra, and KissFFT frequency transforms.",
-                relationToAuris = "Compiled natively in Auris NDK (`SAF v1.3.4`) alongside Eigen 3.4.0, libmysofa, zlib, and KissFFT."
+                relationToCinencci = "Compiled natively in Cinencci NDK (`SAF v1.3.4`) alongside Eigen 3.4.0, libmysofa, zlib, and KissFFT."
             ),
 
             // E. Runtime & Performance
@@ -409,15 +409,15 @@ object AudioEngineeringGlossaryCatalog {
                 term = "Adaptive Convolver Benchmarking",
                 conciseDefinition = "Automated CPU & memory calibration determining safe maximum FIR tap length for your device.",
                 technicalExplanation = "Benchmarks partitioned convolution throughput against CPU core count and free memory so high-tap FIR filters run without inducing buffer underruns on mid-range hardware.",
-                relationToAuris = "Results appear under 'FIR CONVOLUTION ENGINE STATUS' in Auris Engine and can be re-evaluated manually."
+                relationToCinencci = "Results appear under 'FIR CONVOLUTION ENGINE STATUS' in Cinencci Engine and can be re-evaluated manually."
             ),
             AudioGlossaryEntry(
                 id = "ande",
                 category = GlossaryCategory.RUNTIME_PERFORMANCE,
-                term = "ANDE (Auris Native Decode Engine)",
-                conciseDefinition = "Auris's native C++17 / ARM64 NEON audio decoding and direct RIFF/WAVE PCM pipeline.",
-                technicalExplanation = "Combines direct `pread()` zero-overhead RIFF/RF64 WAV streaming, native NDK `libmediandk` codec workers, and ARM64 NEON SIMD PCM kernels to minimize allocations and jitter during playback.",
-                relationToAuris = "Powers Auris's playback engine and includes an interactive on-device throughput & 96 kHz simultaneous DSP benchmark in Engine."
+                term = "ANDE (Cinencci Native Decode Engine)",
+                conciseDefinition = "Cinencci's native C++17 / ARM64 NEON audio decoding and direct PCM/DSD streaming pipeline.",
+                technicalExplanation = "Combines direct `pread()` zero-overhead RIFF/RF64 WAV and AIFF streaming, native FLAC/ALAC/DSD decoding, `libmediandk` codec workers, and ARM64 NEON SIMD PCM kernels to minimize allocations and jitter during playback.",
+                relationToCinencci = "Powers Cinencci's playback engine and includes an interactive on-device throughput & 96 kHz simultaneous DSP benchmark in Engine."
             ),
             AudioGlossaryEntry(
                 id = "arm64_neon",
@@ -425,15 +425,15 @@ object AudioEngineeringGlossaryCatalog {
                 term = "ARM64 NEON SIMD",
                 conciseDefinition = "128-bit Advanced SIMD vector instructions accelerating PCM format packing and DSP math.",
                 technicalExplanation = "Processes four 32-bit integers/floats or two 64-bit doubles simultaneously in CPU vector registers (`<arm_neon.h>`), slashing PCM conversion and FIR inner-loop CPU cycles.",
-                relationToAuris = "Compiled into Auris's native C++ library for PCM packing, RMS/peak metering, gain ramping, and convolution inner loops."
+                relationToCinencci = "Compiled into Cinencci's native C++ library for PCM packing, RMS/peak metering, gain ramping, and convolution inner loops."
             ),
             AudioGlossaryEntry(
                 id = "mediacodec_libmediandk",
                 category = GlossaryCategory.RUNTIME_PERFORMANCE,
                 term = "MediaCodec / libmediandk",
-                conciseDefinition = "Android hardware/platform decoder framework invoked natively for FLAC, MP3, AAC, Vorbis, and Opus.",
+                conciseDefinition = "Android hardware/platform decoder framework invoked natively for MP3, AAC, Vorbis, and Opus.",
                 technicalExplanation = "Executes native C/C++ extractor and codec loops via `AMediaCodec` and `AMediaExtractor` to decode compressed bitstreams cleanly to linear PCM without Java GC pressure.",
-                relationToAuris = "Handles compressed formats inside ANDE while uncompressed RIFF/WAVE PCM streams directly via Auris's `pread()` reader."
+                relationToCinencci = "Handles compressed formats inside ANDE while uncompressed RIFF/WAVE, AIFF, FLAC, ALAC, and DSD streams run directly via Cinencci's native C++ decoders."
             ),
             AudioGlossaryEntry(
                 id = "partitioned_convolution",
@@ -441,7 +441,7 @@ object AudioEngineeringGlossaryCatalog {
                 term = "Partitioned Convolution",
                 conciseDefinition = "FFT block-partitioning method that keeps long FIR filters low-latency and CPU-efficient.",
                 technicalExplanation = "Splits a multi-thousand-tap impulse response into uniform FFT segments via KissFFT overlap-add, performing frequency-domain multiplication instead of O(N^2) time-domain MACs.",
-                relationToAuris = "Used by Auris's FIR Convolution and Auris Sound engines to maintain smooth real-time playback on mobile hardware."
+                relationToCinencci = "Used by Cinencci's native FIR Convolution engine while Cinencci Sound (ASCA) performs lock-free dual-resolution STFT analysis off-thread to drive 64-bit dynamic parametric IIR stages."
             )
         )
         raw.sortedWith(compareBy<AudioGlossaryEntry> { it.category.code }.thenBy { it.term.lowercase() })
@@ -453,7 +453,7 @@ object AudioEngineeringGlossaryCatalog {
 fun AudioEngineeringGlossarySheet(
     onDismiss: () -> Unit
 ) {
-    val palette = AurisColors
+    val palette = CinencciColors
     var searchQuery by remember { mutableStateOf("") }
     var selectedCategory by remember { mutableStateOf<GlossaryCategory?>(null) }
     var expandedIds by remember { mutableStateOf<Set<String>>(emptySet()) }
@@ -466,7 +466,7 @@ fun AudioEngineeringGlossarySheet(
                 entry.term.lowercase().contains(q) ||
                 entry.conciseDefinition.lowercase().contains(q) ||
                 entry.technicalExplanation.lowercase().contains(q) ||
-                entry.relationToAuris.lowercase().contains(q)
+                entry.relationToCinencci.lowercase().contains(q)
             categoryMatch && queryMatch
         }
     }
@@ -535,7 +535,7 @@ fun AudioEngineeringGlossarySheet(
                             letterSpacing = 0.9.sp
                         )
                         Text(
-                            text = "${filteredEntries.size} verified Auris engineering terms",
+                            text = "${filteredEntries.size} verified Cinencci engineering terms",
                             color = palette.textTertiary,
                             fontSize = 11.sp,
                             fontFamily = PlusJakartaSans
@@ -566,7 +566,7 @@ fun AudioEngineeringGlossarySheet(
                 singleLine = true,
                 placeholder = {
                     Text(
-                        text = "Search terms, DSP, AAudio, SOFA...",
+                        text = "Search terms, ASCA, DSP, AAudio, SOFA...",
                         color = palette.textTertiary,
                         fontSize = 12.5.sp,
                         fontFamily = PlusJakartaSans
@@ -718,7 +718,7 @@ private fun GlossaryCategoryChip(
     onClick: () -> Unit,
     testTag: String
 ) {
-    val palette = AurisColors
+    val palette = CinencciColors
     Box(
         modifier = Modifier
             .defaultMinSize(minHeight = 36.dp)
@@ -753,11 +753,11 @@ private fun GlossaryEntryCard(
     isExpanded: Boolean,
     onToggleExpand: () -> Unit
 ) {
-    val palette = AurisColors
+    val palette = CinencciColors
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .aurisGlassPanel(
+            .cinencciGlassPanel(
                 shape = RoundedCornerShape(14.dp),
                 tintColor = palette.secondarySurface,
                 tintAlpha = if (palette.isDark) 0.58f else 0.68f,
@@ -833,7 +833,7 @@ private fun GlossaryEntryCard(
                 }
                 Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     Text(
-                        text = "RELATION TO AURIS",
+                        text = "RELATION TO CINENCCI",
                         color = palette.bitPerfectEmerald,
                         fontSize = 10.sp,
                         fontWeight = FontWeight.Bold,
@@ -841,7 +841,7 @@ private fun GlossaryEntryCard(
                         letterSpacing = 0.7.sp
                     )
                     Text(
-                        text = entry.relationToAuris,
+                        text = entry.relationToCinencci,
                         color = palette.textSecondary,
                         fontSize = 11.5.sp,
                         lineHeight = 16.5.sp,

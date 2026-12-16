@@ -35,11 +35,11 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.example.data.art.AurisArtworkImage
+import com.example.data.art.CinencciArtworkImage
 import com.example.data.model.Track
-import com.example.ui.theme.AurisColors
+import com.example.ui.theme.CinencciColors
 import com.example.ui.theme.PlusJakartaSans
-import com.example.ui.theme.materialyou.AurisMaterialYou
+import com.example.ui.theme.materialyou.CinencciMaterialYou
 import com.example.ui.theme.materialyou.TypographyRole
 import com.example.ui.theme.materialyou.toComposeShape
 import com.example.ui.theme.materialyou.toContentScale
@@ -58,8 +58,8 @@ fun NextTrackPreviewBar(
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val palette = AurisColors
-    val my = AurisMaterialYou
+    val palette = CinencciColors
+    val my = CinencciMaterialYou
     val artStyle = my.config.artwork.nextTrackPreview
     val fadeBottomColor = if (my.isActive) {
         MaterialTheme.colorScheme.surfaceContainerLow.copy(alpha = 0.72f)
@@ -118,7 +118,7 @@ fun NextTrackPreviewBar(
                 contentAlignment = Alignment.Center
             ) {
                 if (nextTrack != null) {
-                    AurisArtworkImage(
+                    CinencciArtworkImage(
                         artworkUri = nextTrack.artworkUri,
                         artworkDrawable = nextTrack.artworkDrawable,
                         track = nextTrack,
@@ -162,7 +162,7 @@ fun NextTrackPreviewBar(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
-                AurisMarqueeText(
+                CinencciMarqueeText(
                     text = nextTrack?.title ?: "End of Queue",
                     color = if (my.isActive) MaterialTheme.colorScheme.onSurface else palette.textPrimary.copy(alpha = 0.86f),
                     fontSize = if (isCompact) 14.sp else 16.sp,
@@ -172,7 +172,7 @@ fun NextTrackPreviewBar(
                         .fillMaxWidth()
                         .testTag("next_track_preview_title")
                 )
-                AurisMarqueeText(
+                CinencciMarqueeText(
                     text = if (nextTrack != null) {
                         "${nextTrack.artist} • ${nextTrack.album}"
                     } else {

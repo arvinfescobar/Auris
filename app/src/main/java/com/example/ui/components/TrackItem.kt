@@ -66,9 +66,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.data.model.Track
-import com.example.ui.theme.AurisColors
+import com.example.ui.theme.CinencciColors
 import com.example.ui.theme.PlusJakartaSans
-import com.example.ui.theme.materialyou.AurisMaterialYou
+import com.example.ui.theme.materialyou.CinencciMaterialYou
 import com.example.ui.theme.materialyou.LibraryCardStyle
 import com.example.ui.theme.materialyou.TypographyRole
 import com.example.ui.theme.materialyou.materialYouLibraryCard
@@ -91,8 +91,8 @@ fun TrackItem(
     onMoveDown: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
-    val palette = AurisColors
-    val my = AurisMaterialYou
+    val palette = CinencciColors
+    val my = CinencciMaterialYou
     val libCfg = my.config.library
     val trackArtStyle = my.config.artwork.trackList
     var showMenu by remember { mutableStateOf(false) }
@@ -263,7 +263,7 @@ fun TrackItem(
                     .testTag("track_item_artwork_${track.id}"),
                 contentAlignment = Alignment.Center
             ) {
-                com.example.data.art.AurisArtworkImage(
+                com.example.data.art.CinencciArtworkImage(
                     artworkUri = track.artworkUri,
                     artworkDrawable = track.artworkDrawable,
                     track = track,
@@ -373,7 +373,7 @@ fun TrackItem(
 
                 if (showTitle) {
                     Spacer(modifier = Modifier.height(2.dp))
-                    AurisMarqueeText(
+                    CinencciMarqueeText(
                         text = track.title,
                         color = if (isCurrentTrack) palette.electricCyan else palette.textPrimary,
                         fontSize = 14.5.sp,
@@ -390,7 +390,7 @@ fun TrackItem(
                         track.artist.takeIf { showArtist },
                         track.album.takeIf { showAlbum }
                     ).joinToString(" • ")
-                    AurisMarqueeText(
+                    CinencciMarqueeText(
                         text = subtitleText,
                         color = palette.textSecondary,
                         fontSize = 11.5.sp,
@@ -547,7 +547,7 @@ fun TrackItem(
 
 @Composable
 private fun TrackMetaRow(label: String, value: String) {
-    val palette = AurisColors
+    val palette = CinencciColors
     Row(
         modifier = Modifier
             .fillMaxWidth()

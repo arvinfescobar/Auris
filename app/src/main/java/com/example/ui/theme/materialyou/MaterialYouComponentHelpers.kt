@@ -31,7 +31,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import com.example.data.art.ArtworkManager
 import com.example.data.model.Track
-import com.example.ui.theme.AurisColors
+import com.example.ui.theme.CinencciColors
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlin.math.max
@@ -100,8 +100,8 @@ fun MaterialYouSwitch(
     modifier: Modifier = Modifier,
     enabled: Boolean = true
 ) {
-    val palette = AurisColors
-    val my = AurisMaterialYou
+    val palette = CinencciColors
+    val my = CinencciMaterialYou
     if (!my.isActive) {
         Switch(
             checked = checked,

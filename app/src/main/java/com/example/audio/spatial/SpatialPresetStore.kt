@@ -126,8 +126,19 @@ class SpatialPresetStore(context: Context) {
     }
 
     fun loadSavedSofaMetadata(): SofaProfileMetadata? {
-        val path = prefs.getString(KEY_SOFA_PATH, null) ?: return null
-        val name = prefs.getString(KEY_SOFA_NAME, "") ?: ""
+        var path = prefs.getString(KEY_SOFA_PATH, null)
+        var name = prefs.getString(KEY_SOFA_NAME, "") ?: ""
+        if (path == null) {
+            val legacy = appContext.getSharedPreferences(LEGACY_PREFS_NAME, Context.MODE_PRIVATE)
+            path = legacy.getString(KEY_SOFA_PATH, null) ?: return null
+            name = legacy.getString(KEY_SOFA_NAME, "") ?: ""
+            val legacySize = legacy.getLong(KEY_SOFA_SIZE, 0L)
+            prefs.edit()
+                .putString(KEY_SOFA_PATH, path)
+                .putString(KEY_SOFA_NAME, name)
+                .putLong(KEY_SOFA_SIZE, legacySize)
+                .apply()
+        }
         val file = File(path)
         if (!file.exists() || !file.isFile || file.length() < 64L) {
             clearCustomSofa()
@@ -193,7 +204,8 @@ class SpatialPresetStore(context: Context) {
     }
 
     companion object {
-        const val PREFS_NAME = "auris_spatial_sofa_prefs"
+        const val PREFS_NAME = "cinencci_spatial_sofa_prefs"
+        private const val LEGACY_PREFS_NAME = "auris_spatial_sofa_prefs"
         const val MAX_SOFA_BYTES = 512L * 1024L * 1024L
         private const val MIN_STORAGE_HEADROOM_BYTES = 32L * 1024L * 1024L
         private const val COPY_BUFFER_BYTES = 128 * 1024

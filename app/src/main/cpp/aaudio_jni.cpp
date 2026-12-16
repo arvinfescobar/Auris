@@ -1,31 +1,31 @@
-#include "AurisAAudioEngine.h"
-#include "AurisFirConvolver.h"
-#include "AurisSpatialEngine.h"
-#include "AurisUsbDacEngine.h"
+#include "CinencciAAudioEngine.h"
+#include "CinencciFirConvolver.h"
+#include "CinencciSpatialEngine.h"
+#include "CinencciUsbDacEngine.h"
 #include "SpectralAnalyzer.h"
 #include <jni.h>
 #include <cstdint>
 #include <string>
 
 namespace {
-inline auris::AurisAAudioEngine* fromHandle(jlong handle) {
-    return reinterpret_cast<auris::AurisAAudioEngine*>(handle);
+inline cinencci::CinencciAAudioEngine* fromHandle(jlong handle) {
+    return reinterpret_cast<cinencci::CinencciAAudioEngine*>(handle);
 }
 
-inline auris::SpectralAnalyzerKernel* fromSpectralHandle(jlong handle) {
-    return reinterpret_cast<auris::SpectralAnalyzerKernel*>(handle);
+inline cinencci::SpectralAnalyzerKernel* fromSpectralHandle(jlong handle) {
+    return reinterpret_cast<cinencci::SpectralAnalyzerKernel*>(handle);
 }
 
-inline auris::AurisSpatialEngine* fromSpatialHandle(jlong handle) {
-    return reinterpret_cast<auris::AurisSpatialEngine*>(handle);
+inline cinencci::CinencciSpatialEngine* fromSpatialHandle(jlong handle) {
+    return reinterpret_cast<cinencci::CinencciSpatialEngine*>(handle);
 }
 
-inline auris::AurisFirConvolver* fromFirHandle(jlong handle) {
-    return reinterpret_cast<auris::AurisFirConvolver*>(handle);
+inline cinencci::CinencciFirConvolver* fromFirHandle(jlong handle) {
+    return reinterpret_cast<cinencci::CinencciFirConvolver*>(handle);
 }
 
-inline auris::AurisUsbDacEngine* fromUsbHandle(jlong handle) {
-    return reinterpret_cast<auris::AurisUsbDacEngine*>(handle);
+inline cinencci::CinencciUsbDacEngine* fromUsbHandle(jlong handle) {
+    return reinterpret_cast<cinencci::CinencciUsbDacEngine*>(handle);
 }
 } // namespace
 
@@ -36,7 +36,7 @@ Java_com_example_audio_nativeengine_NativeAAudioEngine_nativeCreateEngine(
     JNIEnv* /*env*/,
     jobject /*thiz*/
 ) {
-    auto* engine = new auris::AurisAAudioEngine();
+    auto* engine = new cinencci::CinencciAAudioEngine();
     return reinterpret_cast<jlong>(engine);
 }
 
@@ -382,7 +382,7 @@ Java_com_example_audio_nativeengine_NativeAAudioEngine_nativeErrorCodeToText(
     jobject /*thiz*/,
     jint errorCode
 ) {
-    const char* txt = auris::AurisAAudioEngine::errorCodeToText(errorCode);
+    const char* txt = cinencci::CinencciAAudioEngine::errorCodeToText(errorCode);
     return env->NewStringUTF(txt ? txt : "AAUDIO_ERROR_UNKNOWN");
 }
 
@@ -391,7 +391,7 @@ Java_com_example_audio_analysis_NativeSpectralKernel_nativeCreateKernel(
     JNIEnv* /*env*/,
     jobject /*thiz*/
 ) {
-    auto* kernel = new auris::SpectralAnalyzerKernel();
+    auto* kernel = new cinencci::SpectralAnalyzerKernel();
     return reinterpret_cast<jlong>(kernel);
 }
 
@@ -478,7 +478,7 @@ Java_com_example_audio_analysis_NativeSpectralKernel_nativeComputeLogSpectrum(
 }
 
 // =========================================================================
-// AurisSpatialEngine (SAF v1.3.4 + Eigen 3.4.0) JNI Bridge
+// CinencciSpatialEngine (SAF v1.3.4 + Eigen 3.4.0) JNI Bridge
 // =========================================================================
 
 JNIEXPORT jlong JNICALL
@@ -486,7 +486,7 @@ Java_com_example_audio_spatial_NativeSpatialEngine_nativeCreateSpatialEngine(
     JNIEnv* /*env*/,
     jobject /*thiz*/
 ) {
-    auto* engine = new auris::AurisSpatialEngine();
+    auto* engine = new cinencci::CinencciSpatialEngine();
     return reinterpret_cast<jlong>(engine);
 }
 
@@ -520,7 +520,7 @@ Java_com_example_audio_spatial_NativeSpatialEngine_nativeConfigureSpatial(
         env->GetIntArrayRegion(intParams, 0, 16, ints);
         env->GetFloatArrayRegion(floatParams, 0, 13, floats);
 
-        auris::SpatialEngineConfig cfg;
+        cinencci::SpatialEngineConfig cfg;
         cfg.enabled = ints[0] != 0;
         cfg.mode = ints[1];
         cfg.sampleRate = ints[2];
@@ -730,7 +730,7 @@ Java_com_example_audio_spatial_NativeSpatialEngine_nativeProcessSpatialInterleav
 }
 
 // =========================================================================
-// AurisFirConvolver (NUPOLS Partitioned FFT + Direct FIR) JNI Bridge
+// CinencciFirConvolver (NUPOLS Partitioned FFT + Direct FIR) JNI Bridge
 // =========================================================================
 
 JNIEXPORT jlong JNICALL
@@ -738,7 +738,7 @@ Java_com_example_audio_dsp_NativeFirConvolver_nativeCreateConvolver(
     JNIEnv* /*env*/,
     jobject /*thiz*/
 ) {
-    auto* conv = new auris::AurisFirConvolver();
+    auto* conv = new cinencci::CinencciFirConvolver();
     return reinterpret_cast<jlong>(conv);
 }
 
@@ -909,7 +909,7 @@ Java_com_example_audio_dsp_NativeFirConvolver_nativeBenchmarkTapCount(
         return env->NewStringUTF("");
     }
 
-    const auto r = auris::AurisFirConvolver::benchmarkTapCount(
+    const auto r = cinencci::CinencciFirConvolver::benchmarkTapCount(
         tapCount,
         sampleRateHz,
         bufferFrames,
@@ -945,11 +945,11 @@ Java_com_example_audio_dsp_NativeFirConvolver_nativeEstimateMemoryBytes(
     jint tapCount,
     jint channelCount
 ) {
-    return static_cast<jlong>(auris::AurisFirConvolver::estimateMemoryBytes(tapCount, channelCount));
+    return static_cast<jlong>(cinencci::CinencciFirConvolver::estimateMemoryBytes(tapCount, channelCount));
 }
 
 // =========================================================================
-// AurisUsbDacEngine (libusb UAC1 / UAC2 / UAC3 Generic Driver) JNI Bridge
+// CinencciUsbDacEngine (libusb UAC1 / UAC2 / UAC3 Generic Driver) JNI Bridge
 // =========================================================================
 
 JNIEXPORT jlong JNICALL
@@ -957,7 +957,7 @@ Java_com_example_audio_nativeengine_NativeUsbDacEngine_nativeCreateEngine(
     JNIEnv* /*env*/,
     jobject /*thiz*/
 ) {
-    auto* engine = new auris::AurisUsbDacEngine();
+    auto* engine = new cinencci::CinencciUsbDacEngine();
     return reinterpret_cast<jlong>(engine);
 }
 
@@ -1012,7 +1012,7 @@ Java_com_example_audio_nativeengine_NativeUsbDacEngine_nativeOpenAndStart(
         requestedBits,
         hardwareVolumeMode == JNI_TRUE,
         initialVolumeFraction,
-        auris::USB_STREAM_PCM,
+        cinencci::USB_STREAM_PCM,
         false
     );
 

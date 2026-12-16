@@ -222,7 +222,7 @@ enum class AppIconVariant(
     val aliasClassName: String
 ) {
     DEFAULT(
-        label = "Auris Signature",
+        label = "Cinencci Signature",
         subtitle = "Original obsidian emblem launcher icon",
         aliasClassName = "com.example.LauncherActivity"
     ),
@@ -264,7 +264,7 @@ enum class SplashBackgroundMode(val label: String) {
     CUSTOM("Custom Color")
 }
 
-enum class AurisWidgetKind(val label: String, val description: String) {
+enum class CinencciWidgetKind(val label: String, val description: String) {
     STUDIO("Studio Deck", "Editorial expanded deck with device-aware adaptive artwork"),
     GLASS("Expanded Now Playing", "Full glass deck with album line, shuffle & repeat"),
     COMPACT("Compact Playback", "Low-profile horizontal control strip"),
@@ -293,7 +293,7 @@ enum class WidgetArtworkFitMode(val label: String) {
 data class MaterialYouColorConfig(
     val sourceMode: MaterialYouColorSource = MaterialYouColorSource.DYNAMIC_WALLPAPER,
     val schemeMode: MaterialYouSchemeMode = MaterialYouSchemeMode.FOLLOW_SYSTEM,
-    val presetSeedId: String = "auris_sapphire",
+    val presetSeedId: String = "cinencci_sapphire",
     val customPrimaryArgb: Long = 0xFF3B6B9EL,
     val customSecondaryArgb: Long = 0xFF54637AL,
     val customTertiaryArgb: Long = 0xFF7B578CL,
@@ -534,21 +534,21 @@ data class MaterialYouWidgetsConfig(
     val cover: SingleWidgetConfig = SingleWidgetConfig(hd1080pArtwork = true, showAlbumInfo = false, showShuffleRepeat = false),
     val frost: SingleWidgetConfig = SingleWidgetConfig(hd1080pArtwork = true)
 ) {
-    fun forKind(kind: AurisWidgetKind): SingleWidgetConfig = when (kind) {
-        AurisWidgetKind.STUDIO -> studio
-        AurisWidgetKind.GLASS -> glass
-        AurisWidgetKind.COMPACT -> compact
-        AurisWidgetKind.COVER -> cover
-        AurisWidgetKind.FROST -> frost
+    fun forKind(kind: CinencciWidgetKind): SingleWidgetConfig = when (kind) {
+        CinencciWidgetKind.STUDIO -> studio
+        CinencciWidgetKind.GLASS -> glass
+        CinencciWidgetKind.COMPACT -> compact
+        CinencciWidgetKind.COVER -> cover
+        CinencciWidgetKind.FROST -> frost
     }
 
-    fun updateKind(kind: AurisWidgetKind, transform: (SingleWidgetConfig) -> SingleWidgetConfig): MaterialYouWidgetsConfig =
+    fun updateKind(kind: CinencciWidgetKind, transform: (SingleWidgetConfig) -> SingleWidgetConfig): MaterialYouWidgetsConfig =
         when (kind) {
-            AurisWidgetKind.STUDIO -> copy(studio = transform(studio))
-            AurisWidgetKind.GLASS -> copy(glass = transform(glass))
-            AurisWidgetKind.COMPACT -> copy(compact = transform(compact))
-            AurisWidgetKind.COVER -> copy(cover = transform(cover))
-            AurisWidgetKind.FROST -> copy(frost = transform(frost))
+            CinencciWidgetKind.STUDIO -> copy(studio = transform(studio))
+            CinencciWidgetKind.GLASS -> copy(glass = transform(glass))
+            CinencciWidgetKind.COMPACT -> copy(compact = transform(compact))
+            CinencciWidgetKind.COVER -> copy(cover = transform(cover))
+            CinencciWidgetKind.FROST -> copy(frost = transform(frost))
         }
 }
 

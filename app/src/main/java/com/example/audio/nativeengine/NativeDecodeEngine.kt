@@ -92,7 +92,7 @@ data class NativeWavBenchmarkResult(
 )
 
 /**
- * Kotlin JNI bridge for Auris Native Decode Engine (ANDE).
+ * Kotlin JNI bridge for Cinencci Native Decode Engine (ANDE).
  */
 class NativeDecodeEngine {
 

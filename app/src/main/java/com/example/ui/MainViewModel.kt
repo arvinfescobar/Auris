@@ -24,6 +24,12 @@ import com.example.audio.engine.OutputEngineType
 import com.example.audio.engine.SignalPathInfo
 import com.example.audio.engine.StreamLockdownStatus
 import com.example.audio.engine.TransferEngineMode
+import com.example.audio.radio.DataLimitUnit
+import com.example.audio.radio.DataResetPeriod
+import com.example.audio.radio.DataTrackingScope
+import com.example.audio.radio.RadioCategory
+import com.example.audio.radio.RadioPlaybackState
+import com.example.audio.radio.RadioStation
 import com.example.audio.stems.StemSettings
 import com.example.audio.usb.GenericDriverDiagnostics
 import com.example.audio.usb.UsbAudioDeviceInfo
@@ -48,7 +54,7 @@ import com.example.ui.theme.materialyou.MaterialYouConfig
 import com.example.ui.theme.materialyou.MaterialYouProfile
 import com.example.ui.theme.materialyou.MaterialYouRepository
 import com.example.ui.theme.materialyou.ProfileImportResult
-import com.example.ui.widget.AurisMusicWidgetProvider
+import com.example.ui.widget.CinencciMusicWidgetProvider
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -110,7 +116,27 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val _materialYouNotice = MutableStateFlow<String?>(null)
     val materialYouNotice: StateFlow<String?> = _materialYouNotice.asStateFlow()
 
-    private val prefs = application.getSharedPreferences("auris_preferences", Context.MODE_PRIVATE)
+    private val prefs = application.getSharedPreferences("cinencci_preferences", Context.MODE_PRIVATE).also { target ->
+        if (!target.contains("cinencci_prefs_migrated")) {
+            val legacy = application.getSharedPreferences("auris_preferences", Context.MODE_PRIVATE)
+            if (legacy.all.isNotEmpty()) {
+                val ed = target.edit()
+                for ((k, v) in legacy.all) {
+                    when (v) {
+                        is Boolean -> ed.putBoolean(k, v)
+                        is Int -> ed.putInt(k, v)
+                        is Long -> ed.putLong(k, v)
+                        is Float -> ed.putFloat(k, v)
+                        is String -> ed.putString(k, v)
+                        is Set<*> -> @Suppress("UNCHECKED_CAST") ed.putStringSet(k, v as Set<String>)
+                    }
+                }
+                ed.putBoolean("cinencci_prefs_migrated", true).apply()
+            } else {
+                target.edit().putBoolean("cinencci_prefs_migrated", true).apply()
+            }
+        }
+    }
 
     private val _currentTab = MutableStateFlow(ScreenTab.LIBRARY)
     val currentTab: StateFlow<ScreenTab> = _currentTab.asStateFlow()
@@ -236,6 +262,52 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val playedQueueTrackIds: StateFlow<Set<Long>> = audioEngine.playedQueueTrackIds
     val playbackError: StateFlow<String?> = audioEngine.playbackError
     fun clearPlaybackError() = audioEngine.clearPlaybackError()
+
+    // Internet Radio Streaming
+    val radioState: StateFlow<RadioPlaybackState> = audioEngine.radioState
+    val radioStations: StateFlow<List<RadioStation>> = audioEngine.radioStations
+    val radioFavoriteStations: StateFlow<List<RadioStation>> = audioEngine.radioFavoriteStations
+    val radioRecentStations: StateFlow<List<RadioStation>> = audioEngine.radioRecentStations
+    val radioCategory: StateFlow<RadioCategory> = audioEngine.radioCategory
+    val radioSearchQuery: StateFlow<String> = audioEngine.radioSearchQuery
+    val radioDirectoryLoading: StateFlow<Boolean> = audioEngine.radioDirectoryLoading
+    val showIncompatibleRadioStations: StateFlow<Boolean> = audioEngine.showIncompatibleRadioStations
+
+    private val _isRadioDeckSelected = MutableStateFlow(true)
+    val isRadioDeckSelected: StateFlow<Boolean> = _isRadioDeckSelected.asStateFlow()
+
+    val filteredRadioStations: StateFlow<List<RadioStation>> = combine(
+        radioStations,
+        radioFavoriteStations,
+        radioRecentStations,
+        radioCategory,
+        radioSearchQuery,
+        showIncompatibleRadioStations
+    ) { values ->
+        @Suppress("UNCHECKED_CAST")
+        val stations = values[0] as List<RadioStation>
+        @Suppress("UNCHECKED_CAST")
+        val favorites = values[1] as List<RadioStation>
+        @Suppress("UNCHECKED_CAST")
+        val recents = values[2] as List<RadioStation>
+        val category = values[3] as RadioCategory
+        val query = values[4] as String
+        val showIncompatible = values[5] as Boolean
+        val source = when (category) {
+            RadioCategory.FAVORITES -> favorites
+            RadioCategory.RECENT -> recents
+            else -> stations
+        }
+        source.filter { st ->
+            (showIncompatible || st.isCompatible) &&
+                st.matchesCategory(category) &&
+                st.matchesQuery(query)
+        }
+    }.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(5000),
+        initialValue = emptyList()
+    )
 
     // Playback modes, sleep timer & analog volume
     val repeatMode = audioEngine.repeatMode
@@ -674,6 +746,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun addToQueueList(tracks: List<Track>) = audioEngine.addToQueueList(tracks)
 
     fun playEphemeralTrack(track: Track) {
+        _isRadioDeckSelected.value = false
         audioEngine.playEphemeralTrack(track)
         _currentTab.value = ScreenTab.NOW_PLAYING
     }
@@ -825,9 +898,48 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun selectTab(tab: ScreenTab) {
+    fun selectTab(tab: ScreenTab, openRadioDeck: Boolean? = null) {
+        if (tab == ScreenTab.NOW_PLAYING && openRadioDeck != null) {
+            _isRadioDeckSelected.value = openRadioDeck
+        }
         _currentTab.value = tab
     }
+
+    fun openRadioDeckFromNav() {
+        _isRadioDeckSelected.value = true
+        _currentTab.value = ScreenTab.NOW_PLAYING
+    }
+
+    fun openPlaybackDeckFromMiniPlayer() {
+        _isRadioDeckSelected.value = radioState.value.isRadioModeActive || currentTrack.value == null
+        _currentTab.value = ScreenTab.NOW_PLAYING
+    }
+
+    fun setRadioDeckSelected(selected: Boolean) {
+        _isRadioDeckSelected.value = selected
+    }
+
+    fun setShowIncompatibleRadioStations(show: Boolean) = audioEngine.setShowIncompatibleRadioStations(show)
+    fun selectRadioCategory(category: RadioCategory) = audioEngine.selectRadioCategory(category)
+    fun setRadioSearchQuery(query: String) = audioEngine.setRadioSearchQuery(query)
+    fun searchRadioStationsLive(query: String) = audioEngine.searchRadioStationsLive(query)
+    fun refreshRadioDirectory() = audioEngine.refreshRadioDirectory()
+    fun toggleRadioFavorite(station: RadioStation): Boolean = audioEngine.toggleRadioFavorite(station)
+    fun playRadioStation(station: RadioStation) {
+        _isRadioDeckSelected.value = true
+        audioEngine.playRadioStation(station)
+    }
+    fun skipNextRadioStation() = audioEngine.skipNextRadioStation()
+    fun skipPreviousRadioStation() = audioEngine.skipPreviousRadioStation()
+    fun setRadioDataLimiterEnabled(enabled: Boolean) = audioEngine.setRadioDataLimiterEnabled(enabled)
+    fun updateRadioDataLimiterConfig(
+        limitValue: Double,
+        limitUnit: DataLimitUnit,
+        trackingScope: DataTrackingScope,
+        resetPeriod: DataResetPeriod
+    ) = audioEngine.updateRadioDataLimiterConfig(limitValue, limitUnit, trackingScope, resetPeriod)
+    fun resetRadioDataLimiterUsage() = audioEngine.resetRadioDataLimiterUsage()
+    fun stopRadioPlayback() = audioEngine.stopRadioPlayback(exitRadioMode = false)
 
     fun selectLibraryCategory(category: LibraryCategory) {
         _selectedLibraryCategory.value = category
@@ -922,12 +1034,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             ?: emptyList()
 
     fun playTrackList(tracks: List<Track>, startIndex: Int) {
+        _isRadioDeckSelected.value = false
         tracks.getOrNull(startIndex)?.let { recordRecentTrack(it.id) }
         audioEngine.playTrackList(tracks, startIndex)
         _currentTab.value = ScreenTab.NOW_PLAYING
     }
 
     fun playTrack(track: Track) {
+        _isRadioDeckSelected.value = false
         val tracks = displayedTracks.value
         val index = tracks.indexOfFirst { it.id == track.id }
         if (index >= 0) {
@@ -940,17 +1054,50 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     // Direct Queue Track Playback (Plays track at index in queue without rebuilding from library)
     fun playQueueTrack(index: Int) {
+        _isRadioDeckSelected.value = false
         audioEngine.playQueueIndex(index)
         _currentTab.value = ScreenTab.NOW_PLAYING
     }
 
-    fun togglePlayPause() = audioEngine.togglePlayPause()
+    fun togglePlayPause() {
+        if (_currentTab.value == ScreenTab.NOW_PLAYING &&
+            !_isRadioDeckSelected.value &&
+            radioState.value.isRadioModeActive
+        ) {
+            audioEngine.exitRadioMode()
+        }
+        audioEngine.togglePlayPause()
+    }
 
-    fun skipNext() = audioEngine.skipToNext()
+    fun skipNext() {
+        if (_currentTab.value == ScreenTab.NOW_PLAYING &&
+            !_isRadioDeckSelected.value &&
+            radioState.value.isRadioModeActive
+        ) {
+            audioEngine.exitRadioMode()
+        }
+        audioEngine.skipToNext()
+    }
 
-    fun skipPrevious() = audioEngine.skipToPrevious()
+    fun skipPrevious() {
+        if (_currentTab.value == ScreenTab.NOW_PLAYING &&
+            !_isRadioDeckSelected.value &&
+            radioState.value.isRadioModeActive
+        ) {
+            audioEngine.exitRadioMode()
+        }
+        audioEngine.skipToPrevious()
+    }
 
-    fun seekTo(positionMs: Long) = audioEngine.seekTo(positionMs)
+    fun seekTo(positionMs: Long) {
+        if (_currentTab.value == ScreenTab.NOW_PLAYING &&
+            !_isRadioDeckSelected.value &&
+            radioState.value.isRadioModeActive
+        ) {
+            audioEngine.exitRadioMode()
+        }
+        audioEngine.seekTo(positionMs)
+    }
 
     fun addSafTreeUri(uriString: String) {
         if (uriString.isBlank()) return
@@ -1361,32 +1508,32 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun setThemeMode(mode: AppThemeMode) {
         audioEngine.setThemeMode(mode)
-        AurisMusicWidgetProvider.refreshAllWidgets(getApplication())
+        CinencciMusicWidgetProvider.refreshAllWidgets(getApplication())
     }
 
     fun updateMaterialYouConfig(config: MaterialYouConfig, refreshWidgets: Boolean = true) {
         val prev = materialYouRepo.activeConfig.value
         materialYouRepo.updateActiveConfig(config)
         if (refreshWidgets && (config.widgets != prev.widgets || config.color != prev.color)) {
-            AurisMusicWidgetProvider.refreshAllWidgets(getApplication())
+            CinencciMusicWidgetProvider.refreshAllWidgets(getApplication())
         }
     }
 
     fun refreshHomeWidgets() {
-        AurisMusicWidgetProvider.refreshAllWidgets(getApplication())
+        CinencciMusicWidgetProvider.refreshAllWidgets(getApplication())
     }
 
     fun restoreDefaultMaterialYou() {
         materialYouRepo.restoreDefaultConfig()
         _materialYouNotice.value = "Restored default Material You configuration"
-        AurisMusicWidgetProvider.refreshAllWidgets(getApplication())
+        CinencciMusicWidgetProvider.refreshAllWidgets(getApplication())
     }
 
     fun applyMaterialYouProfile(profileId: String) {
         materialYouRepo.applyProfile(profileId)
         val matched = materialYouRepo.profiles.value.firstOrNull { it.id == profileId }
         _materialYouNotice.value = matched?.let { "Applied profile \"${it.name}\"" }
-        AurisMusicWidgetProvider.refreshAllWidgets(getApplication())
+        CinencciMusicWidgetProvider.refreshAllWidgets(getApplication())
     }
 
     fun saveMaterialYouProfile(name: String) {
@@ -1427,7 +1574,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         when (res) {
             is ProfileImportResult.Success -> {
                 _materialYouNotice.value = "Imported & applied \"${res.profile.name}\""
-                AurisMusicWidgetProvider.refreshAllWidgets(getApplication())
+                CinencciMusicWidgetProvider.refreshAllWidgets(getApplication())
             }
             is ProfileImportResult.Error -> {
                 _materialYouNotice.value = res.message
@@ -1471,7 +1618,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         audioEngine.setSpectrumVisualizerDamping(damping)
     fun toggleSpectrumVisualizerShowPeaks(show: Boolean) = audioEngine.toggleSpectrumVisualizerShowPeaks(show)
     fun toggleSpectrumColor(enabled: Boolean) = audioEngine.toggleSpectrumColor(enabled)
-    fun toggleAurisSound(enabled: Boolean) = audioEngine.toggleAurisSound(enabled)
+    fun toggleCinencciSound(enabled: Boolean) = audioEngine.toggleCinencciSound(enabled)
 
     fun resetBufferConfiguration() = audioEngine.resetBufferConfiguration()
     fun resetAudioRoutingPreferences() = audioEngine.resetAudioRoutingPreferences()

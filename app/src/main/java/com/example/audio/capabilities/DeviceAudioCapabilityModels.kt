@@ -36,7 +36,7 @@ enum class BypassTruthState(val label: String) {
 enum class MeasurementProvenance(val label: String) {
     MANUFACTURER_SPECIFICATION("Manufacturer Specification"),
     INDEPENDENT_LAB_MEASUREMENT("Independent Lab Measurement"),
-    AURIS_MEASUREMENT("Auris Measurement"),
+    CINENCCI_MEASUREMENT("Cinencci Measurement"),
     NOT_EXPOSED("Not Exposed")
 }
 
@@ -213,7 +213,7 @@ data class AudioQualityMetric(
 
 data class AudioQualitySpecReport(
     val metrics: List<AudioQualityMetric> = emptyList(),
-    val disclaimer: String = "Android AudioFormat & AudioDeviceInfo expose digital PCM caps only—never analog stage measurements. Auris marks unmeasured analog figures as Not Exposed."
+    val disclaimer: String = "Android AudioFormat & AudioDeviceInfo expose digital PCM caps only—never analog stage measurements. Cinencci marks unmeasured analog figures as Not Exposed."
 )
 
 data class DeviceCapabilitySummary(
@@ -228,7 +228,7 @@ data class DeviceCapabilitySummary(
     val srcDetail: String = "Not active (Idle)",
     val ditheringActive: Boolean = false,
     val ditheringDetail: String = "Not required",
-    val antiChipmunkExplanation: String = "Auris adapts its final PCM output strictly to the active route's verified sample rate and bit depth. When reducing sample rate or bit depth (for example 24-bit/192 kHz onto a 16-bit/48 kHz phone HAL), Auris runs anti-aliased windowed-sinc resampling and TPDF dithering in 32-bit/64-bit internal float space before packing to hardware integers—eliminating speed drift, chipmunk pitch, and aliasing hiss."
+    val antiChipmunkExplanation: String = "Cinencci adapts its final PCM output strictly to the active route's verified sample rate and bit depth. When reducing sample rate or bit depth (for example 24-bit/192 kHz onto a 16-bit/48 kHz phone HAL), Cinencci runs anti-aliased windowed-sinc resampling and TPDF dithering in 32-bit/64-bit internal float space before packing to hardware integers—eliminating speed drift, chipmunk pitch, and aliasing hiss."
 )
 
 /**

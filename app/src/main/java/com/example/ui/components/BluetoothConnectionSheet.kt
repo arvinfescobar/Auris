@@ -53,7 +53,7 @@ import androidx.compose.ui.unit.sp
 import com.example.audio.bluetooth.BluetoothAudioDevice
 import com.example.audio.bluetooth.BluetoothBitrateProvenance
 import com.example.audio.capabilities.BluetoothCapabilityDiagnostics
-import com.example.ui.theme.AurisColors
+import com.example.ui.theme.CinencciColors
 import com.example.ui.theme.PlusJakartaSans
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
@@ -66,7 +66,7 @@ fun BluetoothConnectionSheet(
     onRefresh: () -> Unit,
     onDismiss: () -> Unit
 ) {
-    val palette = AurisColors
+    val palette = CinencciColors
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
     ModalBottomSheet(
@@ -167,7 +167,7 @@ fun BluetoothConnectionSheet(
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .aurisGlassPanel(
+                        .cinencciGlassPanel(
                             shape = RoundedCornerShape(16.dp),
                             borderColor = palette.electricCyan.copy(alpha = 0.5f)
                         )
@@ -201,7 +201,7 @@ fun BluetoothConnectionSheet(
 
                             Box(
                                 modifier = Modifier
-                                    .aurisGlassPanel(
+                                    .cinencciGlassPanel(
                                         shape = RoundedCornerShape(100.dp),
                                         tintColor = palette.bitPerfectEmerald,
                                         tintAlpha = 0.15f,
@@ -232,7 +232,7 @@ fun BluetoothConnectionSheet(
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .aurisGlassPanel(shape = RoundedCornerShape(16.dp))
+                        .cinencciGlassPanel(shape = RoundedCornerShape(16.dp))
                         .padding(18.dp),
                     contentAlignment = Alignment.Center
                 ) {
@@ -277,7 +277,7 @@ fun BluetoothConnectionSheet(
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .aurisGlassPanel(shape = RoundedCornerShape(16.dp))
+                    .cinencciGlassPanel(shape = RoundedCornerShape(16.dp))
                     .padding(14.dp)
             ) {
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -370,7 +370,7 @@ fun BluetoothConnectionSheet(
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .aurisGlassPanel(shape = RoundedCornerShape(16.dp))
+                    .cinencciGlassPanel(shape = RoundedCornerShape(16.dp))
                     .padding(14.dp)
             ) {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -412,7 +412,7 @@ fun BluetoothConnectionSheet(
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .aurisGlassPanel(shape = RoundedCornerShape(16.dp))
+                    .cinencciGlassPanel(shape = RoundedCornerShape(16.dp))
                     .padding(14.dp)
             ) {
                 Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
@@ -491,7 +491,7 @@ private fun BluetoothInfoRow(
     value: String,
     highlight: Boolean = false
 ) {
-    val palette = AurisColors
+    val palette = CinencciColors
     Row(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.SpaceBetween,

@@ -29,7 +29,7 @@ import com.example.ui.components.resolveAlphabetJumpIndex
 import com.example.ui.screens.LibraryCategory
 import com.example.ui.screens.LibraryScreen
 import com.example.ui.screens.NowPlayingScreen
-import com.example.ui.theme.AurisTheme
+import com.example.ui.theme.CinencciTheme
 import kotlinx.coroutines.launch
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
@@ -128,7 +128,7 @@ class DynamicRangeAndUiRefinementsTest {
         out.write(0x00); out.write(0x00); out.write(34)
         out.write(ByteArray(34))
 
-        val vendor = "AurisTest".toByteArray(Charsets.UTF_8)
+        val vendor = "CinencciTest".toByteArray(Charsets.UTF_8)
         val comment = "$tagKey=$tagValue".toByteArray(Charsets.UTF_8)
         val vcBuf = ByteBuffer.allocate(4 + vendor.size + 4 + 4 + comment.size).order(ByteOrder.LITTLE_ENDIAN)
         vcBuf.putInt(vendor.size)
@@ -319,7 +319,7 @@ class DynamicRangeAndUiRefinementsTest {
     fun `track item omits unavailable DR pill, shows Unavailable in inspector, and renders 56dp square artwork`() {
         val track = sampleUnavailableTrack(200L)
         composeTestRule.setContent {
-            AurisTheme(darkTheme = true) {
+            CinencciTheme(darkTheme = true) {
                 Box(modifier = Modifier.size(width = 412.dp, height = 892.dp)) {
                     TrackItem(track = track, isCurrentTrack = false, isPlaying = false, onClick = {})
                 }
@@ -339,7 +339,7 @@ class DynamicRangeAndUiRefinementsTest {
     @Test
     fun `signal path sheet distinguishes analyzed DR measurement label cleanly`() {
         composeTestRule.setContent {
-            AurisTheme(darkTheme = true) {
+            CinencciTheme(darkTheme = true) {
                 Box(modifier = Modifier.size(width = 412.dp, height = 892.dp)) {
                     SignalPathSheet(
                         signalPath = SignalPathInfo(
@@ -368,7 +368,7 @@ class DynamicRangeAndUiRefinementsTest {
     fun `now playing omits unavailable DR badge cleanly`() {
         val unavailableTrack = sampleUnavailableTrack(202L)
         composeTestRule.setContent {
-            AurisTheme(darkTheme = true) {
+            CinencciTheme(darkTheme = true) {
                 Box(modifier = Modifier.size(width = 412.dp, height = 892.dp)) {
                     NowPlayingScreen(
                         currentTrack = unavailableTrack,
@@ -422,7 +422,7 @@ class DynamicRangeAndUiRefinementsTest {
         assertEquals(3, resolveAlphabetJumpIndex('Y', leading, AlphabetScrollerDefaults.FULL_ALPHABET)) // nearest available Z
 
         composeTestRule.setContent {
-            AurisTheme(darkTheme = true) {
+            CinencciTheme(darkTheme = true) {
                 val listState = rememberLazyListState()
                 val scope = rememberCoroutineScope()
                 Box(modifier = Modifier.size(width = 360.dp, height = 640.dp)) {
@@ -449,7 +449,7 @@ class DynamicRangeAndUiRefinementsTest {
     fun `library artists grid displays prominent square artwork`() {
         val tracks = listOf(sampleUnavailableTrack(1L))
         composeTestRule.setContent {
-            AurisTheme(darkTheme = true) {
+            CinencciTheme(darkTheme = true) {
                 Box(modifier = Modifier.size(width = 412.dp, height = 892.dp)) {
                     LibraryScreen(
                         tracks = tracks,
@@ -482,7 +482,7 @@ class DynamicRangeAndUiRefinementsTest {
     fun `mini player renders square artwork at least 46dp cleanly`() {
         val track = sampleUnavailableTrack(9L)
         composeTestRule.setContent {
-            AurisTheme(darkTheme = true) {
+            CinencciTheme(darkTheme = true) {
                 MiniPlayerBar(
                     track = track,
                     isPlaying = true,

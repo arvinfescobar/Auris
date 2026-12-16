@@ -12,10 +12,25 @@ import org.json.JSONObject
  */
 class DspPreferencesStore(context: Context) {
 
-    private val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+    private val appContext = context.applicationContext
+    private val prefs = appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
 
     fun loadSettings(): DspSettings {
-        val raw = prefs.getString(KEY_DSP_JSON, null) ?: return DspSettings()
+        var raw = prefs.getString(KEY_DSP_JSON, null)
+        if (raw == null) {
+            val legacy = appContext.getSharedPreferences(LEGACY_PREFS_NAME, Context.MODE_PRIVATE)
+            raw = legacy.getString(KEY_DSP_JSON, null)
+            if (raw != null) {
+                val migrated = deserialize(raw)
+                saveSettings(migrated)
+                val legacyNotes = legacy.getString(KEY_PRESET_NOTES_JSON, null)
+                if (legacyNotes != null && !prefs.contains(KEY_PRESET_NOTES_JSON)) {
+                    prefs.edit().putString(KEY_PRESET_NOTES_JSON, legacyNotes).apply()
+                }
+                return migrated
+            }
+            return DspSettings()
+        }
         return deserialize(raw)
     }
 
@@ -30,7 +45,9 @@ class DspPreferencesStore(context: Context) {
 
     fun loadPresetNote(presetKey: String): String {
         if (presetKey.isBlank()) return ""
-        val notesJson = prefs.getString(KEY_PRESET_NOTES_JSON, null) ?: return ""
+        val notesJson = prefs.getString(KEY_PRESET_NOTES_JSON, null)
+            ?: appContext.getSharedPreferences(LEGACY_PREFS_NAME, Context.MODE_PRIVATE).getString(KEY_PRESET_NOTES_JSON, null)
+            ?: return ""
         return try {
             JSONObject(notesJson).optString(presetKey, "")
         } catch (_: Exception) {
@@ -39,7 +56,9 @@ class DspPreferencesStore(context: Context) {
     }
 
     fun loadAllPresetNotes(): Map<String, String> {
-        val notesJson = prefs.getString(KEY_PRESET_NOTES_JSON, null) ?: return emptyMap()
+        val notesJson = prefs.getString(KEY_PRESET_NOTES_JSON, null)
+            ?: appContext.getSharedPreferences(LEGACY_PREFS_NAME, Context.MODE_PRIVATE).getString(KEY_PRESET_NOTES_JSON, null)
+            ?: return emptyMap()
         return try {
             val obj = JSONObject(notesJson)
             buildMap {
@@ -131,7 +150,8 @@ class DspPreferencesStore(context: Context) {
     }
 
     companion object {
-        const val PREFS_NAME = "auris_studio_dsp_config_v1"
+        const val PREFS_NAME = "cinencci_studio_dsp_config_v1"
+        private const val LEGACY_PREFS_NAME = "auris_studio_dsp_config_v1"
         const val KEY_SCHEMA_VERSION = "schema_version"
         const val KEY_DSP_JSON = "dsp_settings_json"
         const val KEY_PRESET_NOTES_JSON = "dsp_preset_notes_json"

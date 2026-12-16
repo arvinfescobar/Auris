@@ -145,15 +145,21 @@ import com.example.audio.engine.PlaybackStatusPresentation
 import com.example.audio.engine.SignalPathInfo
 import com.example.audio.engine.SpectrumVisualizerDamping
 import com.example.audio.engine.SpectrumVisualizerStyle
-import com.example.data.art.AurisArtworkImage
+import com.example.audio.radio.DataLimitUnit
+import com.example.audio.radio.DataResetPeriod
+import com.example.audio.radio.DataTrackingScope
+import com.example.audio.radio.RadioCategory
+import com.example.audio.radio.RadioPlaybackState
+import com.example.audio.radio.RadioStation
+import com.example.data.art.CinencciArtworkImage
 import com.example.data.model.Track
 import com.example.data.model.TrackBookmark
 import com.example.ui.ScreenTab
 import com.example.audio.analysis.WaveformEnvelopeExtractor
 import com.example.ui.components.AbLoopDialog
-import com.example.ui.components.AurisAmbientBlurBackdrop
-import com.example.ui.components.AurisMarqueeText
-import com.example.ui.components.FrostedWaveformSeekBar
+import com.example.ui.components.CinencciAmbientBlurBackdrop
+import com.example.ui.components.CinencciMarqueeText
+import com.example.ui.components.CinencciSleekSeekBar
 import com.example.ui.components.GlassmorphicPill
 import com.example.ui.components.GlassmorphicStyle
 import com.example.ui.components.GlassmorphicSurface
@@ -161,8 +167,9 @@ import com.example.ui.components.MaterialYouPlaybackSeekBar
 import com.example.ui.components.NextTrackPreviewBar
 import com.example.ui.components.NowPlayingSpectrumVisualizer
 import com.example.ui.components.PlaybackSpeedDialog
+import com.example.ui.components.RadioStreamingDeck
 import com.example.ui.components.SleepTimerSheet
-import com.example.ui.theme.materialyou.AurisMaterialYou
+import com.example.ui.theme.materialyou.CinencciMaterialYou
 import com.example.ui.theme.materialyou.MaterialYouPlayShape
 import com.example.ui.theme.materialyou.MaterialYouTransportStyle
 import com.example.ui.theme.materialyou.TypographyRole
@@ -172,10 +179,10 @@ import com.example.ui.theme.materialyou.toContentScale
 import com.example.ui.components.SpectrumVisualizerConfigDialog
 import com.example.ui.components.SyncedLyricsOverlay
 import com.example.ui.components.TrackBookmarksSheet
-import com.example.ui.components.aurisGlassPanel
-import com.example.ui.components.aurisBackdropBlur
+import com.example.ui.components.cinencciGlassPanel
+import com.example.ui.components.cinencciBackdropBlur
 import com.example.ui.theme.AuroraColors
-import com.example.ui.theme.AurisColors
+import com.example.ui.theme.CinencciColors
 import com.example.ui.theme.MistySlateColors
 import com.example.ui.theme.PlusJakartaSans
 
@@ -211,12 +218,12 @@ fun NowPlayingScreen(
     onSelectSpectrumDamping: (SpectrumVisualizerDamping) -> Unit = {},
     onToggleSpectrumShowPeaks: (Boolean) -> Unit = {},
     onToggleSpectrumColor: (Boolean) -> Unit = {},
-    // Next Track Preview, DSP Status Shortcut, Destination Switcher & Auris Sound
+    // Next Track Preview, DSP Status Shortcut, Destination Switcher & Cinencci Sound
     nextTrack: Track? = null,
     activeDspSummary: String = "",
-    isAurisSoundEnabled: Boolean = false,
+    isCinencciSoundEnabled: Boolean = false,
     isExternalAudioOutputConnected: Boolean = false,
-    onToggleAurisSound: (Boolean) -> Unit = {},
+    onToggleCinencciSound: (Boolean) -> Unit = {},
     onNavigateToAcoustics: () -> Unit = {},
     onSelectDestination: (ScreenTab) -> Unit = {},
     // Audiophile Playback Features: A/B Loop, Speed with Pitch Lock, Bookmarks, Lyrics
@@ -266,9 +273,31 @@ fun NowPlayingScreen(
     onOpenDeviceCapabilities: (() -> Unit)? = null,
     onOpenQueue: () -> Unit,
     onBackClick: () -> Unit,
+    // Integrated Radio Streaming Deck
+    isRadioView: Boolean = false,
+    radioState: RadioPlaybackState = RadioPlaybackState(),
+    radioStations: List<RadioStation> = emptyList(),
+    radioCategory: RadioCategory = RadioCategory.ALL,
+    radioSearchQuery: String = "",
+    isRadioDirectoryLoading: Boolean = false,
+    showIncompatibleRadioStations: Boolean = false,
+    onSwitchViewMode: (Boolean) -> Unit = {},
+    onSelectRadioCategory: (RadioCategory) -> Unit = {},
+    onRadioSearchQueryChange: (String) -> Unit = {},
+    onRadioSearchSubmit: (String) -> Unit = {},
+    onRefreshRadioDirectory: () -> Unit = {},
+    onToggleShowIncompatibleStations: (Boolean) -> Unit = {},
+    onPlayRadioStation: (RadioStation) -> Unit = {},
+    onToggleRadioFavorite: (RadioStation) -> Unit = {},
+    onSkipNextRadioStation: () -> Unit = {},
+    onSkipPreviousRadioStation: () -> Unit = {},
+    onStopRadio: () -> Unit = {},
+    onSetRadioDataLimitEnabled: (Boolean) -> Unit = {},
+    onUpdateRadioDataLimitConfig: (Double, DataLimitUnit, DataTrackingScope, DataResetPeriod) -> Unit = { _, _, _, _ -> },
+    onResetRadioDataUsage: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
-    val palette = AurisColors
+    val palette = CinencciColors
     var showTrackInfoSheet by remember { mutableStateOf(false) }
     var showDedicatedLyricsScreen by remember { mutableStateOf(false) }
     var showAbLoopDialog by remember { mutableStateOf(false) }
@@ -306,7 +335,7 @@ fun NowPlayingScreen(
     }
     val lyricsListState = rememberLazyListState()
 
-    // AurisMediaDecoder already compensates active sink queue delay when reporting positionMs.
+    // CinencciMediaDecoder already compensates active sink queue delay when reporting positionMs.
     // Subtract only uncompensated downstream wireless latency (Bluetooth A2DP codec/air delay) so
     // latency is never double-subtracted across MMAP Exclusive, AudioTrack, USB DAC, or Generic Driver.
     val autoMmapLatencyCompMs = if (lyricsAutoMmapSyncEnabled) {
@@ -421,7 +450,7 @@ fun NowPlayingScreen(
             .background(palette.pitchBlack)
     ) {
         // Glassmorphic blurred cover-art atmosphere tuned for dark & light readability
-        AurisAmbientBlurBackdrop(
+        CinencciAmbientBlurBackdrop(
             track = currentTrack,
             isLibraryLayer = false,
             modifier = Modifier.fillMaxSize()
@@ -440,7 +469,92 @@ fun NowPlayingScreen(
             val horizontalPad = if (isCompactCover) 12.dp else 18.dp
             val verticalPad = if (isCompactCover) 4.dp else 6.dp
 
-            if (isLandscapeSplit) {
+            if (isRadioView) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(horizontal = horizontalPad, vertical = verticalPad),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    if (activeDspSummary.isNotBlank()) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .widthIn(max = 680.dp)
+                                .padding(bottom = if (isCompactCover) 2.dp else 4.dp),
+                            horizontalArrangement = Arrangement.End
+                        ) {
+                            NowPlayingDspStatusButton(
+                                activeDspSummary = activeDspSummary,
+                                onClick = onNavigateToAcoustics
+                            )
+                        }
+                    }
+
+                    NowPlayingTopBar(
+                        hasLyricsAvailable = false,
+                        showLocalOnlyActions = false,
+                        isSpectrumVisualizerEnabled = isSpectrumVisualizerEnabled,
+                        isLoopActive = false,
+                        playbackSpeed = 1.0f,
+                        hasBookmarkActivity = false,
+                        sleepTimerRemainingSec = sleepTimerRemainingSec,
+                        isVolumePopupOpen = showVolumePopup,
+                        isClippingDetected = isClippingDetected,
+                        isVolumeAntiClippingGuardEnabled = isVolumeAntiClippingGuardEnabled,
+                        analogVolumeFraction = analogVolumeFraction,
+                        isExternalAudioOutputConnected = isExternalAudioOutputConnected,
+                        isCinencciSoundEnabled = isCinencciSoundEnabled,
+                        isCompact = isCompactCover,
+                        onOpenLyrics = {},
+                        onToggleSpectrumVisualizer = { showSpectrumConfigDialog = true },
+                        onShowAbLoop = {},
+                        onShowSpeed = {},
+                        onShowBookmarks = {},
+                        onOpenSleepTimer = { showSleepTimerSheet = true },
+                        onClearSleepTimer = { onSetSleepTimer(null) },
+                        onToggleVolumePopup = { showVolumePopup = !showVolumePopup },
+                        onToggleCinencciSound = { onToggleCinencciSound(!isCinencciSoundEnabled) }
+                    )
+
+                    RadioStreamingDeck(
+                        radioState = radioState,
+                        stations = radioStations,
+                        selectedCategory = radioCategory,
+                        searchQuery = radioSearchQuery,
+                        isDirectoryLoading = isRadioDirectoryLoading,
+                        showIncompatibleStations = showIncompatibleRadioStations,
+                        hasLocalTrack = currentTrack != null,
+                        isCompact = isCompactCover,
+                        isSpectrumVisualizerEnabled = isSpectrumVisualizerEnabled,
+                        spectrumBands = spectrumBands,
+                        spectrumVisualizerStyle = spectrumVisualizerStyle,
+                        spectrumVisualizerDamping = spectrumVisualizerDamping,
+                        spectrumVisualizerShowPeaks = spectrumVisualizerShowPeaks,
+                        isSpectrumColorEnabled = isSpectrumColorEnabled,
+                        onSwitchToLocalDeck = {
+                            if (currentTrack != null) onSwitchViewMode(false)
+                            else onSelectDestination(ScreenTab.LIBRARY)
+                        },
+                        onOpenLibrary = { onSelectDestination(ScreenTab.LIBRARY) },
+                        onSelectCategory = onSelectRadioCategory,
+                        onSearchQueryChange = onRadioSearchQueryChange,
+                        onSearchSubmit = onRadioSearchSubmit,
+                        onRefreshDirectory = onRefreshRadioDirectory,
+                        onToggleShowIncompatibleStations = onToggleShowIncompatibleStations,
+                        onPlayStation = onPlayRadioStation,
+                        onToggleFavorite = onToggleRadioFavorite,
+                        onTogglePlayPause = onTogglePlayPause,
+                        onSkipNextStation = onSkipNextRadioStation,
+                        onSkipPreviousStation = onSkipPreviousRadioStation,
+                        onStopRadio = onStopRadio,
+                        onSetDataLimitEnabled = onSetRadioDataLimitEnabled,
+                        onUpdateDataLimitConfig = onUpdateRadioDataLimitConfig,
+                        onResetDataUsage = onResetRadioDataUsage,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+            } else if (isLandscapeSplit) {
                 val splitArtSize = minOf(maxHeight - 16.dp, maxWidth * 0.45f).coerceIn(116.dp, 420.dp)
                 Row(
                     modifier = Modifier
@@ -483,13 +597,17 @@ fun NowPlayingScreen(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalAlignment = Alignment.CenterHorizontally
                         ) {
-                            if (activeDspSummary.isNotBlank()) {
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(bottom = 4.dp),
-                                    horizontalArrangement = Arrangement.End
-                                ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(bottom = 4.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                SwitchToRadioPill(
+                                    onClick = { onSwitchViewMode(true) }
+                                )
+                                if (activeDspSummary.isNotBlank()) {
                                     NowPlayingDspStatusButton(
                                         activeDspSummary = activeDspSummary,
                                         onClick = onNavigateToAcoustics
@@ -498,6 +616,7 @@ fun NowPlayingScreen(
                             }
                             NowPlayingTopBar(
                                 hasLyricsAvailable = hasLyricsAvailable,
+                                showLocalOnlyActions = true,
                                 isSpectrumVisualizerEnabled = isSpectrumVisualizerEnabled,
                                 isLoopActive = isLoopActive,
                                 playbackSpeed = playbackSpeed,
@@ -508,7 +627,7 @@ fun NowPlayingScreen(
                                 isVolumeAntiClippingGuardEnabled = isVolumeAntiClippingGuardEnabled,
                                 analogVolumeFraction = analogVolumeFraction,
                                 isExternalAudioOutputConnected = isExternalAudioOutputConnected,
-                                isAurisSoundEnabled = isAurisSoundEnabled,
+                                isCinencciSoundEnabled = isCinencciSoundEnabled,
                                 isCompact = isCompactCover,
                                 onOpenLyrics = { showDedicatedLyricsScreen = true },
                                 onToggleSpectrumVisualizer = {
@@ -520,7 +639,7 @@ fun NowPlayingScreen(
                                 onOpenSleepTimer = { showSleepTimerSheet = true },
                                 onClearSleepTimer = { onSetSleepTimer(null) },
                                 onToggleVolumePopup = { showVolumePopup = !showVolumePopup },
-                                onToggleAurisSound = { onToggleAurisSound(!isAurisSoundEnabled) }
+                                onToggleCinencciSound = { onToggleCinencciSound(!isCinencciSoundEnabled) }
                             )
                         }
 
@@ -570,9 +689,9 @@ fun NowPlayingScreen(
                 }
             } else {
                 val portraitArtSize = if (isCompactCover) {
-                    minOf(maxWidth - 24.dp, maxHeight * 0.42f).coerceIn(104.dp, 240.dp)
+                    minOf(maxWidth - 24.dp, maxHeight * 0.40f).coerceIn(104.dp, 220.dp)
                 } else {
-                    minOf(maxWidth - 20.dp, maxHeight * 0.54f, 500.dp).coerceAtLeast(180.dp)
+                    minOf(maxWidth - 36.dp, maxHeight * 0.42f, 440.dp).coerceAtLeast(160.dp)
                 }
 
                 Column(
@@ -587,14 +706,18 @@ fun NowPlayingScreen(
                             .padding(horizontal = horizontalPad, vertical = verticalPad),
                         horizontalAlignment = Alignment.CenterHorizontally
                     ) {
-                        if (activeDspSummary.isNotBlank()) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .widthIn(max = 580.dp)
-                                    .padding(bottom = if (isCompactCover) 2.dp else 4.dp),
-                                horizontalArrangement = Arrangement.End
-                            ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .widthIn(max = 580.dp)
+                                .padding(bottom = if (isCompactCover) 1.dp else 2.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            SwitchToRadioPill(
+                                onClick = { onSwitchViewMode(true) }
+                            )
+                            if (activeDspSummary.isNotBlank()) {
                                 NowPlayingDspStatusButton(
                                     activeDspSummary = activeDspSummary,
                                     onClick = onNavigateToAcoustics
@@ -604,6 +727,7 @@ fun NowPlayingScreen(
 
                         NowPlayingTopBar(
                             hasLyricsAvailable = hasLyricsAvailable,
+                            showLocalOnlyActions = true,
                             isSpectrumVisualizerEnabled = isSpectrumVisualizerEnabled,
                             isLoopActive = isLoopActive,
                             playbackSpeed = playbackSpeed,
@@ -614,7 +738,7 @@ fun NowPlayingScreen(
                             isVolumeAntiClippingGuardEnabled = isVolumeAntiClippingGuardEnabled,
                             analogVolumeFraction = analogVolumeFraction,
                             isExternalAudioOutputConnected = isExternalAudioOutputConnected,
-                            isAurisSoundEnabled = isAurisSoundEnabled,
+                            isCinencciSoundEnabled = isCinencciSoundEnabled,
                             isCompact = isCompactCover,
                             onOpenLyrics = { showDedicatedLyricsScreen = true },
                             onToggleSpectrumVisualizer = {
@@ -626,7 +750,7 @@ fun NowPlayingScreen(
                             onOpenSleepTimer = { showSleepTimerSheet = true },
                             onClearSleepTimer = { onSetSleepTimer(null) },
                             onToggleVolumePopup = { showVolumePopup = !showVolumePopup },
-                            onToggleAurisSound = { onToggleAurisSound(!isAurisSoundEnabled) }
+                            onToggleCinencciSound = { onToggleCinencciSound(!isCinencciSoundEnabled) }
                         )
 
                         NowPlayingStatusBanner(
@@ -649,7 +773,7 @@ fun NowPlayingScreen(
                             onArtworkClick = { onSelectDestination(ScreenTab.LIBRARY) }
                         )
 
-                        Spacer(modifier = Modifier.height(if (isCompactCover) 8.dp else 12.dp))
+                        Spacer(modifier = Modifier.height(if (isCompactCover) 6.dp else 8.dp))
 
                         NowPlayingMetadataSection(
                             currentTrack = currentTrack,
@@ -657,7 +781,7 @@ fun NowPlayingScreen(
                             onShowTrackInfo = { showTrackInfoSheet = true }
                         )
 
-                        Spacer(modifier = Modifier.height(if (isCompactCover) 6.dp else 10.dp))
+                        Spacer(modifier = Modifier.height(if (isCompactCover) 4.dp else 6.dp))
 
                         NowPlayingOpenTransportDeck(
                             trackKey = currentTrack?.id,
@@ -750,7 +874,7 @@ private fun TrackInfoSheet(
     signalPath: SignalPathInfo,
     onDismiss: () -> Unit
 ) {
-    val palette = AurisColors
+    val palette = CinencciColors
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
@@ -840,7 +964,7 @@ private fun TrackInfoSheet(
 
 @Composable
 private fun MetadataRow(label: String, value: String) {
-    val palette = AurisColors
+    val palette = CinencciColors
     Row(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.SpaceBetween,
@@ -869,6 +993,7 @@ private fun MetadataRow(label: String, value: String) {
 @Composable
 private fun NowPlayingTopBar(
     hasLyricsAvailable: Boolean,
+    showLocalOnlyActions: Boolean = true,
     isSpectrumVisualizerEnabled: Boolean,
     isLoopActive: Boolean,
     playbackSpeed: Float,
@@ -879,7 +1004,7 @@ private fun NowPlayingTopBar(
     isVolumeAntiClippingGuardEnabled: Boolean,
     analogVolumeFraction: Float,
     isExternalAudioOutputConnected: Boolean,
-    isAurisSoundEnabled: Boolean,
+    isCinencciSoundEnabled: Boolean,
     isCompact: Boolean,
     onOpenLyrics: () -> Unit,
     onToggleSpectrumVisualizer: () -> Unit,
@@ -889,19 +1014,19 @@ private fun NowPlayingTopBar(
     onOpenSleepTimer: () -> Unit,
     onClearSleepTimer: () -> Unit,
     onToggleVolumePopup: () -> Unit,
-    onToggleAurisSound: () -> Unit
+    onToggleCinencciSound: () -> Unit
 ) {
-    val palette = AurisColors
+    val palette = CinencciColors
     FlowRow(
         modifier = Modifier
             .fillMaxWidth()
             .widthIn(max = 580.dp)
             .padding(bottom = if (isCompact) 4.dp else 8.dp),
-        horizontalArrangement = Arrangement.spacedBy(if (isCompact) 2.dp else 4.dp, Alignment.CenterHorizontally),
+        horizontalArrangement = Arrangement.spacedBy(if (isCompact) 1.dp else 2.dp, Alignment.CenterHorizontally),
         verticalArrangement = Arrangement.spacedBy(if (isCompact) 2.dp else 4.dp)
     ) {
-        // 1. Lyrics (SVG) — appears cleanly only when the current track has lyrics
-        if (hasLyricsAvailable) {
+        // 1. Lyrics (SVG) — appears cleanly only for local tracks with lyrics
+        if (showLocalOnlyActions && hasLyricsAvailable) {
             IconButton(
                 onClick = onOpenLyrics,
                 modifier = Modifier
@@ -945,98 +1070,100 @@ private fun NowPlayingTopBar(
             }
         }
 
-        // 3. A/B Playback Loop
-        Box(
-            modifier = Modifier
-                .align(Alignment.CenterVertically)
-                .defaultMinSize(minHeight = if (isCompact) 32.dp else 36.dp)
-                .clip(RoundedCornerShape(10.dp))
-                .clickable { onShowAbLoop() }
-                .padding(horizontal = 6.dp, vertical = 4.dp)
-                .testTag("ab_loop_button"),
-            contentAlignment = Alignment.Center
-        ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(2.dp)
+        // 3. A/B Playback Loop (Local audio only)
+        if (showLocalOnlyActions) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.CenterVertically)
+                    .defaultMinSize(minHeight = if (isCompact) 32.dp else 36.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .clickable { onShowAbLoop() }
+                    .padding(horizontal = 6.dp, vertical = 4.dp)
+                    .testTag("ab_loop_button"),
+                contentAlignment = Alignment.Center
             ) {
-                Text(
-                    text = "A",
-                    color = if (isLoopActive) palette.tubeAmber else palette.textSecondary,
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.Bold,
-                    fontFamily = PlusJakartaSans
-                )
-                Text(
-                    text = "↺",
-                    color = if (isLoopActive) palette.tubeAmber else palette.textTertiary,
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.Bold
-                )
-                Text(
-                    text = "B",
-                    color = if (isLoopActive) palette.tubeAmber else palette.textSecondary,
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.Bold,
-                    fontFamily = PlusJakartaSans
-                )
-            }
-        }
-
-        // 4. Playback Speed
-        Box(
-            modifier = Modifier
-                .align(Alignment.CenterVertically)
-                .defaultMinSize(minHeight = if (isCompact) 32.dp else 36.dp)
-                .clip(RoundedCornerShape(10.dp))
-                .clickable { onShowSpeed() }
-                .padding(horizontal = 6.dp, vertical = 4.dp)
-                .testTag("speed_button"),
-            contentAlignment = Alignment.Center
-        ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(2.dp)
-            ) {
-                Icon(
-                    imageVector = Icons.Default.Speed,
-                    contentDescription = "Playback Speed",
-                    tint = if (playbackSpeed !in 0.98f..1.02f) palette.electricCyan else palette.textSecondary,
-                    modifier = Modifier.size(16.dp)
-                )
-                Text(
-                    text = "%.1f×".format(playbackSpeed),
-                    color = if (playbackSpeed !in 0.98f..1.02f) palette.electricCyan else palette.textSecondary,
-                    fontSize = 10.sp,
-                    fontWeight = FontWeight.Bold,
-                    fontFamily = PlusJakartaSans
-                )
-            }
-        }
-
-        // 5. Bookmarks
-        IconButton(
-            onClick = onShowBookmarks,
-            modifier = Modifier
-                .align(Alignment.CenterVertically)
-                .size(if (isCompact) 32.dp else 36.dp)
-                .testTag("bookmarks_button")
-        ) {
-            Box(contentAlignment = Alignment.Center) {
-                Icon(
-                    imageVector = Icons.Default.Bookmark,
-                    contentDescription = "Bookmarks",
-                    tint = if (hasBookmarkActivity) palette.bitPerfectEmerald else palette.textSecondary,
-                    modifier = Modifier.size(18.dp)
-                )
-                if (hasBookmarkActivity) {
-                    Box(
-                        modifier = Modifier
-                            .size(5.dp)
-                            .clip(CircleShape)
-                            .background(palette.bitPerfectEmerald)
-                            .align(Alignment.TopEnd)
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(2.dp)
+                ) {
+                    Text(
+                        text = "A",
+                        color = if (isLoopActive) palette.tubeAmber else palette.textSecondary,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold,
+                        fontFamily = PlusJakartaSans
                     )
+                    Text(
+                        text = "↺",
+                        color = if (isLoopActive) palette.tubeAmber else palette.textTertiary,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Text(
+                        text = "B",
+                        color = if (isLoopActive) palette.tubeAmber else palette.textSecondary,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold,
+                        fontFamily = PlusJakartaSans
+                    )
+                }
+            }
+
+            // 4. Playback Speed (Local audio only)
+            Box(
+                modifier = Modifier
+                    .align(Alignment.CenterVertically)
+                    .defaultMinSize(minHeight = if (isCompact) 32.dp else 36.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .clickable { onShowSpeed() }
+                    .padding(horizontal = 6.dp, vertical = 4.dp)
+                    .testTag("speed_button"),
+                contentAlignment = Alignment.Center
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(2.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Speed,
+                        contentDescription = "Playback Speed",
+                        tint = if (playbackSpeed !in 0.98f..1.02f) palette.electricCyan else palette.textSecondary,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Text(
+                        text = "%.1f×".format(playbackSpeed),
+                        color = if (playbackSpeed !in 0.98f..1.02f) palette.electricCyan else palette.textSecondary,
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.Bold,
+                        fontFamily = PlusJakartaSans
+                    )
+                }
+            }
+
+            // 5. Bookmarks (Local audio only)
+            IconButton(
+                onClick = onShowBookmarks,
+                modifier = Modifier
+                    .align(Alignment.CenterVertically)
+                    .size(if (isCompact) 32.dp else 36.dp)
+                    .testTag("bookmarks_button")
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = Icons.Default.Bookmark,
+                        contentDescription = "Bookmarks",
+                        tint = if (hasBookmarkActivity) palette.bitPerfectEmerald else palette.textSecondary,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    if (hasBookmarkActivity) {
+                        Box(
+                            modifier = Modifier
+                                .size(5.dp)
+                                .clip(CircleShape)
+                                .background(palette.bitPerfectEmerald)
+                                .align(Alignment.TopEnd)
+                        )
+                    }
                 }
             }
         }
@@ -1146,20 +1273,20 @@ private fun NowPlayingTopBar(
             }
         }
 
-        // 8. Auris Sound (appears strictly beside Volume when external audio output is connected)
+        // 8. Cinencci Sound (appears strictly beside Volume when external audio output is connected)
         if (isExternalAudioOutputConnected) {
             IconButton(
-                onClick = onToggleAurisSound,
+                onClick = onToggleCinencciSound,
                 modifier = Modifier
                     .align(Alignment.CenterVertically)
                     .minimumInteractiveComponentSize()
                     .size(if (isCompact) 32.dp else 36.dp)
-                    .testTag("now_playing_auris_sound_button")
+                    .testTag("now_playing_cinencci_sound_button")
             ) {
                 Icon(
-                    painter = painterResource(R.drawable.ic_auris_sound),
-                    contentDescription = "Auris Sound",
-                    tint = if (isAurisSoundEnabled) palette.electricCyan else palette.textSecondary,
+                    painter = painterResource(R.drawable.ic_cinencci_sound),
+                    contentDescription = "Cinencci Sound",
+                    tint = if (isCinencciSoundEnabled) palette.electricCyan else palette.textSecondary,
                     modifier = Modifier.size(18.dp)
                 )
             }
@@ -1172,7 +1299,7 @@ private fun NowPlayingStatusBanner(
     bookmarkPlaybackState: BookmarkPlaybackState,
     onBookmarksClick: () -> Unit
 ) {
-    val palette = AurisColors
+    val palette = CinencciColors
     if (!bookmarkPlaybackState.isActive) return
     Box(
         modifier = Modifier
@@ -1184,7 +1311,7 @@ private fun NowPlayingStatusBanner(
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .aurisGlassPanel(
+                .cinencciGlassPanel(
                     shape = RoundedCornerShape(12.dp),
                     tintColor = palette.bitPerfectEmerald,
                     tintAlpha = 0.14f,
@@ -1212,16 +1339,48 @@ private fun NowPlayingStatusBanner(
 }
 
 @Composable
+private fun SwitchToRadioPill(
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val palette = CinencciColors
+    Box(
+        modifier = modifier
+            .defaultMinSize(minHeight = 28.dp)
+            .cinencciGlassPanel(
+                shape = RoundedCornerShape(100.dp),
+                tintColor = palette.secondarySurface,
+                tintAlpha = if (palette.isDark) 0.62f else 0.76f,
+                borderColor = palette.electricCyan.copy(alpha = 0.36f),
+                borderWidth = 0.75.dp
+            )
+            .clickable(onClick = onClick)
+            .padding(horizontal = 10.dp, vertical = 4.dp)
+            .testTag("switch_to_radio_deck_pill"),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(
+            text = "Radio Streaming",
+            color = palette.electricCyan,
+            fontSize = 10.sp,
+            fontWeight = FontWeight.SemiBold,
+            fontFamily = PlusJakartaSans,
+            maxLines = 1
+        )
+    }
+}
+
+@Composable
 private fun NowPlayingDspStatusButton(
     activeDspSummary: String,
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val palette = AurisColors
+    val palette = CinencciColors
     Box(
         modifier = modifier
             .defaultMinSize(minHeight = 32.dp)
-            .aurisGlassPanel(
+            .cinencciGlassPanel(
                 shape = RoundedCornerShape(100.dp),
                 tintColor = palette.secondarySurface,
                 tintAlpha = if (palette.isDark) 0.62f else 0.76f,
@@ -1271,8 +1430,8 @@ private fun NowPlayingArtworkCard(
     isSpectrumColorEnabled: Boolean = false,
     onArtworkClick: () -> Unit = {}
 ) {
-    val palette = AurisColors
-    val my = AurisMaterialYou
+    val palette = CinencciColors
+    val my = CinencciMaterialYou
     val scheme = MaterialTheme.colorScheme
     val artStyle = if (my.isActive) my.config.artwork.nowPlaying else null
     val effectiveArtSize = if (artStyle != null) {
@@ -1323,7 +1482,7 @@ private fun NowPlayingArtworkCard(
             .testTag("now_playing_album_art"),
         contentAlignment = Alignment.Center
     ) {
-        AurisArtworkImage(
+        CinencciArtworkImage(
             artworkUri = currentTrack?.artworkUri,
             artworkDrawable = currentTrack?.artworkDrawable,
             track = currentTrack,
@@ -1403,8 +1562,8 @@ private fun NowPlayingMetadataSection(
     isCompact: Boolean,
     onShowTrackInfo: () -> Unit
 ) {
-    val palette = AurisColors
-    val my = AurisMaterialYou
+    val palette = CinencciColors
+    val my = CinencciMaterialYou
     val scheme = MaterialTheme.colorScheme
     Column(
         modifier = Modifier
@@ -1412,7 +1571,7 @@ private fun NowPlayingMetadataSection(
             .widthIn(max = 580.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        AurisMarqueeText(
+        CinencciMarqueeText(
             text = currentTrack?.title ?: "No Active Track",
             color = if (my.isActive) scheme.onSurface else palette.textPrimary,
             fontSize = if (isCompact) 19.sp else 24.sp,
@@ -1426,11 +1585,11 @@ private fun NowPlayingMetadataSection(
 
         Spacer(modifier = Modifier.height(if (isCompact) 2.dp else 4.dp))
 
-        AurisMarqueeText(
+        CinencciMarqueeText(
             text = if (currentTrack != null) {
                 "${currentTrack.artist} • ${currentTrack.album}"
             } else {
-                "Auris Audio Engine • Idle"
+                "Cinencci Audio Engine • Idle"
             },
             color = if (my.isActive) scheme.onSurfaceVariant else palette.textSecondary,
             fontSize = if (isCompact) 11.5.sp else 13.sp,
@@ -1451,7 +1610,7 @@ private fun NowPlayingMetadataSection(
                 currentTrack.dynamicRangeBadgeText
             ).joinToString(" • ")
         } else {
-            "Auris Audio Engine • Ready"
+            "Cinencci Audio Engine • Ready"
         }
 
         if (my.isActive) {
@@ -1521,8 +1680,8 @@ private fun NowPlayingOpenTransportDeck(
     onSetLoopB: (Long) -> Unit,
     onClearLoop: () -> Unit
 ) {
-    val palette = AurisColors
-    val my = AurisMaterialYou
+    val palette = CinencciColors
+    val my = CinencciMaterialYou
     val scheme = MaterialTheme.colorScheme
     var isDraggingSeekSlider by remember { mutableStateOf(false) }
     var dragProgress by remember { mutableFloatStateOf(0f) }
@@ -1639,8 +1798,7 @@ private fun NowPlayingOpenTransportDeck(
                     }
                 )
             } else {
-                FrostedWaveformSeekBar(
-                    waveformBars = waveformBars,
+                CinencciSleekSeekBar(
                     animatedProgress = animatedProgress,
                     safeDuration = safeDuration,
                     positionMs = positionMs,
@@ -1744,7 +1902,7 @@ private fun NowPlayingOpenTransportDeck(
                 ) {
                     Box(
                         modifier = Modifier
-                            .aurisGlassPanel(
+                            .cinencciGlassPanel(
                                 shape = RoundedCornerShape(100.dp),
                                 tintColor = palette.secondarySurface,
                                 tintAlpha = if (palette.isDark) 0.64f else 0.74f,
@@ -1764,7 +1922,7 @@ private fun NowPlayingOpenTransportDeck(
 
                     Box(
                         modifier = Modifier
-                            .aurisGlassPanel(
+                            .cinencciGlassPanel(
                                 shape = RoundedCornerShape(100.dp),
                                 tintColor = palette.secondarySurface,
                                 tintAlpha = if (palette.isDark) 0.64f else 0.74f,
@@ -1784,7 +1942,7 @@ private fun NowPlayingOpenTransportDeck(
 
                     Box(
                         modifier = Modifier
-                            .aurisGlassPanel(
+                            .cinencciGlassPanel(
                                 shape = RoundedCornerShape(100.dp),
                                 tintColor = palette.secondarySurface,
                                 tintAlpha = if (palette.isDark) 0.64f else 0.74f,
@@ -2012,7 +2170,7 @@ private fun NowPlayingVolumePopup(
     onLockUnityVolume: () -> Unit,
     onDismiss: () -> Unit
 ) {
-    val palette = AurisColors
+    val palette = CinencciColors
     val currentVolume by androidx.compose.runtime.rememberUpdatedState(analogVolumeFraction)
     val onSetVolumeCallback by androidx.compose.runtime.rememberUpdatedState(onSetAnalogVolume)
 
@@ -2267,7 +2425,7 @@ private fun NowPlayingVolumePopup(
                 if (volumeLabel.contains("USB", ignoreCase = true) && analogVolumeFraction < 0.995f) {
                     Box(
                         modifier = Modifier
-                            .aurisGlassPanel(
+                            .cinencciGlassPanel(
                                 shape = RoundedCornerShape(100.dp),
                                 tintColor = if (isClippingDetected) palette.errorRed else palette.bitPerfectEmerald,
                                 tintAlpha = 0.14f,
@@ -2309,7 +2467,7 @@ private fun NowPlayingVolumePopup(
                     modifier = Modifier
                         .minimumInteractiveComponentSize()
                         .size(if (isTightHeight) 36.dp else 40.dp)
-                        .aurisGlassPanel(
+                        .cinencciGlassPanel(
                             shape = CircleShape,
                             tintColor = guardTint,
                             tintAlpha = guardBgAlpha,

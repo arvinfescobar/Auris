@@ -4,7 +4,7 @@ import android.app.NotificationManager
 import android.content.Context
 import android.os.Build
 import androidx.test.core.app.ApplicationProvider
-import com.example.audio.decoder.AurisMediaDecoder
+import com.example.audio.decoder.CinencciMediaDecoder
 import com.example.audio.engine.AudioEngine
 import com.example.audio.engine.AudiophileSettings
 import com.example.audio.engine.EnginePreferencesStore
@@ -13,7 +13,7 @@ import com.example.audio.engine.OutputEngineType
 import com.example.audio.engine.PlaybackLifecycleState
 import com.example.audio.engine.TransferEngineMode
 import com.example.audio.hal.DirectHalManager
-import com.example.audio.service.AurisPlaybackService
+import com.example.audio.service.CinencciPlaybackService
 import com.example.audio.usb.UsbAudioManager
 import com.example.audio.usb.UsbBitPerfectStatus
 import org.junit.After
@@ -83,7 +83,7 @@ class UsbGenericDriverTest {
                 badge.badgeText.contains("EXCLUSIVE", ignoreCase = true)
             )
         }
-        assertEquals("USB GENERIC BIT-PERFECT", UsbBitPerfectStatus.USB_GENERIC_BIT_PERFECT.label)
+        assertEquals("LIBUSB BIT-PERFECT", UsbBitPerfectStatus.USB_GENERIC_BIT_PERFECT.label)
         assertEquals("USB GENERIC + DSP", UsbBitPerfectStatus.USB_GENERIC_DSP.label)
         assertEquals("USB PERMISSION REQUIRED", UsbBitPerfectStatus.USB_GENERIC_PERMISSION_NEEDED.label)
     }
@@ -173,7 +173,7 @@ class UsbGenericDriverTest {
 
         val floats = floatArrayOf(0.0f, 1.0f, -1.0f)
         val out32 = ByteArray(12)
-        val written = AurisMediaDecoder.packFloatsToPcm32Le(floats, 3, out32)
+        val written = CinencciMediaDecoder.packFloatsToPcm32Le(floats, 3, out32)
         assertEquals(12, written)
         // Sample 0 = 0x00000000
         assertEquals(0, out32[0].toInt() or out32[1].toInt() or out32[2].toInt() or out32[3].toInt())
@@ -183,23 +183,23 @@ class UsbGenericDriverTest {
 
         // Lossless 16-bit -> 24-bit widening places LSB at byte 0 = 0 and preserves upper 16 bits
         val pcm16 = byteArrayOf(0x34, 0x12)
-        val widened24 = AurisMediaDecoder.widenLinearIntegerPcmLe(pcm16, 2, 16, 24)
+        val widened24 = CinencciMediaDecoder.widenLinearIntegerPcmLe(pcm16, 2, 16, 24)
         assertArrayEquals(byteArrayOf(0x00, 0x34, 0x12), widened24)
     }
 
     @Test
     fun playbackServiceEnsuresChannelAndLifecycleWakeLockPolicy() {
-        AurisPlaybackService.updateNotification(
+        CinencciPlaybackService.updateNotification(
             context = context,
             track = null,
             isPlaying = true,
             positionMs = 1500L,
             durationMs = 180_000L,
-            transportBadge = "USB GENERIC BIT-PERFECT",
+            transportBadge = "LIBUSB BIT-PERFECT",
             lifecycleState = PlaybackLifecycleState.PLAYING
         )
         val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-        assertNotNull(nm.getNotificationChannel(AurisPlaybackService.CHANNEL_ID))
+        assertNotNull(nm.getNotificationChannel(CinencciPlaybackService.CHANNEL_ID))
 
         assertTrue(PlaybackLifecycleState.PLAYING.isWakeLockRequired)
         assertTrue(PlaybackLifecycleState.STARTING.isWakeLockRequired)

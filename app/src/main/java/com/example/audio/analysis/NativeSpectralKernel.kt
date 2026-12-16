@@ -13,7 +13,7 @@ import kotlin.math.sqrt
 
 /**
  * High-performance Radix-2 STFT analyzer kernel.
- * Uses native C++ (-O3) when libauris_aaudio.so is available, with an exact pure-Kotlin
+ * Uses native C++ (-O3) when libcinencci_aaudio.so is available, with an exact pure-Kotlin
  * fallback for JVM / Robolectric verification.
  */
 class NativeSpectralKernel {

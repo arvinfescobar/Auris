@@ -60,7 +60,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.audio.dsp.DspProcessorStage
 import com.example.audio.dsp.DspSettings
-import com.example.ui.theme.AurisColors
+import com.example.ui.theme.CinencciColors
 import com.example.ui.theme.PlusJakartaSans
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
@@ -80,7 +80,7 @@ fun DspResetAndSettingsSheet(
     onResetAllDspSettings: () -> Unit,
     onDismiss: () -> Unit
 ) {
-    val palette = AurisColors
+    val palette = CinencciColors
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var showConfirmResetAll by remember { mutableStateOf(false) }
 
@@ -367,7 +367,7 @@ private fun SelectiveResetRow(
     testTag: String,
     onClick: () -> Unit
 ) {
-    val palette = AurisColors
+    val palette = CinencciColors
     Row(
         modifier = Modifier
             .fillMaxWidth()

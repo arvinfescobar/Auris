@@ -86,8 +86,8 @@ import com.example.audio.spatial.SafSpatialMode
 import com.example.audio.spatial.SafSurroundLayout
 import com.example.audio.spatial.SafVirtualLayout
 import com.example.audio.spatial.SpatialRuntimeState
-import com.example.ui.components.aurisGlassPanel
-import com.example.ui.theme.AurisColors
+import com.example.ui.components.cinencciGlassPanel
+import com.example.ui.theme.CinencciColors
 import com.example.ui.theme.PlusJakartaSans
 import kotlin.math.ln
 import kotlin.math.pow
@@ -109,7 +109,7 @@ fun PeqBandInspector(
     onUpdateSettings: (DspSettings) -> Unit,
     onResetEqBands: () -> Unit
 ) {
-    val palette = AurisColors
+    val palette = CinencciColors
     val bands = dspSettings.peqBands
     val safeIndex = selectedBandIndex.coerceIn(0, bands.lastIndex.coerceAtLeast(0))
     val activeBand = bands.getOrNull(safeIndex) ?: return
@@ -130,7 +130,7 @@ fun PeqBandInspector(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .aurisGlassPanel(
+                .cinencciGlassPanel(
                     shape = RoundedCornerShape(10.dp),
                     tintColor = palette.secondarySurface,
                     tintAlpha = if (palette.isDark) 0.58f else 0.68f
@@ -501,7 +501,7 @@ private fun PeqNumericParameterControl(
     onSliderChange: (Float) -> Unit,
     onSliderFinished: (() -> Unit)? = null
 ) {
-    val palette = AurisColors
+    val palette = CinencciColors
     val focusManager = LocalFocusManager.current
     var draftText by remember(numericText) { mutableStateOf(numericText) }
     var isFocused by remember { mutableStateOf(false) }
@@ -670,7 +670,7 @@ fun FirConvolutionInspector(
     onDismissCustomFirWarning: () -> Unit = {},
     onRerunBenchmark: () -> Unit = {}
 ) {
-    val palette = AurisColors
+    val palette = CinencciColors
     val context = LocalContext.current
     val conv = dspSettings.convolution
     val wavPicker = rememberLauncherForActivityResult(
@@ -1009,7 +1009,7 @@ fun DynamicsInspector(
     onUpdateSettings: (DspSettings) -> Unit,
     onResetDynamics: () -> Unit
 ) {
-    val palette = AurisColors
+    val palette = CinencciColors
     val dyn = dspSettings.dynamics
     InspectorShell(
         title = "DYNAMICS & LIMITER",
@@ -1100,7 +1100,7 @@ fun SpatialInspector(
     onClearCustomSofa: () -> Unit = {},
     onRecenterHeadTracking: () -> Unit = {}
 ) {
-    val palette = AurisColors
+    val palette = CinencciColors
     val cf = dspSettings.crossfeed
     val sp = dspSettings.spatial
     val saf = sp.safConfig
@@ -1419,7 +1419,7 @@ fun HarmonicInspector(
     onUpdateSettings: (DspSettings) -> Unit,
     onResetHarmonic: () -> Unit
 ) {
-    val palette = AurisColors
+    val palette = CinencciColors
     val harm = dspSettings.harmonic
     InspectorShell(
         title = "HARMONIC SATURATION",
@@ -1470,7 +1470,7 @@ fun MasteringInspector(
     onToggleAntiClipping: (Boolean) -> Unit,
     onResetMastering: () -> Unit
 ) {
-    val palette = AurisColors
+    val palette = CinencciColors
     InspectorShell(
         title = "MASTERING, REPLAYGAIN & LOUDNESS",
         trailingActionLabel = "Reset Master",
@@ -1627,7 +1627,7 @@ fun AnalysisInspector(
     onSelectMode: (AnalysisDisplayMode) -> Unit,
     onToggleFreeze: (Boolean) -> Unit
 ) {
-    val palette = AurisColors
+    val palette = CinencciColors
     InspectorShell(title = "REAL-TIME SIGNAL TELEMETRY") {
         Row(
             modifier = Modifier
@@ -1704,11 +1704,11 @@ private fun InspectorShell(
     onTrailingAction: (() -> Unit)? = null,
     content: @Composable () -> Unit
 ) {
-    val palette = AurisColors
+    val palette = CinencciColors
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .aurisGlassPanel(shape = RoundedCornerShape(16.dp))
+            .cinencciGlassPanel(shape = RoundedCornerShape(16.dp))
             .padding(12.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
@@ -1755,7 +1755,7 @@ private fun CompactParameterSlider(
     testTag: String,
     onValueChange: (Float) -> Unit
 ) {
-    val palette = AurisColors
+    val palette = CinencciColors
     Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
         FlowRow(
             modifier = Modifier.fillMaxWidth(),
@@ -1784,7 +1784,7 @@ private fun CompactParameterSlider(
 
 @Composable
 private fun MetricChip(label: String, value: String) {
-    val palette = AurisColors
+    val palette = CinencciColors
     Column(horizontalAlignment = Alignment.CenterHorizontally) {
         Text(label, color = palette.textTertiary, fontSize = 9.sp, fontFamily = PlusJakartaSans, textAlign = TextAlign.Center)
         Text(value, color = palette.textPrimary, fontSize = 10.5.sp, fontWeight = FontWeight.Bold, fontFamily = PlusJakartaSans, textAlign = TextAlign.Center)
@@ -1799,7 +1799,7 @@ private fun ToggleChip(
     modifier: Modifier = Modifier,
     onClick: () -> Unit
 ) {
-    val palette = AurisColors
+    val palette = CinencciColors
     Box(
         modifier = modifier
             .defaultMinSize(minHeight = 38.dp)

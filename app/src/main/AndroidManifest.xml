@@ -10,6 +10,8 @@
     <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
     <uses-permission android:name="android.permission.ACCESS_NOTIFICATION_POLICY" />
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
 
     <uses-feature
         android:name="android.hardware.sensor.gyroscope"
@@ -131,11 +133,11 @@
             android:grantUriPermissions="true">
             <meta-data
                 android:name="android.support.FILE_PROVIDER_PATHS"
-                android:resource="@xml/auris_file_paths" />
+                android:resource="@xml/cinencci_file_paths" />
         </provider>
 
         <receiver
-            android:name=".ui.widget.AurisMusicWidgetProvider"
+            android:name=".ui.widget.CinencciMusicWidgetProvider"
             android:exported="true"
             android:label="@string/widget_glass_label">
             <intent-filter>
@@ -143,11 +145,11 @@
             </intent-filter>
             <meta-data
                 android:name="android.appwidget.provider"
-                android:resource="@xml/auris_widget_info" />
+                android:resource="@xml/cinencci_widget_info" />
         </receiver>
 
         <receiver
-            android:name=".ui.widget.AurisCompactWidgetProvider"
+            android:name=".ui.widget.CinencciCompactWidgetProvider"
             android:exported="true"
             android:label="@string/widget_compact_label">
             <intent-filter>
@@ -155,11 +157,11 @@
             </intent-filter>
             <meta-data
                 android:name="android.appwidget.provider"
-                android:resource="@xml/auris_widget_compact_info" />
+                android:resource="@xml/cinencci_widget_compact_info" />
         </receiver>
 
         <receiver
-            android:name=".ui.widget.AurisCoverWidgetProvider"
+            android:name=".ui.widget.CinencciCoverWidgetProvider"
             android:exported="true"
             android:label="@string/widget_cover_label">
             <intent-filter>
@@ -167,11 +169,11 @@
             </intent-filter>
             <meta-data
                 android:name="android.appwidget.provider"
-                android:resource="@xml/auris_widget_cover_info" />
+                android:resource="@xml/cinencci_widget_cover_info" />
         </receiver>
 
         <receiver
-            android:name=".ui.widget.AurisFrostWidgetProvider"
+            android:name=".ui.widget.CinencciFrostWidgetProvider"
             android:exported="true"
             android:label="@string/widget_frost_label">
             <intent-filter>
@@ -179,11 +181,11 @@
             </intent-filter>
             <meta-data
                 android:name="android.appwidget.provider"
-                android:resource="@xml/auris_widget_frost_info" />
+                android:resource="@xml/cinencci_widget_frost_info" />
         </receiver>
 
         <receiver
-            android:name=".ui.widget.AurisStudioWidgetProvider"
+            android:name=".ui.widget.CinencciStudioWidgetProvider"
             android:exported="true"
             android:label="@string/widget_studio_label">
             <intent-filter>
@@ -191,11 +193,11 @@
             </intent-filter>
             <meta-data
                 android:name="android.appwidget.provider"
-                android:resource="@xml/auris_widget_studio_info" />
+                android:resource="@xml/cinencci_widget_studio_info" />
         </receiver>
 
         <service
-            android:name=".audio.service.AurisPlaybackService"
+            android:name=".audio.service.CinencciPlaybackService"
             android:exported="false"
             android:foregroundServiceType="mediaPlayback" />
     </application>

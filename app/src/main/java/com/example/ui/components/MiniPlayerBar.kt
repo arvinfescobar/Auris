@@ -24,6 +24,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Radio
 import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -42,12 +43,12 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.audio.radio.RadioPlaybackState
 import com.example.data.model.Track
 import com.example.ui.theme.AuroraColors
-import com.example.ui.theme.AurisColors
+import com.example.ui.theme.CinencciColors
 import com.example.ui.theme.MistySlateColors
-import com.example.ui.theme.materialyou.ArtworkSurface
-import com.example.ui.theme.materialyou.AurisMaterialYou
+import com.example.ui.theme.materialyou.CinencciMaterialYou
 import com.example.ui.theme.materialyou.ProgressColorSource
 import com.example.ui.theme.materialyou.TypographyRole
 import com.example.ui.theme.materialyou.rememberAlbumArtDerivedColor
@@ -62,15 +63,39 @@ fun MiniPlayerBar(
     durationMs: Long = 0L,
     rawArtworkEnabled: Boolean = false,
     isCompact: Boolean = false,
+    radioState: RadioPlaybackState? = null,
     onBarClick: () -> Unit,
     onTogglePlayPause: () -> Unit,
     onSkipNext: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    if (track == null) return
-    val palette = AurisColors
-    val my = AurisMaterialYou
+    val isRadioActive = radioState?.isRadioModeActive == true &&
+        (radioState.activeStation != null || radioState.isPlaying || radioState.isBuffering ||
+            radioState.isDataLimitExhausted)
+    if (!isRadioActive && track == null) return
+
+    val palette = CinencciColors
+    val my = CinencciMaterialYou
     val miniArtStyle = my.config.artwork.miniPlayer
+
+    val displayPlaying = if (isRadioActive) radioState!!.isPlaying else isPlaying
+    val activeStation = if (isRadioActive) radioState?.activeStation else null
+    val displayTitle = when {
+        isRadioActive && activeStation != null -> activeStation.name
+        isRadioActive -> "Radio Streaming"
+        else -> track!!.title
+    }
+    val displaySubtitle = when {
+        isRadioActive && radioState?.isDataLimitExhausted == true ->
+            "Data allowance exhausted"
+        isRadioActive && !radioState?.liveIcyTitle.isNullOrBlank() ->
+            radioState!!.liveIcyTitle!!
+        isRadioActive && activeStation != null ->
+            "${activeStation.locationLabel} • ${activeStation.technicalSpec}"
+        isRadioActive -> "Internet Radio"
+        else ->
+            "${track!!.artist} • ${track.sampleRateFormatted}"
+    }
 
     Box(
         modifier = modifier
@@ -89,22 +114,24 @@ fun MiniPlayerBar(
                 .clickable { onBarClick() }
                 .testTag("mini_player_bar"),
             backdropContent = {
-                com.example.data.art.AurisArtworkImage(
-                    artworkUri = track.artworkUri,
-                    artworkDrawable = track.artworkDrawable,
-                    track = track,
-                    targetSizePx = 64,
-                    rawArtworkEnabled = false,
-                    contentDescription = null,
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .alpha(if (palette.isDark) 0.30f else 0.14f),
-                    placeholder = {}
-                )
+                if (!isRadioActive && track != null) {
+                    com.example.data.art.CinencciArtworkImage(
+                        artworkUri = track.artworkUri,
+                        artworkDrawable = track.artworkDrawable,
+                        track = track,
+                        targetSizePx = 64,
+                        rawArtworkEnabled = false,
+                        contentDescription = null,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .alpha(if (palette.isDark) 0.30f else 0.14f),
+                        placeholder = {}
+                    )
+                }
             }
         ) {
-            if (durationMs > 0L) {
+            if (!isRadioActive && durationMs > 0L && track != null) {
                 val progress = (positionMs.toFloat() / durationMs).coerceIn(0f, 1f)
                 if (my.isActive) {
                     val pCfg = my.config.progressBar
@@ -188,32 +215,41 @@ fun MiniPlayerBar(
                             .testTag("mini_player_artwork"),
                         contentAlignment = Alignment.Center
                     ) {
-                        com.example.data.art.AurisArtworkImage(
-                            artworkUri = track.artworkUri,
-                            artworkDrawable = track.artworkDrawable,
-                            track = track,
-                            targetSizePx = 160,
-                            rawArtworkEnabled = rawArtworkEnabled,
-                            contentDescription = track.title,
-                            contentScale = if (my.isActive) miniArtStyle.toContentScale() else ContentScale.Fit,
-                            modifier = Modifier.fillMaxSize(),
-                            placeholder = {
-                                Icon(
-                                    imageVector = Icons.Default.MusicNote,
-                                    contentDescription = null,
-                                    tint = if (my.isActive) MaterialTheme.colorScheme.primary else palette.electricCyan,
-                                    modifier = Modifier.size(if (isCompact) 18.dp else 22.dp)
-                                )
-                            }
-                        )
+                        if (isRadioActive || track == null) {
+                            Icon(
+                                imageVector = Icons.Default.Radio,
+                                contentDescription = displayTitle,
+                                tint = if (my.isActive) MaterialTheme.colorScheme.primary else palette.electricCyan,
+                                modifier = Modifier.size(if (isCompact) 18.dp else 22.dp)
+                            )
+                        } else {
+                            com.example.data.art.CinencciArtworkImage(
+                                artworkUri = track.artworkUri,
+                                artworkDrawable = track.artworkDrawable,
+                                track = track,
+                                targetSizePx = 160,
+                                rawArtworkEnabled = rawArtworkEnabled,
+                                contentDescription = track.title,
+                                contentScale = if (my.isActive) miniArtStyle.toContentScale() else ContentScale.Fit,
+                                modifier = Modifier.fillMaxSize(),
+                                placeholder = {
+                                    Icon(
+                                        imageVector = Icons.Default.MusicNote,
+                                        contentDescription = null,
+                                        tint = if (my.isActive) MaterialTheme.colorScheme.primary else palette.electricCyan,
+                                        modifier = Modifier.size(if (isCompact) 18.dp else 22.dp)
+                                    )
+                                }
+                            )
+                        }
                     }
 
                     Column(
                         modifier = Modifier.weight(1f),
                         verticalArrangement = Arrangement.spacedBy(2.dp, Alignment.CenterVertically)
                     ) {
-                        AurisMarqueeText(
-                            text = track.title,
+                        CinencciMarqueeText(
+                            text = displayTitle,
                             color = if (my.isActive) MaterialTheme.colorScheme.onSurface else palette.textPrimary,
                             fontSize = if (isCompact) 12.5.sp else 13.5.sp,
                             fontWeight = FontWeight.SemiBold,
@@ -222,8 +258,8 @@ fun MiniPlayerBar(
                                 .fillMaxWidth()
                                 .testTag("mini_player_title")
                         )
-                        AurisMarqueeText(
-                            text = "${track.artist} • ${track.sampleRateFormatted}",
+                        CinencciMarqueeText(
+                            text = displaySubtitle,
                             color = if (my.isActive) MaterialTheme.colorScheme.onSurfaceVariant else palette.textSecondary,
                             fontSize = if (isCompact) 10.5.sp else 11.5.sp,
                             fontWeight = FontWeight.Normal,
@@ -261,7 +297,7 @@ fun MiniPlayerBar(
                             contentAlignment = Alignment.Center
                         ) {
                             Icon(
-                                imageVector = if (isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
+                                imageVector = if (displayPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
                                 contentDescription = "Play/Pause",
                                 tint = iconTint,
                                 modifier = Modifier.size(20.dp)
@@ -272,7 +308,7 @@ fun MiniPlayerBar(
                             modifier = Modifier
                                 .minimumInteractiveComponentSize()
                                 .size(40.dp)
-                                .aurisGlassPanel(
+                                .cinencciGlassPanel(
                                     shape = CircleShape,
                                     tintColor = palette.interactiveSurface,
                                     tintAlpha = if (palette.isDark) 0.76f else 0.78f,
@@ -285,7 +321,7 @@ fun MiniPlayerBar(
                             contentAlignment = Alignment.Center
                         ) {
                             Icon(
-                                imageVector = if (isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
+                                imageVector = if (displayPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
                                 contentDescription = "Play/Pause",
                                 tint = palette.electricCyan,
                                 modifier = Modifier.size(20.dp)
@@ -301,7 +337,7 @@ fun MiniPlayerBar(
                     ) {
                         Icon(
                             imageVector = Icons.Default.SkipNext,
-                            contentDescription = "Next Track",
+                            contentDescription = if (isRadioActive) "Next Station" else "Next Track",
                             tint = if (my.isActive) MaterialTheme.colorScheme.onSurfaceVariant else palette.textSecondary,
                             modifier = Modifier.size(20.dp)
                         )

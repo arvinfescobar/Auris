@@ -55,7 +55,7 @@ import com.example.audio.dsp.DynamicsConfig
 import com.example.audio.dsp.HarmonicConfig
 import com.example.audio.dsp.PeqBand
 import com.example.audio.dsp.PeqFilterType
-import com.example.ui.theme.AurisColors
+import com.example.ui.theme.CinencciColors
 import com.example.ui.theme.PlusJakartaSans
 import kotlin.math.exp
 import kotlin.math.pow
@@ -84,7 +84,7 @@ private data class ModuleInfographicItem(
 fun DspToolsInfographicDialog(
     onDismiss: () -> Unit
 ) {
-    val palette = AurisColors
+    val palette = CinencciColors
     var selectedSection by remember { mutableIntStateOf(0) } // 0 = PEQ Filters, 1 = Studio Modules
 
     val filterItems = remember {
@@ -319,7 +319,7 @@ fun DspToolsInfographicDialog(
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun FilterInfographicCard(item: FilterInfographicItem) {
-    val palette = AurisColors
+    val palette = CinencciColors
     val fontScale = LocalDensity.current.fontScale
     BoxWithConstraints(
         modifier = Modifier
@@ -405,7 +405,7 @@ private fun FilterInfographicCard(item: FilterInfographicItem) {
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun ModuleInfographicCard(item: ModuleInfographicItem) {
-    val palette = AurisColors
+    val palette = CinencciColors
     val fontScale = LocalDensity.current.fontScale
     BoxWithConstraints(
         modifier = Modifier

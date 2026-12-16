@@ -42,7 +42,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.audio.spatial.SpatialRuntimeState
-import com.example.ui.theme.AurisColors
+import com.example.ui.theme.CinencciColors
 import com.example.ui.theme.PlusJakartaSans
 import java.util.Locale
 
@@ -54,7 +54,7 @@ fun SpatialSofaSection(
     onClearCustomSofa: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val palette = AurisColors
+    val palette = CinencciColors
     val context = LocalContext.current
     var sofaLoadFeedback by remember { mutableStateOf<String?>(null) }
 

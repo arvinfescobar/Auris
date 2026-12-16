@@ -10,12 +10,12 @@ enum class SpectralSourcePoint(
     PRE_DSP(
         shortLabel = "PRE-DSP",
         fullLabel = "Pre-DSP (Decoded PCM)",
-        disclaimer = "Decoded audio PCM prior to Auris PEQ, FIR, Spatial, Dynamics & Stem processing."
+        disclaimer = "Decoded audio PCM prior to Cinencci PEQ, FIR, Spatial, Dynamics & Stem processing."
     ),
     POST_DSP(
         shortLabel = "POST-DSP",
         fullLabel = "Post-DSP (Processed PCM)",
-        disclaimer = "Audio PCM after active Auris DSP stages (identical to Pre-DSP during bypass)."
+        disclaimer = "Audio PCM after active Cinencci DSP stages (identical to Pre-DSP during bypass)."
     ),
     OUTPUT_STREAM(
         shortLabel = "OUTPUT STREAM",

@@ -9,7 +9,7 @@ import com.example.audio.hal.PlaybackTransportBadge
 import com.example.data.model.AudioFormatType
 import com.example.data.model.Track
 import com.example.ui.ScreenTab
-import com.example.ui.widget.AurisMusicWidgetProvider
+import com.example.ui.widget.CinencciMusicWidgetProvider
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
@@ -113,10 +113,10 @@ class ExampleUnitTest {
 
     @Test
     fun testWidgetRepeatVisualStatesAreDistinct() {
-        val off = AurisMusicWidgetProvider.resolveRepeatVisualState(PlaybackRepeatMode.REPEAT_OFF)
-        val all = AurisMusicWidgetProvider.resolveRepeatVisualState(PlaybackRepeatMode.REPEAT_ALL)
-        val one = AurisMusicWidgetProvider.resolveRepeatVisualState(PlaybackRepeatMode.REPEAT_ONE)
-        val stop = AurisMusicWidgetProvider.resolveRepeatVisualState(PlaybackRepeatMode.PLAY_THEN_STOP)
+        val off = CinencciMusicWidgetProvider.resolveRepeatVisualState(PlaybackRepeatMode.REPEAT_OFF)
+        val all = CinencciMusicWidgetProvider.resolveRepeatVisualState(PlaybackRepeatMode.REPEAT_ALL)
+        val one = CinencciMusicWidgetProvider.resolveRepeatVisualState(PlaybackRepeatMode.REPEAT_ONE)
+        val stop = CinencciMusicWidgetProvider.resolveRepeatVisualState(PlaybackRepeatMode.PLAY_THEN_STOP)
 
         assertNotEquals(off, all)
         assertNotEquals(all, one)

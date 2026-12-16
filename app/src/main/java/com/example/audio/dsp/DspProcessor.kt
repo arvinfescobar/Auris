@@ -270,23 +270,60 @@ class BiquadFilter {
 class DspProcessor(context: Context? = null) {
 
     private val filters = mutableListOf<BiquadFilter>()
+    private var activeFilterArray: Array<BiquadFilter> = emptyArray()
     val firEngine = FirImpulseEngine(context)
     val nativeSpatialEngine = NativeSpatialEngine()
-    val aurisSoundProcessor = AurisSoundProcessor()
+    val cinencciSoundProcessor = CinencciSoundProcessor()
 
     private var spatialOutScratch = FloatArray(0)
     private var pcm16FloatScratch = FloatArray(0)
     private var firStageL = DoubleArray(0)
     private var firStageR = DoubleArray(0)
-    private var aurisStageL = DoubleArray(0)
-    private var aurisStageR = DoubleArray(0)
+    private var cinencciStageL = DoubleArray(0)
+    private var cinencciStageR = DoubleArray(0)
 
     @Volatile
-    private var aurisSoundEnabled: Boolean = false
+    private var cinencciSoundEnabled: Boolean = false
 
     @Volatile
     var currentSampleRate: Int = 48000
         private set
+
+    // Cached scalar DSP coefficients (updated lazily when parameters or sampleRate change)
+    private var cachedSampleRate = -1
+    private var cachedRgEnabled = false
+    private var cachedRgDb = Float.NaN
+    private var cachedRgGain = 1.0
+    private var cachedTrimDb = Float.NaN
+    private var cachedLeftTrim = 1.0
+    private var cachedRightTrim = 1.0
+    private var cachedCfLevelDb = Float.NaN
+    private var cachedCfGain = 1.0
+    private var cachedCfCutoff = -1
+    private var cachedCfAlpha = 0.0
+    private var cachedSideDb = Float.NaN
+    private var cachedSideBalanceGain = 1.0
+    private var cachedDynAttackMs = Float.NaN
+    private var cachedDynAttCoeff = 0.0
+    private var cachedDynReleaseMs = Float.NaN
+    private var cachedDynRelCoeff = 0.0
+    private var cachedDynMakeupDb = Float.NaN
+    private var cachedDynMakeup = 1.0
+    private var cachedLimCeilingDb = Float.NaN
+    private var cachedLimiterCeilingLin = 1.0
+    private var cachedAntiClipRelCoeff = 0.0
+    private var cachedHarmDrive = Float.NaN
+    private var cachedHarmBiasParam = Float.NaN
+    private var cachedHarmMixParam = Float.NaN
+    private var cachedHarmG = 1.0
+    private var cachedHarmBias = 0.0
+    private var cachedHarmPeakNorm = 1.0
+    private var cachedHarmMix = 0.0
+    private var cachedHarmDryMix = 1.0
+
+    // Primitive output registers avoiding Pair<Double, Double> boxing inside hot audio loops
+    private var harmOutL = 0.0
+    private var harmOutR = 0.0
 
     // Crossfeed 1-pole low-pass cross-bleed state
     private var cfHistL = 0.0
@@ -317,6 +354,7 @@ class DspProcessor(context: Context? = null) {
 
     // Real 1024-point analysis ring window fed from live audio frames
     private val fftWindowSize = 1024
+    private val fftWindowMask = fftWindowSize - 1
     private val analysisL = FloatArray(fftWindowSize)
     private val analysisR = FloatArray(fftWindowSize)
     private var analysisWriteIdx = 0
@@ -341,13 +379,15 @@ class DspProcessor(context: Context? = null) {
         while (filters.size > settings.peqBands.size) {
             filters.removeAt(filters.lastIndex)
         }
+        val activeList = ArrayList<BiquadFilter>(settings.peqBands.size)
         settings.peqBands.forEachIndexed { index, band ->
             val isShapeWithoutGain = band.filterType == PeqFilterType.HIGH_PASS ||
                 band.filterType == PeqFilterType.LOW_PASS ||
                 band.filterType == PeqFilterType.NOTCH ||
                 band.filterType == PeqFilterType.BAND_PASS
             if (band.isEnabled && (isShapeWithoutGain || abs(band.gainDb) > 0.01f)) {
-                filters[index].configure(
+                val filter = filters[index]
+                filter.configure(
                     type = band.filterType,
                     freq = band.freqHz,
                     gainDb = band.gainDb,
@@ -355,6 +395,7 @@ class DspProcessor(context: Context? = null) {
                     sampleRate = currentSampleRate,
                     slopeDbPerOct = band.slopeDbPerOct
                 )
+                activeList.add(filter)
             } else {
                 filters[index].configure(
                     type = PeqFilterType.PEAKING,
@@ -366,23 +407,101 @@ class DspProcessor(context: Context? = null) {
                 )
             }
         }
+        activeFilterArray = activeList.toTypedArray()
         syncNativeSpatialConfig(settings, currentSampleRate)
-        aurisSoundProcessor.configureSampleRate(currentSampleRate)
+        cinencciSoundProcessor.configureSampleRate(currentSampleRate)
+        cinencciSoundProcessor.updateProcessingContext(settings)
         return currentSampleRate
     }
 
-    @Synchronized
-    fun setAurisSoundEnabled(enabled: Boolean) {
-        aurisSoundEnabled = enabled
-        aurisSoundProcessor.setEnabled(enabled)
+    private fun syncScalarCache(settings: DspSettings) {
+        val sr = currentSampleRate
+        val rateChanged = (sr != cachedSampleRate)
+        if (rateChanged) {
+            cachedSampleRate = sr
+            cachedAntiClipRelCoeff = exp(-1.0 / (0.080 * sr))
+        }
+
+        val rg = settings.replayGain
+        if (cachedRgEnabled != rg.isEnabled || cachedRgDb != rg.preampGainDb) {
+            cachedRgEnabled = rg.isEnabled
+            cachedRgDb = rg.preampGainDb
+            cachedRgGain = if (rg.isEnabled) 10.0.pow(rg.preampGainDb.toDouble() / 20.0) else 1.0
+        }
+
+        val trimDb = settings.balance.balanceTrimDb
+        if (cachedTrimDb != trimDb) {
+            cachedTrimDb = trimDb
+            val trimD = trimDb.toDouble()
+            cachedLeftTrim = if (trimD < 0) 1.0 else 10.0.pow(-trimD / 20.0)
+            cachedRightTrim = if (trimD > 0) 1.0 else 10.0.pow(trimD / 20.0)
+        }
+
+        val cf = settings.crossfeed
+        if (cachedCfLevelDb != cf.crossfeedLevelDb) {
+            cachedCfLevelDb = cf.crossfeedLevelDb
+            cachedCfGain = 10.0.pow(cf.crossfeedLevelDb.toDouble() / 20.0)
+        }
+        val cfCut = cf.cutoffFreqHz.coerceIn(250, 2000)
+        if (rateChanged || cachedCfCutoff != cfCut) {
+            cachedCfCutoff = cfCut
+            cachedCfAlpha = exp(-2.0 * PI * cfCut / sr)
+        }
+
+        val sideDb = settings.spatial.midSideBalanceDb
+        if (cachedSideDb != sideDb) {
+            cachedSideDb = sideDb
+            cachedSideBalanceGain = 10.0.pow(sideDb.toDouble() / 20.0)
+        }
+
+        val dyn = settings.dynamics
+        val attMs = dyn.attackMs.coerceIn(1f, 150f)
+        if (rateChanged || cachedDynAttackMs != attMs) {
+            cachedDynAttackMs = attMs
+            cachedDynAttCoeff = exp(-1.0 / ((attMs / 1000.0) * sr))
+        }
+        val relMs = dyn.releaseMs.coerceIn(10f, 1000f)
+        if (rateChanged || cachedDynReleaseMs != relMs) {
+            cachedDynReleaseMs = relMs
+            cachedDynRelCoeff = exp(-1.0 / ((relMs / 1000.0) * sr))
+        }
+        if (cachedDynMakeupDb != dyn.makeupGainDb) {
+            cachedDynMakeupDb = dyn.makeupGainDb
+            cachedDynMakeup = 10.0.pow(dyn.makeupGainDb.toDouble() / 20.0)
+        }
+        if (cachedLimCeilingDb != dyn.limiterCeilingDb) {
+            cachedLimCeilingDb = dyn.limiterCeilingDb
+            cachedLimiterCeilingLin = 10.0.pow(dyn.limiterCeilingDb.toDouble() / 20.0)
+        }
+
+        val harm = settings.harmonic
+        if (cachedHarmDrive != harm.drive || cachedHarmBiasParam != harm.evenHarmonicBias || cachedHarmMixParam != harm.wetDryMix) {
+            cachedHarmDrive = harm.drive
+            cachedHarmBiasParam = harm.evenHarmonicBias
+            cachedHarmMixParam = harm.wetDryMix
+            val g = 1.0 + harm.drive.toDouble().coerceIn(0.0, 1.0) * 3.0
+            val bias = harm.evenHarmonicBias.toDouble().coerceIn(0.0, 1.0) * 0.35
+            val mix = harm.wetDryMix.toDouble().coerceIn(0.0, 1.0)
+            cachedHarmG = g
+            cachedHarmBias = bias
+            cachedHarmPeakNorm = tanh(g * (1.0 + bias)).coerceAtLeast(0.5)
+            cachedHarmMix = mix
+            cachedHarmDryMix = 1.0 - mix
+        }
     }
 
-    fun isAurisSoundEnabled(): Boolean = aurisSoundEnabled
+    @Synchronized
+    fun setCinencciSoundEnabled(enabled: Boolean) {
+        cinencciSoundEnabled = enabled
+        cinencciSoundProcessor.setEnabled(enabled)
+    }
 
-    fun isAurisSoundActiveOrRamping(): Boolean = aurisSoundProcessor.isActiveOrRamping()
+    fun isCinencciSoundEnabled(): Boolean = cinencciSoundEnabled
 
-    fun getAurisSoundPredictedBoostDb(): Float =
-        if (aurisSoundEnabled) aurisSoundProcessor.getPredictedBoostDb() else 0f
+    fun isCinencciSoundActiveOrRamping(): Boolean = cinencciSoundProcessor.isActiveOrRamping()
+
+    fun getCinencciSoundPredictedBoostDb(): Float =
+        if (cinencciSoundEnabled) cinencciSoundProcessor.getPredictedBoostDb() else 0f
 
     fun configureFirOnly(convolution: FirConvolutionConfig, sampleRate: Int = currentSampleRate) {
         if (convolution.isEnabled) {
@@ -502,8 +621,8 @@ class DspProcessor(context: Context? = null) {
         settings: DspSettings
     ) {
         if (length < 2) return
-        val aurisSoundActive = aurisSoundProcessor.isActiveOrRamping()
-        if (!settings.isMasterDspEnabled && !aurisSoundActive) {
+        val cinencciSoundActive = cinencciSoundProcessor.isActiveOrRamping()
+        if (!settings.isMasterDspEnabled && !cinencciSoundActive) {
             captureAnalysisFromShortBuffer(buffer, length)
             return
         }
@@ -511,32 +630,41 @@ class DspProcessor(context: Context? = null) {
         if (filters.size != settings.peqBands.size) {
             updateFilters(settings, currentSampleRate)
         }
+        syncScalarCache(settings)
 
         val use64 = settings.is64BitProcessingEnabled
-        val rgGain = if (settings.replayGain.isEnabled) {
-            10.0.pow(settings.replayGain.preampGainDb.toDouble() / 20.0)
-        } else 1.0
-
-        val trimDb = settings.balance.balanceTrimDb.toDouble()
-        val leftTrim = if (trimDb < 0) 1.0 else 10.0.pow(-trimDb / 20.0)
-        val rightTrim = if (trimDb > 0) 1.0 else 10.0.pow(trimDb / 20.0)
+        val rgGain = cachedRgGain
+        val leftTrim = cachedLeftTrim
+        val rightTrim = cachedRightTrim
+        val preGainL = rgGain * leftTrim
+        val preGainR = rgGain * rightTrim
 
         val cfEnabled = settings.crossfeed.isEnabled
-        val cfGain = 10.0.pow(settings.crossfeed.crossfeedLevelDb.toDouble() / 20.0)
-        val cfAlpha = exp(-2.0 * PI * settings.crossfeed.cutoffFreqHz.coerceIn(250, 2000) / currentSampleRate)
+        val cfGain = cachedCfGain
+        val cfAlpha = cachedCfAlpha
+        val cfOneMinusAlpha = 1.0 - cfAlpha
 
         val firEnabled = settings.convolution.isEnabled
         val dynEnabled = settings.dynamics.isEnabled || settings.dynamics.limiterEnabled
+        val dynActive = settings.dynamics.isEnabled
+        val limActive = settings.dynamics.limiterEnabled
+        val dynThresholdDb = settings.dynamics.thresholdDb
+        val dynRatio = settings.dynamics.ratio.coerceAtLeast(1.0f)
         val harmEnabled = settings.harmonic.isEnabled
         val spatial = settings.spatial
-        val spatialActive = spatial.isMonoFold || spatial.invertRightPolarity ||
+        val stereoWidthD = spatial.stereoWidth.toDouble()
+        val sideBalanceGain = cachedSideBalanceGain
+        val stereoSideScale = 0.5 * stereoWidthD * sideBalanceGain
+        val monoFold = spatial.isMonoFold
+        val invertRight = spatial.invertRightPolarity
+        val spatialActive = monoFold || invertRight ||
             abs(spatial.stereoWidth - 1.0f) > 0.01f || abs(spatial.midSideBalanceDb) > 0.01f
 
-        val sideBalanceGain = 10.0.pow(spatial.midSideBalanceDb.toDouble() / 20.0)
-        val dynAttCoeff = exp(-1.0 / ((settings.dynamics.attackMs.coerceIn(1f, 150f) / 1000.0) * currentSampleRate))
-        val dynRelCoeff = exp(-1.0 / ((settings.dynamics.releaseMs.coerceIn(10f, 1000f) / 1000.0) * currentSampleRate))
-        val dynMakeup = 10.0.pow(settings.dynamics.makeupGainDb.toDouble() / 20.0)
-        val limiterCeilingLin = 10.0.pow(settings.dynamics.limiterCeilingDb.toDouble() / 20.0)
+        val dynAttCoeff = cachedDynAttCoeff
+        val dynRelCoeff = cachedDynRelCoeff
+        val dynMakeup = cachedDynMakeup
+        val limiterCeilingLin = cachedLimiterCeilingLin
+        val preventClip = settings.replayGain.preventClipping
 
         var blockPeak = 0.0
         var blockInputPeak = 0.0
@@ -545,9 +673,11 @@ class DspProcessor(context: Context? = null) {
         var blockClips = 0
 
         val safActive = settings.isMasterDspEnabled && settings.spatial.safEnabled && nativeSpatialEngine.isAvailable
-        val peqActive = settings.isPeqEnabled && filters.isNotEmpty()
+        val activeFilters = activeFilterArray
+        val activeFilterCount = activeFilters.size
+        val peqActive = settings.isPeqEnabled && activeFilterCount > 0
         val pairs = length / 2
-        if (safActive || (settings.isMasterDspEnabled && firEnabled) || aurisSoundActive) {
+        if (safActive || (settings.isMasterDspEnabled && firEnabled) || cinencciSoundActive) {
             val neededFloats = pairs * 2
             if (pcm16FloatScratch.size < neededFloats) {
                 pcm16FloatScratch = FloatArray(neededFloats)
@@ -562,25 +692,29 @@ class DspProcessor(context: Context? = null) {
             return
         }
 
-        val antiClipRelCoeff = exp(-1.0 / (0.080 * currentSampleRate))
+        val antiClipRelCoeff = cachedAntiClipRelCoeff
 
         for (i in 0 until pairs) {
-            val idxL = i * 2
-            val idxR = i * 2 + 1
+            val idxL = i shl 1
+            val idxR = idxL + 1
 
-            var sL = (buffer[idxL] / 32768.0) * rgGain * leftTrim
-            var sR = (buffer[idxR] / 32768.0) * rgGain * rightTrim
+            var sL = (buffer[idxL] / 32768.0) * preGainL
+            var sR = (buffer[idxR] / 32768.0) * preGainR
 
             if (peqActive) {
                 if (use64) {
-                    for (f in filters) {
+                    var fi = 0
+                    while (fi < activeFilterCount) {
+                        val f = activeFilters[fi++]
                         sL = f.processLeft64(sL)
                         sR = f.processRight64(sR)
                     }
                 } else {
                     var fL = sL.toFloat()
                     var fR = sR.toFloat()
-                    for (f in filters) {
+                    var fi = 0
+                    while (fi < activeFilterCount) {
+                        val f = activeFilters[fi++]
                         fL = f.processLeft32(fL)
                         fR = f.processRight32(fR)
                     }
@@ -591,22 +725,22 @@ class DspProcessor(context: Context? = null) {
 
             if (spatialActive) {
                 val mid = 0.5 * (sL + sR)
-                val side = 0.5 * (sL - sR) * spatial.stereoWidth.toDouble() * sideBalanceGain
-                if (spatial.isMonoFold) {
+                if (monoFold) {
                     sL = mid
                     sR = mid
                 } else {
+                    val side = (sL - sR) * stereoSideScale
                     sL = mid + side
                     sR = mid - side
                 }
-                if (spatial.invertRightPolarity) {
+                if (invertRight) {
                     sR = -sR
                 }
             }
 
             if (cfEnabled) {
-                val newHistL = cfHistL * cfAlpha + sL * (1.0 - cfAlpha)
-                val newHistR = cfHistR * cfAlpha + sR * (1.0 - cfAlpha)
+                val newHistL = cfHistL * cfAlpha + sL * cfOneMinusAlpha
+                val newHistR = cfHistR * cfAlpha + sR * cfOneMinusAlpha
                 sL = sL * 0.85 + newHistR * cfGain
                 sR = sR * 0.85 + newHistL * cfGain
                 cfHistL = newHistL
@@ -614,9 +748,9 @@ class DspProcessor(context: Context? = null) {
             }
 
             if (harmEnabled) {
-                val h = applyHarmonicPair(sL, sR, settings.harmonic)
-                sL = h.first
-                sR = h.second
+                applyHarmonicInPlace(sL, sR)
+                sL = harmOutL
+                sR = harmOutR
             }
 
             if (dynEnabled) {
@@ -628,11 +762,11 @@ class DspProcessor(context: Context? = null) {
                     dynRelCoeff * dynEnvLinear + (1.0 - dynRelCoeff) * level
                 }
                 var dynGain = 1.0
-                if (settings.dynamics.isEnabled && dynEnvLinear > 1e-6) {
+                if (dynActive && dynEnvLinear > 1e-6) {
                     val envDb = 20.0 * log10(dynEnvLinear)
-                    val overDb = envDb - settings.dynamics.thresholdDb
+                    val overDb = envDb - dynThresholdDb
                     if (overDb > 0.0) {
-                        val compressedOver = overDb / settings.dynamics.ratio.coerceAtLeast(1.0f)
+                        val compressedOver = overDb / dynRatio
                         val grDb = (overDb - compressedOver)
                         if (grDb > maxGrDb) maxGrDb = grDb
                         dynGain = 10.0.pow(-grDb / 20.0)
@@ -641,7 +775,7 @@ class DspProcessor(context: Context? = null) {
                 }
                 sL *= dynGain
                 sR *= dynGain
-                if (settings.dynamics.limiterEnabled) {
+                if (limActive) {
                     val outAbs = maxOf(abs(sL), abs(sR))
                     if (outAbs > limiterCeilingLin && outAbs > 1e-9) {
                         val limScale = limiterCeilingLin / outAbs
@@ -658,14 +792,12 @@ class DspProcessor(context: Context? = null) {
             if (sampleMax > blockPeak) blockPeak = sampleMax
             if (sampleMax > 1.0) blockClips++
 
-            val limitedPair = if (settings.replayGain.preventClipping) {
-                applySmoothAntiClipping(safeL, safeR, antiClipRelCoeff)
-            } else {
-                safeL to safeR
-            }
+            val clipGain = if (preventClip) {
+                computeSmoothAntiClipGain(sampleMax, antiClipRelCoeff)
+            } else 1.0
 
-            val outL = limitedPair.first.coerceIn(-1.0, 1.0).toFloat()
-            val outR = limitedPair.second.coerceIn(-1.0, 1.0).toFloat()
+            val outL = (safeL * clipGain).coerceIn(-1.0, 1.0).toFloat()
+            val outR = (safeR * clipGain).coerceIn(-1.0, 1.0).toFloat()
             pushAnalysisSample(outL, outR)
 
             buffer[idxL] = (outL * 32767f).toInt().coerceIn(-32768, 32767).toShort()
@@ -682,44 +814,47 @@ class DspProcessor(context: Context? = null) {
         settings: DspSettings
     ) {
         if (length < 2) return
-        val aurisSoundActive = aurisSoundProcessor.isActiveOrRamping()
-        if (!settings.isMasterDspEnabled && !aurisSoundActive) {
+        val cinencciSoundActive = cinencciSoundProcessor.isActiveOrRamping()
+        if (!settings.isMasterDspEnabled && !cinencciSoundActive) {
             captureAnalysisFromFloatBuffer(buffer, length)
             return
         }
 
-        if (!settings.isMasterDspEnabled && aurisSoundActive) {
+        syncScalarCache(settings)
+
+        if (!settings.isMasterDspEnabled && cinencciSoundActive) {
             val pairsOnly = length / 2
-            if (aurisStageL.size < pairsOnly) {
-                aurisStageL = DoubleArray(pairsOnly)
-                aurisStageR = DoubleArray(pairsOnly)
+            if (cinencciStageL.size < pairsOnly) {
+                cinencciStageL = DoubleArray(pairsOnly)
+                cinencciStageR = DoubleArray(pairsOnly)
             }
-            val rgGainOnly = if (settings.replayGain.isEnabled) {
-                10.0.pow(settings.replayGain.preampGainDb.toDouble() / 20.0)
-            } else 1.0
+            val rgGainOnly = cachedRgGain
             for (i in 0 until pairsOnly) {
-                aurisStageL[i] = buffer[i * 2].toDouble() * rgGainOnly
-                aurisStageR[i] = buffer[i * 2 + 1].toDouble() * rgGainOnly
+                val idx = i shl 1
+                cinencciStageL[i] = buffer[idx].toDouble() * rgGainOnly
+                cinencciStageR[i] = buffer[idx + 1].toDouble() * rgGainOnly
             }
-            aurisSoundProcessor.processStereoInPlace(aurisStageL, aurisStageR, pairsOnly)
-            val antiClipRel = exp(-1.0 / (0.080 * currentSampleRate))
+            cinencciSoundProcessor.processStereoInPlace(cinencciStageL, cinencciStageR, pairsOnly)
+            val antiClipRel = cachedAntiClipRelCoeff
+            val preventClip = settings.replayGain.preventClipping
             var blockPeak = 0.0
             var blockClips = 0
             for (i in 0 until pairsOnly) {
-                val safeL = if (aurisStageL[i].isFinite()) aurisStageL[i] else 0.0
-                val safeR = if (aurisStageR[i].isFinite()) aurisStageR[i] else 0.0
+                val rawL = cinencciStageL[i]
+                val rawR = cinencciStageR[i]
+                val safeL = if (rawL.isFinite()) rawL else 0.0
+                val safeR = if (rawR.isFinite()) rawR else 0.0
                 val sMax = maxOf(abs(safeL), abs(safeR))
                 if (sMax > blockPeak) blockPeak = sMax
                 if (sMax > 1.0) blockClips++
-                val outPair = if (settings.replayGain.preventClipping) {
-                    applySmoothAntiClipping(safeL, safeR, antiClipRel)
-                } else {
-                    safeL to safeR
-                }
-                val outL = outPair.first.coerceIn(-1.0, 1.0).toFloat()
-                val outR = outPair.second.coerceIn(-1.0, 1.0).toFloat()
-                buffer[i * 2] = outL
-                buffer[i * 2 + 1] = outR
+                val clipGain = if (preventClip) {
+                    computeSmoothAntiClipGain(sMax, antiClipRel)
+                } else 1.0
+                val outL = (safeL * clipGain).coerceIn(-1.0, 1.0).toFloat()
+                val outR = (safeR * clipGain).coerceIn(-1.0, 1.0).toFloat()
+                val idx = i shl 1
+                buffer[idx] = outL
+                buffer[idx + 1] = outR
                 pushAnalysisSample(outL, outR)
             }
             emitTelemetries(settings, blockPeak, blockPeak, 0.0, false, blockClips)
@@ -731,30 +866,38 @@ class DspProcessor(context: Context? = null) {
         }
 
         val use64 = settings.is64BitProcessingEnabled
-        val rgGain = if (settings.replayGain.isEnabled) {
-            10.0.pow(settings.replayGain.preampGainDb.toDouble() / 20.0)
-        } else 1.0
-
-        val trimDb = settings.balance.balanceTrimDb.toDouble()
-        val leftTrim = if (trimDb < 0) 1.0 else 10.0.pow(-trimDb / 20.0)
-        val rightTrim = if (trimDb > 0) 1.0 else 10.0.pow(trimDb / 20.0)
+        val rgGain = cachedRgGain
+        val leftTrim = cachedLeftTrim
+        val rightTrim = cachedRightTrim
+        val preGainL = rgGain * leftTrim
+        val preGainR = rgGain * rightTrim
 
         val cfEnabled = settings.crossfeed.isEnabled
-        val cfGain = 10.0.pow(settings.crossfeed.crossfeedLevelDb.toDouble() / 20.0)
-        val cfAlpha = exp(-2.0 * PI * settings.crossfeed.cutoffFreqHz.coerceIn(250, 2000) / currentSampleRate)
+        val cfGain = cachedCfGain
+        val cfAlpha = cachedCfAlpha
+        val cfOneMinusAlpha = 1.0 - cfAlpha
 
         val firEnabled = settings.convolution.isEnabled
         val dynEnabled = settings.dynamics.isEnabled || settings.dynamics.limiterEnabled
+        val dynActive = settings.dynamics.isEnabled
+        val limActive = settings.dynamics.limiterEnabled
+        val dynThresholdDb = settings.dynamics.thresholdDb
+        val dynRatio = settings.dynamics.ratio.coerceAtLeast(1.0f)
         val harmEnabled = settings.harmonic.isEnabled
         val spatial = settings.spatial
-        val spatialActive = spatial.isMonoFold || spatial.invertRightPolarity ||
+        val stereoWidthD = spatial.stereoWidth.toDouble()
+        val sideBalanceGain = cachedSideBalanceGain
+        val stereoSideScale = 0.5 * stereoWidthD * sideBalanceGain
+        val monoFold = spatial.isMonoFold
+        val invertRight = spatial.invertRightPolarity
+        val spatialActive = monoFold || invertRight ||
             abs(spatial.stereoWidth - 1.0f) > 0.01f || abs(spatial.midSideBalanceDb) > 0.01f
 
-        val sideBalanceGain = 10.0.pow(spatial.midSideBalanceDb.toDouble() / 20.0)
-        val dynAttCoeff = exp(-1.0 / ((settings.dynamics.attackMs.coerceIn(1f, 150f) / 1000.0) * currentSampleRate))
-        val dynRelCoeff = exp(-1.0 / ((settings.dynamics.releaseMs.coerceIn(10f, 1000f) / 1000.0) * currentSampleRate))
-        val dynMakeup = 10.0.pow(settings.dynamics.makeupGainDb.toDouble() / 20.0)
-        val limiterCeilingLin = 10.0.pow(settings.dynamics.limiterCeilingDb.toDouble() / 20.0)
+        val dynAttCoeff = cachedDynAttCoeff
+        val dynRelCoeff = cachedDynRelCoeff
+        val dynMakeup = cachedDynMakeup
+        val limiterCeilingLin = cachedLimiterCeilingLin
+        val preventClip = settings.replayGain.preventClipping
 
         var blockPeak = 0.0
         var blockInputPeak = 0.0
@@ -762,7 +905,9 @@ class DspProcessor(context: Context? = null) {
         var limitedAny = false
         var blockClips = 0
 
-        val peqActive = settings.isPeqEnabled && filters.isNotEmpty()
+        val activeFilters = activeFilterArray
+        val activeFilterCount = activeFilters.size
+        val peqActive = settings.isPeqEnabled && activeFilterCount > 0
         val pairs = length / 2
 
         if (firEnabled && pairs > 0) {
@@ -771,22 +916,26 @@ class DspProcessor(context: Context? = null) {
                 firStageR = DoubleArray(pairs)
             }
             for (i in 0 until pairs) {
-                val idxL = i * 2
-                val idxR = i * 2 + 1
+                val idxL = i shl 1
+                val idxR = idxL + 1
 
-                var sL = buffer[idxL].toDouble() * rgGain * leftTrim
-                var sR = buffer[idxR].toDouble() * rgGain * rightTrim
+                var sL = buffer[idxL].toDouble() * preGainL
+                var sR = buffer[idxR].toDouble() * preGainR
 
                 if (peqActive) {
                     if (use64) {
-                        for (f in filters) {
+                        var fi = 0
+                        while (fi < activeFilterCount) {
+                            val f = activeFilters[fi++]
                             sL = f.processLeft64(sL)
                             sR = f.processRight64(sR)
                         }
                     } else {
                         var fL = sL.toFloat()
                         var fR = sR.toFloat()
-                        for (f in filters) {
+                        var fi = 0
+                        while (fi < activeFilterCount) {
+                            val f = activeFilters[fi++]
                             fL = f.processLeft32(fL)
                             fR = f.processRight32(fR)
                         }
@@ -808,11 +957,11 @@ class DspProcessor(context: Context? = null) {
             )
         }
 
-        val antiClipRelCoeff = exp(-1.0 / (0.080 * currentSampleRate))
+        val antiClipRelCoeff = cachedAntiClipRelCoeff
 
         for (i in 0 until pairs) {
-            val idxL = i * 2
-            val idxR = i * 2 + 1
+            val idxL = i shl 1
+            val idxR = idxL + 1
 
             var sL: Double
             var sR: Double
@@ -820,19 +969,23 @@ class DspProcessor(context: Context? = null) {
                 sL = firStageL[i]
                 sR = firStageR[i]
             } else {
-                sL = buffer[idxL].toDouble() * rgGain * leftTrim
-                sR = buffer[idxR].toDouble() * rgGain * rightTrim
+                sL = buffer[idxL].toDouble() * preGainL
+                sR = buffer[idxR].toDouble() * preGainR
 
                 if (peqActive) {
                     if (use64) {
-                        for (f in filters) {
+                        var fi = 0
+                        while (fi < activeFilterCount) {
+                            val f = activeFilters[fi++]
                             sL = f.processLeft64(sL)
                             sR = f.processRight64(sR)
                         }
                     } else {
                         var fL = sL.toFloat()
                         var fR = sR.toFloat()
-                        for (f in filters) {
+                        var fi = 0
+                        while (fi < activeFilterCount) {
+                            val f = activeFilters[fi++]
                             fL = f.processLeft32(fL)
                             fR = f.processRight32(fR)
                         }
@@ -844,22 +997,22 @@ class DspProcessor(context: Context? = null) {
 
             if (spatialActive) {
                 val mid = 0.5 * (sL + sR)
-                val side = 0.5 * (sL - sR) * spatial.stereoWidth.toDouble() * sideBalanceGain
-                if (spatial.isMonoFold) {
+                if (monoFold) {
                     sL = mid
                     sR = mid
                 } else {
+                    val side = (sL - sR) * stereoSideScale
                     sL = mid + side
                     sR = mid - side
                 }
-                if (spatial.invertRightPolarity) {
+                if (invertRight) {
                     sR = -sR
                 }
             }
 
             if (cfEnabled) {
-                val newHistL = cfHistL * cfAlpha + sL * (1.0 - cfAlpha)
-                val newHistR = cfHistR * cfAlpha + sR * (1.0 - cfAlpha)
+                val newHistL = cfHistL * cfAlpha + sL * cfOneMinusAlpha
+                val newHistR = cfHistR * cfAlpha + sR * cfOneMinusAlpha
                 sL = sL * 0.85 + newHistR * cfGain
                 sR = sR * 0.85 + newHistL * cfGain
                 cfHistL = newHistL
@@ -867,9 +1020,9 @@ class DspProcessor(context: Context? = null) {
             }
 
             if (harmEnabled) {
-                val h = applyHarmonicPair(sL, sR, settings.harmonic)
-                sL = h.first
-                sR = h.second
+                applyHarmonicInPlace(sL, sR)
+                sL = harmOutL
+                sR = harmOutR
             }
 
             if (dynEnabled) {
@@ -881,11 +1034,11 @@ class DspProcessor(context: Context? = null) {
                     dynRelCoeff * dynEnvLinear + (1.0 - dynRelCoeff) * level
                 }
                 var dynGain = 1.0
-                if (settings.dynamics.isEnabled && dynEnvLinear > 1e-6) {
+                if (dynActive && dynEnvLinear > 1e-6) {
                     val envDb = 20.0 * log10(dynEnvLinear)
-                    val overDb = envDb - settings.dynamics.thresholdDb
+                    val overDb = envDb - dynThresholdDb
                     if (overDb > 0.0) {
-                        val compressedOver = overDb / settings.dynamics.ratio.coerceAtLeast(1.0f)
+                        val compressedOver = overDb / dynRatio
                         val grDb = (overDb - compressedOver)
                         if (grDb > maxGrDb) maxGrDb = grDb
                         dynGain = 10.0.pow(-grDb / 20.0)
@@ -894,7 +1047,7 @@ class DspProcessor(context: Context? = null) {
                 }
                 sL *= dynGain
                 sR *= dynGain
-                if (settings.dynamics.limiterEnabled) {
+                if (limActive) {
                     val outAbs = maxOf(abs(sL), abs(sR))
                     if (outAbs > limiterCeilingLin && outAbs > 1e-9) {
                         val limScale = limiterCeilingLin / outAbs
@@ -911,16 +1064,12 @@ class DspProcessor(context: Context? = null) {
             if (sampleMax > blockPeak) blockPeak = sampleMax
             if (sampleMax > 1.0) blockClips++
 
-            val limitedPair = if (settings.replayGain.preventClipping) {
-                applySmoothAntiClipping(safeL, safeR, antiClipRelCoeff)
-            } else {
-                safeL to safeR
-            }
+            val clipGain = if (preventClip) {
+                computeSmoothAntiClipGain(sampleMax, antiClipRelCoeff)
+            } else 1.0
 
-            val outL = limitedPair.first.coerceIn(-1.0, 1.0).toFloat()
-            val outR = limitedPair.second.coerceIn(-1.0, 1.0).toFloat()
-            buffer[idxL] = outL
-            buffer[idxR] = outR
+            buffer[idxL] = (safeL * clipGain).coerceIn(-1.0, 1.0).toFloat()
+            buffer[idxR] = (safeR * clipGain).coerceIn(-1.0, 1.0).toFloat()
         }
 
         if (spatial.safEnabled && nativeSpatialEngine.isAvailable && pairs > 0) {
@@ -939,8 +1088,8 @@ class DspProcessor(context: Context? = null) {
                 var safPeak = 0.0
                 var safClips = 0
                 for (p in 0 until outPairs) {
-                    val kL = p * 2
-                    val kR = p * 2 + 1
+                    val kL = p shl 1
+                    val kR = kL + 1
                     val rawL = spatialOutScratch[kL].toDouble()
                     val rawR = spatialOutScratch[kR].toDouble()
                     val vL = if (rawL.isFinite()) rawL else 0.0
@@ -948,62 +1097,72 @@ class DspProcessor(context: Context? = null) {
                     val a = maxOf(abs(vL), abs(vR))
                     if (a > safPeak) safPeak = a
                     if (a > 1.0) safClips++
-                    if (settings.replayGain.preventClipping) {
-                        val safePair = applySafAntiClipping(vL, vR, antiClipRelCoeff)
-                        buffer[kL] = safePair.first.coerceIn(-1.0, 1.0).toFloat()
-                        buffer[kR] = safePair.second.coerceIn(-1.0, 1.0).toFloat()
-                    } else {
-                        buffer[kL] = vL.coerceIn(-1.0, 1.0).toFloat()
-                        buffer[kR] = vR.coerceIn(-1.0, 1.0).toFloat()
-                    }
+                    val safGain = if (preventClip) computeSafAntiClipGain(a, antiClipRelCoeff) else 1.0
+                    buffer[kL] = (vL * safGain).coerceIn(-1.0, 1.0).toFloat()
+                    buffer[kR] = (vR * safGain).coerceIn(-1.0, 1.0).toFloat()
                 }
                 if (safPeak > blockPeak) blockPeak = safPeak
                 if (safClips > blockClips) blockClips = safClips
             }
         }
 
-        if (aurisSoundActive && pairs > 0) {
-            if (aurisStageL.size < pairs) {
-                aurisStageL = DoubleArray(pairs)
-                aurisStageR = DoubleArray(pairs)
+        if (cinencciSoundActive && pairs > 0) {
+            if (cinencciStageL.size < pairs) {
+                cinencciStageL = DoubleArray(pairs)
+                cinencciStageR = DoubleArray(pairs)
             }
             for (i in 0 until pairs) {
-                aurisStageL[i] = buffer[i * 2].toDouble()
-                aurisStageR[i] = buffer[i * 2 + 1].toDouble()
+                val idx = i shl 1
+                cinencciStageL[i] = buffer[idx].toDouble()
+                cinencciStageR[i] = buffer[idx + 1].toDouble()
             }
-            aurisSoundProcessor.processStereoInPlace(aurisStageL, aurisStageR, pairs)
+            cinencciSoundProcessor.processStereoInPlace(cinencciStageL, cinencciStageR, pairs)
             for (i in 0 until pairs) {
-                val safeL = if (aurisStageL[i].isFinite()) aurisStageL[i] else 0.0
-                val safeR = if (aurisStageR[i].isFinite()) aurisStageR[i] else 0.0
+                val rawL = cinencciStageL[i]
+                val rawR = cinencciStageR[i]
+                val safeL = if (rawL.isFinite()) rawL else 0.0
+                val safeR = if (rawR.isFinite()) rawR else 0.0
                 val sMax = maxOf(abs(safeL), abs(safeR))
                 if (sMax > blockPeak) blockPeak = sMax
                 if (sMax > 1.0) blockClips++
-                val limitedPair = if (settings.replayGain.preventClipping) {
-                    applySmoothAntiClipping(safeL, safeR, antiClipRelCoeff)
-                } else {
-                    safeL to safeR
-                }
-                buffer[i * 2] = limitedPair.first.coerceIn(-1.0, 1.0).toFloat()
-                buffer[i * 2 + 1] = limitedPair.second.coerceIn(-1.0, 1.0).toFloat()
+                val clipGain = if (preventClip) {
+                    computeSmoothAntiClipGain(sMax, antiClipRelCoeff)
+                } else 1.0
+                val idx = i shl 1
+                buffer[idx] = (safeL * clipGain).coerceIn(-1.0, 1.0).toFloat()
+                buffer[idx + 1] = (safeR * clipGain).coerceIn(-1.0, 1.0).toFloat()
             }
         }
 
         for (i in 0 until pairs) {
-            pushAnalysisSample(buffer[i * 2], buffer[i * 2 + 1])
+            val idx = i shl 1
+            pushAnalysisSample(buffer[idx], buffer[idx + 1])
         }
 
         emitTelemetries(settings, blockPeak, blockInputPeak, maxGrDb, limitedAny, blockClips)
     }
 
-    private fun applyHarmonicPair(sL: Double, sR: Double, config: HarmonicConfig): Pair<Double, Double> {
-        val shapedL = evaluateHarmonicTransfer(sL.toFloat(), config).toDouble()
-        val shapedR = evaluateHarmonicTransfer(sR.toFloat(), config).toDouble()
+    private fun applyHarmonicInPlace(sL: Double, sR: Double) {
+        val xL = sL.coerceIn(-1.0, 1.0)
+        val xR = sR.coerceIn(-1.0, 1.0)
+        val g = cachedHarmG
+        val bias = cachedHarmBias
+        val peakNorm = cachedHarmPeakNorm
+        val mix = cachedHarmMix
+        val dry = cachedHarmDryMix
+
+        val rawL = (tanh(g * xL + bias * g * xL * xL) / peakNorm).coerceIn(-1.0, 1.0)
+        val rawR = (tanh(g * xR + bias * g * xR * xR) / peakNorm).coerceIn(-1.0, 1.0)
+        val shapedL = xL * dry + rawL * mix
+        val shapedR = xR * dry + rawR * mix
+
         // 10Hz DC-blocking filter on asymmetric even-harmonic output
         val dcL = shapedL - harmDcX1L + 0.9985 * harmDcY1L
         harmDcX1L = shapedL; harmDcY1L = dcL
         val dcR = shapedR - harmDcX1R + 0.9985 * harmDcY1R
         harmDcX1R = shapedR; harmDcY1R = dcR
-        return dcL to dcR
+        harmOutL = dcL
+        harmOutR = dcR
     }
 
     private fun captureAnalysisFromShortBuffer(buffer: ShortArray, length: Int) {
@@ -1057,7 +1216,7 @@ class DspProcessor(context: Context? = null) {
     private fun pushAnalysisSample(l: Float, r: Float) {
         analysisL[analysisWriteIdx] = l
         analysisR[analysisWriteIdx] = r
-        analysisWriteIdx = (analysisWriteIdx + 1) % fftWindowSize
+        analysisWriteIdx = (analysisWriteIdx + 1) and fftWindowMask
         if (analysisFilled < fftWindowSize) analysisFilled++
     }
 
@@ -1082,7 +1241,7 @@ class DspProcessor(context: Context? = null) {
                 settings = settings,
                 sampleRate = currentSampleRate,
                 firSummary = firSummary,
-                extraAurisSoundBoostDb = getAurisSoundPredictedBoostDb()
+                extraCinencciSoundBoostDb = getCinencciSoundPredictedBoostDb()
             )
             val liveRec = if (blockPeak > 1.0) {
                 val excessDb = (20.0 * log10(blockPeak)).toFloat()
@@ -1208,26 +1367,22 @@ class DspProcessor(context: Context? = null) {
         )
     }
 
-    private fun applySmoothAntiClipping(sL: Double, sR: Double, releaseCoeff: Double): Pair<Double, Double> {
-        val peak = maxOf(abs(sL), abs(sR))
+    private fun computeSmoothAntiClipGain(peak: Double, releaseCoeff: Double): Double {
         antiClipPeakEnv = if (peak > antiClipPeakEnv) {
             peak
         } else {
             maxOf(ANTI_CLIP_CEILING, antiClipPeakEnv * releaseCoeff)
         }
-        val gain = if (antiClipPeakEnv > ANTI_CLIP_CEILING) ANTI_CLIP_CEILING / antiClipPeakEnv else 1.0
-        return (sL * gain) to (sR * gain)
+        return if (antiClipPeakEnv > ANTI_CLIP_CEILING) ANTI_CLIP_CEILING / antiClipPeakEnv else 1.0
     }
 
-    private fun applySafAntiClipping(sL: Double, sR: Double, releaseCoeff: Double): Pair<Double, Double> {
-        val peak = maxOf(abs(sL), abs(sR))
+    private fun computeSafAntiClipGain(peak: Double, releaseCoeff: Double): Double {
         safClipPeakEnv = if (peak > safClipPeakEnv) {
             peak
         } else {
             maxOf(ANTI_CLIP_CEILING, safClipPeakEnv * releaseCoeff)
         }
-        val gain = if (safClipPeakEnv > ANTI_CLIP_CEILING) ANTI_CLIP_CEILING / safClipPeakEnv else 1.0
-        return (sL * gain) to (sR * gain)
+        return if (safClipPeakEnv > ANTI_CLIP_CEILING) ANTI_CLIP_CEILING / safClipPeakEnv else 1.0
     }
 
     /**
@@ -1245,10 +1400,12 @@ class DspProcessor(context: Context? = null) {
         val relCoeff = exp(-1.0 / (0.080 * sr))
         val pairs = length / 2
         for (i in 0 until pairs) {
-            val idxL = i * 2
+            val idxL = i shl 1
             val idxR = idxL + 1
-            val sL = buffer[idxL].toDouble().let { if (it.isFinite()) it else 0.0 }
-            val sR = buffer[idxR].toDouble().let { if (it.isFinite()) it else 0.0 }
+            val rawL = buffer[idxL].toDouble()
+            val rawR = buffer[idxR].toDouble()
+            val sL = if (rawL.isFinite()) rawL else 0.0
+            val sR = if (rawR.isFinite()) rawR else 0.0
             val peak = maxOf(abs(sL), abs(sR))
             loopClipPeakEnv = if (peak > loopClipPeakEnv) {
                 peak
@@ -1289,7 +1446,7 @@ class DspProcessor(context: Context? = null) {
         filters.forEach { it.reset() }
         firEngine.reset()
         nativeSpatialEngine.resetState()
-        aurisSoundProcessor.resetState()
+        cinencciSoundProcessor.resetState()
         cfHistL = 0.0; cfHistR = 0.0
         dynEnvLinear = 0.0
         antiClipPeakEnv = ANTI_CLIP_CEILING
@@ -1305,6 +1462,7 @@ class DspProcessor(context: Context? = null) {
     fun release() {
         firEngine.release()
         nativeSpatialEngine.release()
+        cinencciSoundProcessor.release()
     }
 
     @Synchronized
@@ -1435,10 +1593,10 @@ class DspProcessor(context: Context? = null) {
             settings: DspSettings,
             sampleRate: Int = 48000,
             firSummary: FirImpulseSummary? = null,
-            extraAurisSoundBoostDb: Float = 0f
+            extraCinencciSoundBoostDb: Float = 0f
         ): Pair<Float, Float> {
-            val aurisBoost = extraAurisSoundBoostDb.coerceAtLeast(0f)
-            if (!settings.isMasterDspEnabled && aurisBoost <= 0.01f) return 0f to 0f
+            val cinencciBoost = extraCinencciSoundBoostDb.coerceAtLeast(0f)
+            if (!settings.isMasterDspEnabled && cinencciBoost <= 0.01f) return 0f to 0f
             var maxCombinedDb = 0f
             if (settings.isMasterDspEnabled && (settings.isPeqEnabled || settings.convolution.isEnabled)) {
                 val samples = 64
@@ -1457,7 +1615,7 @@ class DspProcessor(context: Context? = null) {
             val currentPreamp = if (settings.replayGain.isEnabled) settings.replayGain.preampGainDb else 0f
             val cfExtraDb = if (settings.isMasterDspEnabled && settings.crossfeed.isEnabled) 0.5f else 0f
             val dynMakeup = if (settings.isMasterDspEnabled && settings.dynamics.isEnabled && !settings.dynamics.limiterEnabled) settings.dynamics.makeupGainDb else 0f
-            val totalPeakBoost = maxCombinedDb + cfExtraDb + dynMakeup + aurisBoost
+            val totalPeakBoost = maxCombinedDb + cfExtraDb + dynMakeup + cinencciBoost
             val maxNetBoostDb = totalPeakBoost + currentPreamp
             val targetPreamp = -totalPeakBoost
             val roundedRec = if (targetPreamp < 0f) {
@@ -1470,7 +1628,7 @@ class DspProcessor(context: Context? = null) {
 
         /**
          * Resolves the deterministic per-track Auto Preamp Gain (dB) based on:
-         * 1) Active PEQ + FIR convolution + Auris Sound headroom prediction across 20 Hz - 22.5 kHz, and
+         * 1) Active PEQ + FIR convolution + Cinencci Sound headroom prediction across 20 Hz - 22.5 kHz, and
          * 2) Embedded track ReplayGain metadata (`REPLAYGAIN_TRACK_GAIN` / `REPLAYGAIN_TRACK_PEAK`) when available.
          * Resets cleanly to 0.0 dB when no clipping boost is detected/predicted and no ReplayGain offset applies.
          */
@@ -1480,11 +1638,11 @@ class DspProcessor(context: Context? = null) {
             firSummary: FirImpulseSummary? = null,
             trackReplayGainDb: Float? = null,
             trackReplayGainPeak: Float? = null,
-            extraAurisSoundBoostDb: Float = 0f
+            extraCinencciSoundBoostDb: Float = 0f
         ): Float {
-            val aurisBoost = extraAurisSoundBoostDb.coerceAtLeast(0f)
-            val dspHeadroomRec = if (settings.isMasterDspEnabled || aurisBoost > 0.01f) {
-                computePresetClipHeadroom(settings, sampleRate, firSummary, aurisBoost).second
+            val cinencciBoost = extraCinencciSoundBoostDb.coerceAtLeast(0f)
+            val dspHeadroomRec = if (settings.isMasterDspEnabled || cinencciBoost > 0.01f) {
+                computePresetClipHeadroom(settings, sampleRate, firSummary, cinencciBoost).second
             } else {
                 0.0f
             }

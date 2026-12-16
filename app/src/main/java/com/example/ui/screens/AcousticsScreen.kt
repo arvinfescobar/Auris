@@ -96,8 +96,8 @@ import com.example.ui.components.dsp.PresetTechnicalDocsDialog
 import com.example.ui.components.dsp.SpatialInspector
 import com.example.ui.components.dsp.SpatialSoundfieldCanvas
 import com.example.ui.components.dsp.SpectralObservatoryPanel
-import com.example.ui.components.aurisGlassPanel
-import com.example.ui.theme.AurisColors
+import com.example.ui.components.cinencciGlassPanel
+import com.example.ui.theme.CinencciColors
 import com.example.ui.theme.PlusJakartaSans
 import kotlin.math.abs
 import kotlin.math.log10
@@ -159,7 +159,7 @@ fun AcousticsScreen(
     onRerunFirBenchmark: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
-    val palette = AurisColors
+    val palette = CinencciColors
     var selectedSection by remember { mutableIntStateOf(0) } // 0 = Studio DSP, 1 = Stem Isolation
     var activeStage by remember { mutableStateOf(DspProcessorStage.PARAMETRIC_EQ) }
     var selectedBandIndex by remember { mutableIntStateOf(0) }
@@ -281,7 +281,7 @@ fun AcousticsScreen(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .aurisGlassPanel(
+                .cinencciGlassPanel(
                     shape = RoundedCornerShape(14.dp),
                     tintColor = palette.secondarySurface,
                     tintAlpha = if (palette.isDark) 0.64f else 0.72f
@@ -297,7 +297,7 @@ fun AcousticsScreen(
                         .heightIn(min = 38.dp)
                         .let { base ->
                             if (active) {
-                                base.aurisGlassPanel(
+                                base.cinencciGlassPanel(
                                     shape = RoundedCornerShape(10.dp),
                                     tintColor = palette.electricCyan,
                                     tintAlpha = 0.92f,
@@ -337,7 +337,7 @@ fun AcousticsScreen(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .aurisGlassPanel(shape = RoundedCornerShape(16.dp))
+                .cinencciGlassPanel(shape = RoundedCornerShape(16.dp))
                 .padding(12.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
@@ -354,7 +354,7 @@ fun AcousticsScreen(
                     Box(
                         modifier = Modifier
                             .size(34.dp)
-                            .aurisGlassPanel(
+                            .cinencciGlassPanel(
                                 shape = RoundedCornerShape(10.dp),
                                 tintColor = palette.secondarySurface,
                                 tintAlpha = if (palette.isDark) 0.62f else 0.72f
@@ -408,7 +408,7 @@ fun AcousticsScreen(
                     modifier = Modifier
                         .weight(1f)
                         .heightIn(min = 44.dp)
-                        .aurisGlassPanel(
+                        .cinencciGlassPanel(
                             shape = RoundedCornerShape(12.dp),
                             tintColor = palette.secondarySurface,
                             tintAlpha = if (palette.isDark) 0.62f else 0.72f
@@ -436,7 +436,7 @@ fun AcousticsScreen(
                     onClick = { showDspInfographicDialog = true },
                     modifier = Modifier
                         .size(44.dp)
-                        .aurisGlassPanel(
+                        .cinencciGlassPanel(
                             shape = RoundedCornerShape(12.dp),
                             tintColor = palette.secondarySurface,
                             tintAlpha = if (palette.isDark) 0.62f else 0.72f,
@@ -454,7 +454,7 @@ fun AcousticsScreen(
                     },
                     modifier = Modifier
                         .size(44.dp)
-                        .aurisGlassPanel(
+                        .cinencciGlassPanel(
                             shape = RoundedCornerShape(12.dp),
                             tintColor = palette.secondarySurface,
                             tintAlpha = if (palette.isDark) 0.62f else 0.72f
@@ -468,7 +468,7 @@ fun AcousticsScreen(
                     onClick = { showDspSettingsSheet = true },
                     modifier = Modifier
                         .size(44.dp)
-                        .aurisGlassPanel(
+                        .cinencciGlassPanel(
                             shape = RoundedCornerShape(12.dp),
                             tintColor = palette.secondarySurface,
                             tintAlpha = if (palette.isDark) 0.62f else 0.72f,
@@ -485,7 +485,7 @@ fun AcousticsScreen(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .aurisGlassPanel(shape = RoundedCornerShape(14.dp))
+                .cinencciGlassPanel(shape = RoundedCornerShape(14.dp))
                 .padding(horizontal = 10.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
@@ -583,7 +583,7 @@ fun AcousticsScreen(
                     val selected = activeStage == stage
                     Box(
                         modifier = Modifier
-                            .aurisGlassPanel(
+                            .cinencciGlassPanel(
                                 shape = RoundedCornerShape(10.dp),
                                 tintColor = if (selected) palette.electricCyan else palette.secondarySurface,
                                 tintAlpha = if (selected) 0.92f else (if (palette.isDark) 0.60f else 0.70f),
@@ -630,7 +630,7 @@ fun AcousticsScreen(
                 FlowRow(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .aurisGlassPanel(shape = RoundedCornerShape(12.dp))
+                        .cinencciGlassPanel(shape = RoundedCornerShape(12.dp))
                         .padding(horizontal = 10.dp, vertical = 8.dp),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalArrangement = Arrangement.spacedBy(6.dp)
@@ -648,7 +648,7 @@ fun AcousticsScreen(
                             val selected = analysisMode == m || (m == AnalysisDisplayMode.SPECTROGRAM && analysisMode == AnalysisDisplayMode.SPECTRUM)
                             Box(
                                 modifier = Modifier
-                                    .aurisGlassPanel(
+                                    .cinencciGlassPanel(
                                         shape = RoundedCornerShape(8.dp),
                                         tintColor = if (selected) palette.electricCyan else palette.secondarySurface,
                                         tintAlpha = if (selected) 0.18f else (if (palette.isDark) 0.58f else 0.68f),
@@ -808,7 +808,7 @@ private fun ChainNode(
     isSelected: Boolean,
     onClick: (() -> Unit)?
 ) {
-    val palette = AurisColors
+    val palette = CinencciColors
     val borderColor = when {
         isSelected -> palette.electricCyan
         isActive -> palette.bitPerfectEmerald.copy(alpha = 0.6f)
@@ -816,7 +816,7 @@ private fun ChainNode(
     }
     Box(
         modifier = Modifier
-            .aurisGlassPanel(
+            .cinencciGlassPanel(
                 shape = RoundedCornerShape(8.dp),
                 tintColor = if (isSelected) palette.electricCyan else palette.secondarySurface,
                 tintAlpha = if (isSelected) 0.18f else (if (palette.isDark) 0.60f else 0.70f),
@@ -837,7 +837,7 @@ private fun ChainNode(
 
 @Composable
 private fun ChainArrow() {
-    val palette = AurisColors
+    val palette = CinencciColors
     Text("->", color = palette.textTertiary, fontSize = 10.sp, fontFamily = PlusJakartaSans)
 }
 
@@ -848,7 +848,7 @@ private fun StemIsolationSection(
     onUpdateStemSettings: (StemSettings) -> Unit,
     onResetNeutral: () -> Unit
 ) {
-    val palette = AurisColors
+    val palette = CinencciColors
     var vocals by remember(stemSettings.vocalsGain) { mutableFloatStateOf(stemSettings.vocalsGain) }
     var drums by remember(stemSettings.drumsGain) { mutableFloatStateOf(stemSettings.drumsGain) }
     var bass by remember(stemSettings.bassGain) { mutableFloatStateOf(stemSettings.bassGain) }
@@ -872,7 +872,7 @@ private fun StemIsolationSection(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .aurisGlassPanel(shape = RoundedCornerShape(16.dp), accentColor = stemViolet)
+                .cinencciGlassPanel(shape = RoundedCornerShape(16.dp), accentColor = stemViolet)
                 .padding(horizontal = 16.dp, vertical = 12.dp),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
@@ -902,7 +902,7 @@ private fun StemIsolationSection(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .aurisGlassPanel(shape = RoundedCornerShape(16.dp), accentColor = stemViolet)
+                .cinencciGlassPanel(shape = RoundedCornerShape(16.dp), accentColor = stemViolet)
                 .padding(14.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
@@ -965,11 +965,11 @@ private fun AcousticsStemSliderCard(
     enabled: Boolean,
     onGainChange: (Float) -> Unit
 ) {
-    val palette = AurisColors
+    val palette = CinencciColors
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .aurisGlassPanel(
+            .cinencciGlassPanel(
                 shape = RoundedCornerShape(12.dp),
                 tintColor = palette.secondarySurface,
                 tintAlpha = if (palette.isDark) 0.58f else 0.68f,

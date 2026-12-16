@@ -8,7 +8,7 @@ import kotlin.math.floor
 /**
  * Stereo 32-bit float WSOLA (Waveform Similarity Overlap-Add) time-stretcher, pitch-scaler & varispeed engine.
  * - Preserves pitch when [pitchLock] is true across [0.5x .. 2.0x] on any audio backend.
- * - Supports decoupled [pitchScale] (e.g., Auris Sound A432Hz = 432/440) while maintaining exact playback tempo.
+ * - Supports decoupled [pitchScale] while maintaining exact playback tempo.
  * - Uses smooth cubic Hermite resampling with zero buffer aliasing and fractional hop error accumulation.
  */
 class WsolaTimeStretcher {
@@ -510,6 +510,5 @@ class WsolaTimeStretcher {
 
     companion object {
         private const val DEFAULT_WINDOW_FRAMES = 2048
-        const val AURIS_SOUND_A432_PITCH_RATIO = 432.0f / 440.0f
     }
 }

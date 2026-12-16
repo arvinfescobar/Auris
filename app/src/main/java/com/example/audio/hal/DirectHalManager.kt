@@ -55,7 +55,7 @@ enum class PlaybackTransportBadge(val badgeText: String, val isExclusiveHardware
     USB_STANDARD("USB STANDARD", false),
     USB_BIT_PERFECT_UNAVAILABLE("USB BIT-PERFECT UNAVAILABLE", false),
     USB_BIT_PERFECT_FALLBACK("USB BIT-PERFECT FALLBACK", false),
-    USB_GENERIC_BIT_PERFECT("USB GENERIC BIT-PERFECT", false),
+    USB_GENERIC_BIT_PERFECT("LIBUSB BIT-PERFECT", false),
     USB_GENERIC_DSP("USB GENERIC+DSP", false)
 }
 
@@ -807,26 +807,38 @@ class DirectHalManager(private val context: Context) {
 
             fun buildDecimationPlan(why: String): DsdOutputPlan {
                 val targetRates = if (allPcmRates.isNotEmpty()) allPcmRates.toIntArray() else intArrayOf(halNativeRateHz)
-                val idealPcmRate = when {
-                    targetRates.contains(176400) && !isBluetoothRoute -> 176400
-                    targetRates.contains(352800) && isUsbRoute && !isBluetoothRoute && mult >= 128 -> 352800
-                    targetRates.contains(88200) && !isBluetoothRoute -> 88200
-                    targetRates.contains(96000) && !isBluetoothRoute -> 96000
-                    else -> selectBestSampleRateForDevice(
+                val resolutionCandidates = when {
+                    mult >= 512 -> listOf(705600, 352800, 768000, 384000, 176400, 192000, 88200, 96000, 48000, 44100)
+                    mult >= 256 -> listOf(705600, 352800, 384000, 176400, 192000, 88200, 96000, 48000, 44100)
+                    mult >= 128 -> listOf(352800, 176400, 384000, 192000, 88200, 96000, 48000, 44100)
+                    else -> listOf(176400, 88200, 96000, 192000, 48000, 44100)
+                }
+                val idealPcmRate = if (isBluetoothRoute) {
+                    selectBestSampleRateForDevice(
                         requestedRate = 88200,
+                        deviceRates = targetRates
+                    ).let { if (it > 96000) 48000 else it }
+                } else {
+                    resolutionCandidates.firstOrNull { candidate ->
+                        (isUsbRoute || candidate <= 192000) && targetRates.contains(candidate)
+                    } ?: selectBestSampleRateForDevice(
+                        requestedRate = if (mult >= 128 && isUsbRoute) 352800 else 176400,
                         deviceRates = targetRates
                     ).let { if (it > 192000 && !isUsbRoute) 48000 else it }
                 }
                 val enc = when {
                     isBluetoothRoute -> android.media.AudioFormat.ENCODING_PCM_16BIT
-                    isUsbRoute || usbMaxPcmBitDepth >= 24 -> selectBestOutputEncodingForDevice(
-                        sourceBitDepth = 32,
-                        decodedEncoding = android.media.AudioFormat.ENCODING_PCM_32BIT,
-                        deviceEncodings = deviceEncodings,
-                        isUsbDevice = true,
-                        apiLevel = apiLevel,
-                        preferRawPcm = true
-                    )
+                    isUsbRoute || usbMaxPcmBitDepth >= 24 ||
+                        deviceEncodings.contains(android.media.AudioFormat.ENCODING_PCM_32BIT) ||
+                        deviceEncodings.contains(android.media.AudioFormat.ENCODING_PCM_24BIT_PACKED) ->
+                        selectBestOutputEncodingForDevice(
+                            sourceBitDepth = 32,
+                            decodedEncoding = android.media.AudioFormat.ENCODING_PCM_32BIT,
+                            deviceEncodings = deviceEncodings,
+                            isUsbDevice = true,
+                            apiLevel = apiLevel,
+                            preferRawPcm = true
+                        )
                     else -> selectSourceMatchedEncoding(
                         sourceBitDepth = 24,
                         decodedEncoding = android.media.AudioFormat.ENCODING_PCM_32BIT,

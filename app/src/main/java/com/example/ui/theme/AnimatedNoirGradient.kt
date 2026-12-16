@@ -14,15 +14,15 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
-import com.example.ui.theme.materialyou.AurisMaterialYou
+import com.example.ui.theme.materialyou.CinencciMaterialYou
 
 @Composable
 fun rememberAnimatedNoirBrush(): Brush {
-    if (AurisMaterialYou.isActive) {
+    if (CinencciMaterialYou.isActive) {
         val bg = MaterialTheme.colorScheme.background
         return remember(bg) { SolidColor(bg) }
     }
-    val palette = AurisColors
+    val palette = CinencciColors
     val infiniteTransition = rememberInfiniteTransition(label = "noir_aurora_ambient_transition")
     val shift by infiniteTransition.animateFloat(
         initialValue = 0f,

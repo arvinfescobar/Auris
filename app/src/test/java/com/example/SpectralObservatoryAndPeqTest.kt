@@ -31,7 +31,7 @@ import com.example.audio.dsp.PeqFilterType
 import com.example.audio.stems.StemSettings
 import com.example.ui.components.dsp.SpectralObservatoryPanel
 import com.example.ui.screens.AcousticsScreen
-import com.example.ui.theme.AurisTheme
+import com.example.ui.theme.CinencciTheme
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
@@ -244,7 +244,7 @@ class SpectralObservatoryAndPeqTest {
         )
 
         composeTestRule.setContent {
-            AurisTheme {
+            CinencciTheme {
                 AcousticsScreen(
                     dspSettings = settings,
                     presets = emptyList(),
@@ -296,7 +296,7 @@ class SpectralObservatoryAndPeqTest {
         )
 
         composeTestRule.setContent {
-            AurisTheme {
+            CinencciTheme {
                 AcousticsScreen(
                     dspSettings = settings,
                     presets = emptyList(),
@@ -361,7 +361,7 @@ class SpectralObservatoryAndPeqTest {
         var fullscreenOpened = false
 
         composeTestRule.setContent {
-            AurisTheme {
+            CinencciTheme {
                 SpectralObservatoryPanel(
                     telemetry = telemetry,
                     config = config,

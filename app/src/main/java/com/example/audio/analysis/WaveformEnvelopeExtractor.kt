@@ -27,7 +27,7 @@ import kotlin.math.sqrt
 
 /**
  * Extracts a normalized static waveform amplitude envelope ([barCount] bars in [0.08f, 1.0f])
- * for Auris's frosted glass seekbar without loading full tracks into memory.
+ * for Cinencci's frosted glass seekbar without loading full tracks into memory.
  *
  * Strategy:
  * - Uncompressed PCM (WAV/RF64, AIFF/AIFC) and 1-bit DSD (DSF/DFF): strided FileChannel random-access

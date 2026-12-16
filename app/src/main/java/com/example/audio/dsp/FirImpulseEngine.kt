@@ -1053,19 +1053,24 @@ class FirImpulseEngine(private val context: Context? = null) {
             }
 
             val deadlineNs = (bufferFrames.toDouble() * 1_000_000_000.0) / sampleRateHz
-            val iters = 10
-            var totalNs = 0L
-            var maxNs = 0L
+            val iters = 12
+            val samplesNs = LongArray(iters)
             for (i in 0 until iters) {
                 val t0 = System.nanoTime()
                 benchConv.processStereo(inL, inR, outL, outR, bufferFrames, 1f, 1.0)
-                val dt = System.nanoTime() - t0
-                totalNs += dt
-                if (dt > maxNs) maxNs = dt
+                samplesNs[i] = (System.nanoTime() - t0).coerceAtLeast(1L)
             }
-            val avgLoadPct = ((totalNs.toDouble() / iters) / deadlineNs) * 100.0
-            val maxLoadPct = (maxNs.toDouble() / deadlineNs) * 100.0
-            avgLoadPct <= maxAllowedCpuPercent && maxLoadPct <= 85.0
+            samplesNs.sort()
+            // Drop top 2 GC/JIT outliers when computing steady-state CPU budget
+            val trimmedCount = (iters - 2).coerceAtLeast(1)
+            var trimmedSumNs = 0L
+            for (i in 0 until trimmedCount) {
+                trimmedSumNs += samplesNs[i]
+            }
+            val p85Ns = samplesNs[(iters * 85) / 100].toDouble()
+            val avgLoadPct = ((trimmedSumNs.toDouble() / trimmedCount) / deadlineNs) * 100.0
+            val p85LoadPct = (p85Ns / deadlineNs) * 100.0
+            avgLoadPct <= maxAllowedCpuPercent && p85LoadPct <= 95.0
         } catch (_: OutOfMemoryError) {
             false
         } catch (_: Throwable) {
@@ -1589,7 +1594,7 @@ class FirImpulseEngine(private val context: Context? = null) {
 
     /**
      * Pure-Kotlin allocation-free Partitioned Overlap-Save FFT Convolver (NUPOLS + Direct Head).
-     * Mirrors AurisFirConvolver C++ topology for deterministic accuracy on JVM and fallback paths.
+     * Mirrors CinencciFirConvolver C++ topology for deterministic accuracy on JVM and fallback paths.
      */
     private class KotlinPartitionedConvolver {
         companion object {

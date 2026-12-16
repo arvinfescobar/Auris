@@ -5,7 +5,7 @@ import android.content.Context
 import android.content.pm.PackageManager
 
 /**
- * Manages runtime switching of the Auris Android launcher icon via <activity-alias> entries.
+ * Manages runtime switching of the Cinencci Android launcher icon via <activity-alias> entries.
  * Preserves app package identity, shortcuts, VIEW audio intent filters, and all local user data.
  */
 object AppIconSwitcher {

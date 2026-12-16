@@ -1,6 +1,6 @@
 {
-  "name": "Auris",
-  "description": "Auris is an offline-first Android music player engineered for clean local playback, direct HAL & Bluetooth A2DP path reporting, 64-bit parametric DSP & 4-stem acoustics processing, and zero cloud telemetry.",
+  "name": "Cinencci",
+  "description": "Cinencci is an engineered Android music player built by Arvin Escobar featuring Cinencci Sound 64-bit precision DSP, USB & HAL bit-perfect transport, Internet radio streaming with adaptive bandwidth protection, and Material You customization.",
   "requestFramePermissions": [],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }

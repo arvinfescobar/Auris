@@ -18,7 +18,7 @@ import androidx.compose.ui.test.swipeRight
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import com.example.audio.capabilities.DeviceAudioCapabilitiesInspector
-import com.example.audio.decoder.AurisMediaDecoder
+import com.example.audio.decoder.CinencciMediaDecoder
 import com.example.audio.hal.DirectHalManager
 import com.example.audio.dsp.AudioAnalysisSnapshot
 import com.example.audio.dsp.ChannelBalanceConfig
@@ -65,7 +65,7 @@ import com.example.ui.components.MiniPlayerBar
 import com.example.ui.screens.AcousticsScreen
 import com.example.ui.screens.NowPlayingScreen
 import com.example.ui.screens.SettingsScreen
-import com.example.ui.theme.AurisTheme
+import com.example.ui.theme.CinencciTheme
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -484,7 +484,7 @@ class EngineAndDspPersistenceTest {
         var resetAllTriggered = false
 
         composeTestRule.setContent {
-            AurisTheme {
+            CinencciTheme {
                 AcousticsScreen(
                     dspSettings = dspState,
                     presets = presets,
@@ -561,7 +561,7 @@ class EngineAndDspPersistenceTest {
         var resetTriggered = false
 
         composeTestRule.setContent {
-            AurisTheme {
+            CinencciTheme {
                 SettingsScreen(
                     settings = engineState,
                     onOutputEngineChange = { engineState = engineState.copy(outputEngine = it) },
@@ -683,7 +683,7 @@ class EngineAndDspPersistenceTest {
         val presets = DspPresetRepository.builtInPresets().mapIndexed { i, p -> p.copy(id = (i + 1).toLong()) }
 
         composeTestRule.setContent {
-            AurisTheme {
+            CinencciTheme {
                 AcousticsScreen(
                     dspSettings = dspState,
                     presets = presets,
@@ -735,7 +735,7 @@ class EngineAndDspPersistenceTest {
         )
 
         composeTestRule.setContent {
-            AurisTheme {
+            CinencciTheme {
                 Column {
                     GlassmorphicSurface(
                         style = GlassmorphicStyle.NoirCard,
@@ -793,7 +793,7 @@ class EngineAndDspPersistenceTest {
         val dspProcessor = DspProcessor(context)
 
         composeTestRule.setContent {
-            AurisTheme {
+            CinencciTheme {
                 AcousticsScreen(
                     dspSettings = dspSettings,
                     presets = emptyList(),
@@ -992,7 +992,7 @@ class EngineAndDspPersistenceTest {
         // Sample 0x1234 -> little-endian [0x34, 0x12]
         val src16 = byteArrayOf(0x34, 0x12, 0x00, 0x80.toByte())
 
-        val out24 = AurisMediaDecoder.widenLinearIntegerPcmLe(src16, src16.size, 16, 24)
+        val out24 = CinencciMediaDecoder.widenLinearIntegerPcmLe(src16, src16.size, 16, 24)
         assertEquals(6, out24.size)
         assertEquals(0x00.toByte(), out24[0])
         assertEquals(0x34.toByte(), out24[1])
@@ -1001,7 +1001,7 @@ class EngineAndDspPersistenceTest {
         assertEquals(0x00.toByte(), out24[4])
         assertEquals(0x80.toByte(), out24[5])
 
-        val out32From16 = AurisMediaDecoder.widenLinearIntegerPcmLe(src16, src16.size, 16, 32)
+        val out32From16 = CinencciMediaDecoder.widenLinearIntegerPcmLe(src16, src16.size, 16, 32)
         assertEquals(8, out32From16.size)
         assertEquals(0x00.toByte(), out32From16[0])
         assertEquals(0x00.toByte(), out32From16[1])
@@ -1009,7 +1009,7 @@ class EngineAndDspPersistenceTest {
         assertEquals(0x12.toByte(), out32From16[3])
 
         val src24 = byteArrayOf(0x56, 0x34, 0x12)
-        val out32From24 = AurisMediaDecoder.widenLinearIntegerPcmLe(src24, src24.size, 24, 32)
+        val out32From24 = CinencciMediaDecoder.widenLinearIntegerPcmLe(src24, src24.size, 24, 32)
         assertEquals(4, out32From24.size)
         assertEquals(0x00.toByte(), out32From24[0])
         assertEquals(0x56.toByte(), out32From24[1])
@@ -1022,7 +1022,7 @@ class EngineAndDspPersistenceTest {
         var engineState by mutableStateOf(AudiophileSettings(isRawPcmEnabled = true))
 
         composeTestRule.setContent {
-            AurisTheme {
+            CinencciTheme {
                 SettingsScreen(
                     settings = engineState,
                     onOutputEngineChange = { engineState = engineState.copy(outputEngine = it) },
@@ -1078,7 +1078,7 @@ class EngineAndDspPersistenceTest {
         )
 
         composeTestRule.setContent {
-            AurisTheme {
+            CinencciTheme {
                 NowPlayingScreen(
                     currentTrack = track,
                     isPlaying = isPlaying,

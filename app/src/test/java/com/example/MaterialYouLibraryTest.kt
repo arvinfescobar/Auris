@@ -20,7 +20,7 @@ import com.example.ui.screens.librarymy.groupGenresFromTracks
 import com.example.ui.screens.librarymy.resolveHiResMasters
 import com.example.ui.screens.librarymy.resolveRecentlyPlayedTracks
 import com.example.ui.screens.studio.library.MaterialYouLibraryStudioSheet
-import com.example.ui.theme.AurisTheme
+import com.example.ui.theme.CinencciTheme
 import com.example.ui.theme.materialyou.LibraryArchetype
 import com.example.ui.theme.materialyou.LibraryDestination
 import com.example.ui.theme.materialyou.LibraryHomeSectionConfig
@@ -165,7 +165,7 @@ class MaterialYouLibraryTest {
     @Test
     fun `obsidian dark and misty white isolate and never render material you library experience`() {
         composeTestRule.setContent {
-            AurisTheme(darkTheme = true, isMaterialYou = false) {
+            CinencciTheme(darkTheme = true, isMaterialYou = false) {
                 LibraryScreen(
                     tracks = sampleTracks,
                     playlists = emptyList(),
@@ -189,7 +189,7 @@ class MaterialYouLibraryTest {
     fun `material you renders redesigned library with editorial hero genres and real search history`() {
         var studioOpened = false
         composeTestRule.setContent {
-            AurisTheme(
+            CinencciTheme(
                 darkTheme = true,
                 isMaterialYou = true,
                 materialYouConfig = MaterialYouConfig(
@@ -237,7 +237,7 @@ class MaterialYouLibraryTest {
     fun `dedicated 10-category library studio updates config and switches phone tablet live preview`() {
         var latestConfig by mutableStateOf(MaterialYouConfig())
         composeTestRule.setContent {
-            AurisTheme(darkTheme = true, isMaterialYou = true, materialYouConfig = latestConfig) {
+            CinencciTheme(darkTheme = true, isMaterialYou = true, materialYouConfig = latestConfig) {
                 MaterialYouLibraryStudioSheet(
                     activeConfig = latestConfig,
                     sampleTracks = sampleTracks,

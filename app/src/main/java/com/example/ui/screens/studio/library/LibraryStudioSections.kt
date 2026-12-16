@@ -39,7 +39,7 @@ import com.example.ui.screens.studio.StudioColorSwatchRow
 import com.example.ui.screens.studio.StudioLabeledSlider
 import com.example.ui.screens.studio.StudioSectionCard
 import com.example.ui.screens.studio.StudioToggleRow
-import com.example.ui.theme.materialyou.AurisMaterialYou
+import com.example.ui.theme.materialyou.CinencciMaterialYou
 import com.example.ui.theme.materialyou.LibraryArchetype
 import com.example.ui.theme.materialyou.LibraryCardStyle
 import com.example.ui.theme.materialyou.LibraryDensity
@@ -398,7 +398,7 @@ private fun LibraryTypographyInspector(
     config: MaterialYouLibraryConfig,
     onChange: (MaterialYouLibraryConfig) -> Unit
 ) {
-    val my = AurisMaterialYou
+    val my = CinencciMaterialYou
     var selectedRole by remember { mutableStateOf(LibraryTypographyRole.SCREEN_HEADER) }
     val activeSpec = config.typographySpecs[selectedRole] ?: my.libraryAxisSpecFor(selectedRole)
 

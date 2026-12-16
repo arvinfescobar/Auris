@@ -50,14 +50,14 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.example.data.art.AurisArtworkImage
+import com.example.data.art.CinencciArtworkImage
 import com.example.data.model.Track
-import com.example.ui.components.AurisMarqueeText
+import com.example.ui.components.CinencciMarqueeText
 import com.example.ui.components.MaterialYouPlaybackSeekBar
 import com.example.ui.components.TrackItem
-import com.example.ui.theme.AurisTheme
+import com.example.ui.theme.CinencciTheme
 import com.example.ui.theme.materialyou.AppIconVariant
-import com.example.ui.theme.materialyou.AurisMaterialYou
+import com.example.ui.theme.materialyou.CinencciMaterialYou
 import com.example.ui.theme.materialyou.MaterialYouButtonStyle
 import com.example.ui.theme.materialyou.MaterialYouConfig
 import com.example.ui.theme.materialyou.MaterialYouSwitch
@@ -95,7 +95,7 @@ fun StudioLivePreviewCard(
             uri = "",
             filePath = "",
             title = "Midnight Nocturne (Master)",
-            artist = "Auris Reference Ensemble",
+            artist = "Cinencci Reference Ensemble",
             album = "Studio Sessions Vol. II",
             durationMs = 248000L,
             sampleRate = 96000,
@@ -110,14 +110,14 @@ fun StudioLivePreviewCard(
         )
     }
 
-    AurisTheme(
+    CinencciTheme(
         darkTheme = previewDark,
         isMaterialYou = true,
         materialYouConfig = draftConfig,
         systemDark = systemDark
     ) {
         val scheme = MaterialTheme.colorScheme
-        val my = AurisMaterialYou
+        val my = CinencciMaterialYou
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -166,7 +166,7 @@ private fun PreviewNowPlayingPane(
     isPlaying: Boolean
 ) {
     val scheme = MaterialTheme.colorScheme
-    val my = AurisMaterialYou
+    val my = CinencciMaterialYou
     var demoProgress by remember { mutableFloatStateOf(0.42f) }
     val artStyle = config.artwork.nowPlaying
     val artShape = artStyle.toComposeShape()
@@ -188,7 +188,7 @@ private fun PreviewNowPlayingPane(
                 .background(artStyle.containerBgArgb?.let { Color(it) } ?: scheme.surfaceContainerHighest),
             contentAlignment = Alignment.Center
         ) {
-            AurisArtworkImage(
+            CinencciArtworkImage(
                 artworkUri = track.artworkUri,
                 artworkDrawable = track.artworkDrawable,
                 track = track,
@@ -202,14 +202,14 @@ private fun PreviewNowPlayingPane(
             )
         }
         Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            AurisMarqueeText(
+            CinencciMarqueeText(
                 text = track.title,
                 color = scheme.onSurface,
                 fontSize = 14.sp,
                 fontWeight = FontWeight.Bold,
                 typographyRole = TypographyRole.TRACK_TITLES
             )
-            AurisMarqueeText(
+            CinencciMarqueeText(
                 text = "${track.artist} • ${track.album}",
                 color = scheme.onSurfaceVariant,
                 fontSize = 11.5.sp,
@@ -241,7 +241,7 @@ private fun PreviewNowPlayingPane(
 @Composable
 private fun PreviewGridPane(config: MaterialYouConfig, track: Track) {
     val scheme = MaterialTheme.colorScheme
-    val my = AurisMaterialYou
+    val my = CinencciMaterialYou
     val lib = config.library
     val artStyle = config.artwork.albumGrid
     Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
@@ -260,7 +260,7 @@ private fun PreviewGridPane(config: MaterialYouConfig, track: Track) {
                         .background(scheme.surfaceContainerHighest),
                     contentAlignment = Alignment.Center
                 ) {
-                    AurisArtworkImage(
+                    CinencciArtworkImage(
                         artworkUri = track.artworkUri,
                         artworkDrawable = track.artworkDrawable,
                         track = track,
@@ -401,7 +401,7 @@ private fun PreviewSplashPane(config: MaterialYouConfig) {
     ) {
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
             Icon(Icons.Default.MusicNote, contentDescription = null, tint = tint, modifier = Modifier.size(34.dp))
-            Text("AURIS", color = tint, fontSize = 14.sp, fontWeight = FontWeight.Bold, letterSpacing = 3.sp)
+            Text("CINENCCI", color = tint, fontSize = 14.sp, fontWeight = FontWeight.Bold, letterSpacing = 3.sp)
         }
     }
 }

@@ -77,7 +77,7 @@ import com.example.ui.screens.AlbumGroup
 import com.example.ui.screens.FolderGroup
 import com.example.ui.screens.LibraryCategory
 import com.example.ui.screens.LibraryDetailScreen
-import com.example.ui.theme.materialyou.AurisMaterialYou
+import com.example.ui.theme.materialyou.CinencciMaterialYou
 import com.example.ui.theme.materialyou.LibraryDestination
 import com.example.ui.theme.materialyou.LibraryNavBarStyle
 import com.example.ui.theme.materialyou.LibraryTypographyRole
@@ -121,7 +121,7 @@ fun MaterialYouLibraryExperience(
     onOpenLibraryStudio: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val my = AurisMaterialYou
+    val my = CinencciMaterialYou
     val scheme = MaterialTheme.colorScheme
     val libCfg = my.config.library
 
@@ -554,7 +554,7 @@ private fun MyTopNavigationBar(
     selected: LibraryDestination,
     onSelect: (LibraryDestination) -> Unit
 ) {
-    val my = AurisMaterialYou
+    val my = CinencciMaterialYou
     val scheme = MaterialTheme.colorScheme
     val outerShape = when (style) {
         LibraryNavBarStyle.FLOATING_CAPSULE -> CircleShape
@@ -605,7 +605,7 @@ private fun MyVerticalLibraryRail(
     compactWidth: Boolean,
     onSelect: (LibraryDestination) -> Unit
 ) {
-    val my = AurisMaterialYou
+    val my = CinencciMaterialYou
     val scheme = MaterialTheme.colorScheme
     Column(
         modifier = Modifier
@@ -656,7 +656,7 @@ private fun MyNavDestinationChip(
     selected: Boolean,
     onClick: () -> Unit
 ) {
-    val my = AurisMaterialYou
+    val my = CinencciMaterialYou
     val scheme = MaterialTheme.colorScheme
     Row(
         modifier = Modifier
@@ -692,7 +692,7 @@ private fun MyQuickUtilityChip(
     onClick: () -> Unit,
     testTag: String
 ) {
-    val my = AurisMaterialYou
+    val my = CinencciMaterialYou
     val scheme = MaterialTheme.colorScheme
     Row(
         modifier = Modifier

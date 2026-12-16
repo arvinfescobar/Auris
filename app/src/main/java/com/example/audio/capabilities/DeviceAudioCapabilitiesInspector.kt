@@ -291,7 +291,7 @@ class DeviceAudioCapabilitiesInspector(private val context: Context) {
 
         val mmapAvailProv = when {
             !aaudioSupportedApi -> ProvenancedValue("Unsupported (API < 27)", CapabilityClassification.UNSUPPORTED)
-            !nativeLoaded -> ProvenancedValue("Unavailable (Native libauris_aaudio missing)", CapabilityClassification.UNSUPPORTED)
+            !nativeLoaded -> ProvenancedValue("Unavailable (Native libcinencci_aaudio missing)", CapabilityClassification.UNSUPPORTED)
             mmapUsed -> ProvenancedValue("Supported & Verified Active", CapabilityClassification.VERIFIED_OUTPUT)
             telemetry != null && isAAudioActive && !mmapUsed -> ProvenancedValue(
                 "Declined by Device HAL (${telemetry.actualSharingMode})",
@@ -1194,7 +1194,7 @@ class DeviceAudioCapabilitiesInspector(private val context: Context) {
                 }
                 !wantsMixerBypass -> {
                     mixerState = BypassTruthState.NOT_SUPPORTED
-                    mixerSummary = "Mixer bypass is disabled in Auris Engine Settings."
+                    mixerSummary = "Mixer bypass is disabled in Cinencci Engine Settings."
                 }
                 !isStreamActive -> {
                     mixerState = BypassTruthState.REQUESTED
@@ -1221,15 +1221,15 @@ class DeviceAudioCapabilitiesInspector(private val context: Context) {
             when {
                 !dspFree -> {
                     effectsState = BypassTruthState.NOT_SUPPORTED
-                    effectsSummary = "Auris in-app EQ/DSP or 4-Stem processing is modifying PCM samples."
+                    effectsSummary = "Cinencci in-app EQ/DSP or 4-Stem processing is modifying PCM samples."
                 }
                 isUsbBp || isExclusive || (isUsbGeneric && isStreamActive) -> {
                     effectsState = BypassTruthState.VERIFIED_EFFECTIVE
-                    effectsSummary = "Auris DSP bypassed AND stream bypasses global Android AudioEffect session mixer."
+                    effectsSummary = "Cinencci DSP bypassed AND stream bypasses global Android AudioEffect session mixer."
                 }
                 settings.bypassDeviceDsp -> {
                     effectsState = BypassTruthState.ACCEPTED_BY_SYSTEM
-                    effectsSummary = "No AudioEffect session attached by Auris; global system effects on SHARED mixer remain vendor-controlled."
+                    effectsSummary = "No AudioEffect session attached by Cinencci; global system effects on SHARED mixer remain vendor-controlled."
                 }
                 else -> {
                     effectsState = BypassTruthState.UNKNOWN
@@ -1269,7 +1269,7 @@ class DeviceAudioCapabilitiesInspector(private val context: Context) {
                 }
                 settings.bypassAndroidVolume -> {
                     volState = BypassTruthState.VERIFIED_EFFECTIVE
-                    volSummary = "Auris stream gain locked at unity 1.0 (0.0 dBFS); downstream OS/HAL attenuation beyond app stream is not exposed."
+                    volSummary = "Cinencci stream gain locked at unity 1.0 (0.0 dBFS); downstream OS/HAL attenuation beyond app stream is not exposed."
                 }
                 else -> {
                     volState = BypassTruthState.ACCEPTED_BY_SYSTEM
@@ -1301,7 +1301,7 @@ class DeviceAudioCapabilitiesInspector(private val context: Context) {
                         title = "Android Digital Volume Scaling",
                         state = volState,
                         summary = volSummary,
-                        technicalLimitationNote = "Auris enforces 1.0 unity float/integer gain on its stream, while hardware DAC attenuation or OS AudioFlinger master volume remains outside app control unless USB BIT_PERFECT is active."
+                        technicalLimitationNote = "Cinencci enforces 1.0 unity float/integer gain on its stream, while hardware DAC attenuation or OS AudioFlinger master volume remains outside app control unless USB BIT_PERFECT is active."
                     )
                 )
             )
@@ -1311,7 +1311,7 @@ class DeviceAudioCapabilitiesInspector(private val context: Context) {
         fun evaluateBluetoothRangeFactors(): List<String> = listOf(
             "Wireless distance is governed by real-world 2.4 GHz RF attenuation, body/wall obstructions, antenna tuning, and Wi-Fi/BLE interference—not by Bluetooth version number alone.",
             "Higher-bitrate codecs (LDAC 990 kbps, aptX Adaptive) require higher signal-to-noise ratio and shorten stable range compared with AAC/SBC under congested RF conditions.",
-            "Android public AudioManager APIs do not expose live A2DP RSSI, TX power, or packet retransmission counters to regular apps, so Auris never estimates distance in meters or fake signal bars."
+            "Android public AudioManager APIs do not expose live A2DP RSSI, TX power, or packet retransmission counters to regular apps, so Cinencci never estimates distance in meters or fake signal bars."
         )
 
         @JvmStatic

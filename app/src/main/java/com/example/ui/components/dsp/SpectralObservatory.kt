@@ -69,8 +69,8 @@ import com.example.audio.analysis.SpectralObservatoryEngine
 import com.example.audio.analysis.SpectralSourcePoint
 import com.example.audio.analysis.SpectralStatus
 import com.example.audio.analysis.SpectralTelemetryState
-import com.example.ui.components.aurisGlassPanel
-import com.example.ui.theme.AurisColors
+import com.example.ui.components.cinencciGlassPanel
+import com.example.ui.theme.CinencciColors
 import kotlin.math.log10
 import kotlin.math.roundToInt
 
@@ -113,7 +113,7 @@ fun SpectralObservatoryPanel(
     onToggleFullscreen: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val palette = AurisColors
+    val palette = CinencciColors
     var showSettingsSheet by remember { mutableStateOf(false) }
     var cursorNormPos by remember { mutableStateOf<Offset?>(null) }
 
@@ -157,7 +157,7 @@ fun SpectralObservatoryPanel(
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .aurisGlassPanel(shape = RoundedCornerShape(14.dp))
+            .cinencciGlassPanel(shape = RoundedCornerShape(14.dp))
             .padding(8.dp)
             .testTag("spectral_observatory_panel"),
         verticalArrangement = Arrangement.spacedBy(6.dp)
@@ -264,7 +264,7 @@ private fun ObservatoryHeaderAndSourceBar(
     config: SpectralConfig,
     onSelectSource: (SpectralSourcePoint) -> Unit
 ) {
-    val palette = AurisColors
+    val palette = CinencciColors
     FlowRow(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.SpaceBetween,
@@ -348,7 +348,7 @@ private fun ObservatoryTelemetryStrip(
     telemetry: SpectralTelemetryState,
     config: SpectralConfig
 ) {
-    val palette = AurisColors
+    val palette = CinencciColors
     val srLabel = if (telemetry.sampleRateHz > 0) "${telemetry.sampleRateHz} Hz" else "---"
     val bitsLabel = if (telemetry.bitDepth > 0) "${telemetry.bitDepth}-bit" else "UNEXPOSED"
     val dfHz = (telemetry.sampleRateHz.takeIf { it > 0 } ?: 48000).toFloat() / config.sanitizedFftSize.toFloat()
@@ -378,7 +378,7 @@ private fun ObservatoryTelemetryStrip(
 
 @Composable
 private fun TelemetryItem(key: String, value: String) {
-    val palette = AurisColors
+    val palette = CinencciColors
     Row(horizontalArrangement = Arrangement.spacedBy(3.dp), verticalAlignment = Alignment.CenterVertically) {
         Text(
             text = key,
@@ -409,7 +409,7 @@ private fun WaterfallDisplaySection(
     onMoveCursor: (Float, Float) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val palette = AurisColors
+    val palette = CinencciColors
     val logMin = log10(minFreqHz.coerceAtLeast(10.0))
     val logSpan = (log10(maxFreqHz.coerceAtLeast(minFreqHz + 50.0)) - logMin).coerceAtLeast(0.1)
 
@@ -593,7 +593,7 @@ private fun LogFrequencyRulerBar(
     minFreqHz: Double,
     maxFreqHz: Double
 ) {
-    val palette = AurisColors
+    val palette = CinencciColors
     val textMeasurer = rememberTextMeasurer()
     val logMin = log10(minFreqHz.coerceAtLeast(10.0))
     val logSpan = (log10(maxFreqHz.coerceAtLeast(minFreqHz + 50.0)) - logMin).coerceAtLeast(0.1)
@@ -644,7 +644,7 @@ private fun CompactSpectrumAnalyzer(
     onMoveCursorX: (Float) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val palette = AurisColors
+    val palette = CinencciColors
     val textMeasurer = rememberTextMeasurer()
     val logMin = log10(minFreqHz.coerceAtLeast(10.0))
     val logSpan = (log10(maxFreqHz.coerceAtLeast(minFreqHz + 50.0)) - logMin).coerceAtLeast(0.1)
@@ -825,7 +825,7 @@ private fun ObservatoryToolbar(
     onOpenSettings: () -> Unit,
     onToggleFullscreen: () -> Unit
 ) {
-    val palette = AurisColors
+    val palette = CinencciColors
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -906,7 +906,7 @@ private fun ToolbarButton(
     accent: Color,
     onClick: () -> Unit
 ) {
-    val palette = AurisColors
+    val palette = CinencciColors
     Box(
         modifier = Modifier
             .clip(RoundedCornerShape(6.dp))

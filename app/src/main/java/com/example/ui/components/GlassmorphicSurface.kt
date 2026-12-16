@@ -22,13 +22,13 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import com.example.data.art.AurisArtworkImage
+import com.example.data.art.CinencciArtworkImage
 import com.example.data.model.Track
-import com.example.ui.theme.AurisColors
+import com.example.ui.theme.CinencciColors
 import com.example.ui.theme.GlassBorder
 import com.example.ui.theme.NoirElevatedSurface
 import com.example.ui.theme.NoirPitchBlack
-import com.example.ui.theme.materialyou.AurisMaterialYou
+import com.example.ui.theme.materialyou.CinencciMaterialYou
 
 enum class GlassmorphicStyle(
     val defaultCornerRadius: Dp,
@@ -64,7 +64,7 @@ enum class GlassmorphicStyle(
     )
 }
 
-fun Modifier.aurisBackdropBlur(blurRadius: Dp): Modifier {
+fun Modifier.cinencciBackdropBlur(blurRadius: Dp): Modifier {
     if (blurRadius <= 0.dp) return this
     return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
         this.blur(radius = blurRadius, edgeTreatment = BlurredEdgeTreatment.Rectangle)
@@ -78,18 +78,18 @@ fun Modifier.aurisBackdropBlur(blurRadius: Dp): Modifier {
  * in both Dark Obsidian Graphite (smoked glass + platinum rim) and Light Misty White (frosted layers + subtle silver border + gentle shadow).
  */
 @Composable
-fun Modifier.aurisGlassPanel(
+fun Modifier.cinencciGlassPanel(
     shape: Shape = RoundedCornerShape(18.dp),
-    tintColor: Color = AurisColors.elevatedSurface,
-    tintAlpha: Float = if (AurisColors.isDark) 0.72f else 0.74f,
-    accentColor: Color = AurisColors.electricCyan,
-    accentGlowAlpha: Float = if (AurisColors.isDark) 0.06f else 0.04f,
-    borderColor: Color = AurisColors.glassBorder,
+    tintColor: Color = CinencciColors.elevatedSurface,
+    tintAlpha: Float = if (CinencciColors.isDark) 0.72f else 0.74f,
+    accentColor: Color = CinencciColors.electricCyan,
+    accentGlowAlpha: Float = if (CinencciColors.isDark) 0.06f else 0.04f,
+    borderColor: Color = CinencciColors.glassBorder,
     borderWidth: Dp = 1.dp,
-    shadowElevation: Dp = if (AurisColors.isDark) 0.dp else 4.dp
+    shadowElevation: Dp = if (CinencciColors.isDark) 0.dp else 4.dp
 ): Modifier {
-    val palette = AurisColors
-    val my = AurisMaterialYou
+    val palette = CinencciColors
+    val my = CinencciMaterialYou
     if (my.isActive) {
         val scheme = MaterialTheme.colorScheme
         val isAccentFill = accentColor != palette.electricCyan && tintAlpha < 0.4f
@@ -158,18 +158,18 @@ fun Modifier.aurisGlassPanel(
  * - Now Playing layer breathes richer ambient artwork aura behind unboxed floating controls.
  */
 @Composable
-fun AurisAmbientBlurBackdrop(
+fun CinencciAmbientBlurBackdrop(
     track: Track?,
     isLibraryLayer: Boolean = false,
     modifier: Modifier = Modifier
 ) {
-    val palette = AurisColors
-    val my = AurisMaterialYou
+    val palette = CinencciColors
+    val my = CinencciMaterialYou
     if (my.isActive) {
         val scheme = MaterialTheme.colorScheme
         Box(modifier = modifier.fillMaxSize().background(scheme.background)) {
             if (!isLibraryLayer && track != null) {
-                AurisArtworkImage(
+                CinencciArtworkImage(
                     artworkUri = track.artworkUri,
                     artworkDrawable = track.artworkDrawable,
                     track = track,
@@ -179,7 +179,7 @@ fun AurisAmbientBlurBackdrop(
                     contentScale = ContentScale.Crop,
                     modifier = Modifier
                         .fillMaxSize()
-                        .aurisBackdropBlur(68.dp)
+                        .cinencciBackdropBlur(68.dp)
                         .alpha(if (my.isDark) 0.14f else 0.09f),
                     placeholder = {}
                 )
@@ -206,7 +206,7 @@ fun AurisAmbientBlurBackdrop(
                 isLibraryLayer -> if (palette.isDark) 0.16f else 0.13f
                 else -> if (palette.isDark) 0.28f else 0.20f
             }
-            AurisArtworkImage(
+            CinencciArtworkImage(
                 artworkUri = track.artworkUri,
                 artworkDrawable = track.artworkDrawable,
                 track = track,
@@ -216,7 +216,7 @@ fun AurisAmbientBlurBackdrop(
                 contentScale = ContentScale.Crop,
                 modifier = Modifier
                     .fillMaxSize()
-                    .aurisBackdropBlur(if (isLibraryLayer) 64.dp else 56.dp)
+                    .cinencciBackdropBlur(if (isLibraryLayer) 64.dp else 56.dp)
                     .alpha(artAlpha),
                 placeholder = {}
             )
@@ -275,7 +275,7 @@ fun GlassmorphicSurface(
     blurRadius: Dp? = null,
     tintColor: Color? = null,
     tintAlpha: Float? = null,
-    accentGlowColor: Color = AurisColors.electricCyan,
+    accentGlowColor: Color = CinencciColors.electricCyan,
     accentGlowAlpha: Float? = null,
     borderColor: Color? = null,
     borderWidth: Dp = 1.dp,
@@ -284,8 +284,8 @@ fun GlassmorphicSurface(
     backdropContent: (@Composable BoxScope.() -> Unit)? = null,
     content: @Composable BoxScope.() -> Unit
 ) {
-    val palette = AurisColors
-    val my = AurisMaterialYou
+    val palette = CinencciColors
+    val my = CinencciMaterialYou
     val resolvedRadius = cornerRadius ?: style.defaultCornerRadius
     val resolvedBlur = blurRadius ?: style.defaultBlurRadius
     if (my.isActive) {
@@ -391,7 +391,7 @@ fun GlassmorphicSurface(
             Box(
                 modifier = Modifier
                     .matchParentSize()
-                    .aurisBackdropBlur(resolvedBlur),
+                    .cinencciBackdropBlur(resolvedBlur),
                 content = backdropContent
             )
             Box(
@@ -408,11 +408,11 @@ fun GlassmorphicSurface(
 fun GlassmorphicPill(
     modifier: Modifier = Modifier,
     blurRadius: Dp = GlassmorphicStyle.NoirPill.defaultBlurRadius,
-    tintColor: Color = AurisColors.elevatedSurface,
+    tintColor: Color = CinencciColors.elevatedSurface,
     tintAlpha: Float = GlassmorphicStyle.NoirPill.defaultTintAlpha,
-    accentGlowColor: Color = AurisColors.electricCyan,
+    accentGlowColor: Color = CinencciColors.electricCyan,
     accentGlowAlpha: Float = GlassmorphicStyle.NoirPill.defaultAccentGlowAlpha,
-    borderColor: Color = AurisColors.glassBorder,
+    borderColor: Color = CinencciColors.glassBorder,
     borderWidth: Dp = 1.dp,
     backdropContent: (@Composable BoxScope.() -> Unit)? = null,
     content: @Composable BoxScope.() -> Unit

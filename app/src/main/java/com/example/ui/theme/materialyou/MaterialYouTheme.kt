@@ -30,7 +30,7 @@ import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
-import com.example.ui.theme.AurisPalette
+import com.example.ui.theme.CinencciPalette
 import com.example.ui.theme.PlusJakartaSans
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.math.abs
@@ -47,7 +47,7 @@ data class CuratedMaterialPresetSeed(
 
 val CuratedMaterialPresets: List<CuratedMaterialPresetSeed> = listOf(
     CuratedMaterialPresetSeed(
-        id = "auris_sapphire",
+        id = "cinencci_sapphire",
         name = "Studio Sapphire",
         primaryHex = 0xFF3E6BA8L,
         secondaryHex = 0xFF566882L,
@@ -229,7 +229,7 @@ data class MaterialYouRuntime(
 
 val LocalMaterialYouRuntime = staticCompositionLocalOf { MaterialYouRuntime(isActive = false) }
 
-val AurisMaterialYou: MaterialYouRuntime
+val CinencciMaterialYou: MaterialYouRuntime
     @Composable
     @ReadOnlyComposable
     get() = LocalMaterialYouRuntime.current
@@ -325,7 +325,8 @@ fun buildMaterialYouColorScheme(
     }
 
     // Curated tonal palette (used cleanly on Android 8-11 OR when Curated Preset is chosen)
-    val seed = CuratedMaterialPresets.firstOrNull { it.id == colorConfig.presetSeedId }
+    val resolvedSeedId = if (colorConfig.presetSeedId == "auris_sapphire") "cinencci_sapphire" else colorConfig.presetSeedId
+    val seed = CuratedMaterialPresets.firstOrNull { it.id == resolvedSeedId }
         ?: CuratedMaterialPresets.first()
     val seededScheme = buildSeededScheme(seed, isDark)
     return applyTonalIntensity(seededScheme, colorConfig.tonalIntensity, isDark) to false
@@ -554,15 +555,15 @@ private fun buildCustomScheme(cfg: MaterialYouColorConfig, isDark: Boolean): Col
     }
 }
 
-fun ColorScheme.toHarmonizedAurisPalette(
+fun ColorScheme.toHarmonizedCinencciPalette(
     isDark: Boolean,
     customAccentArgb: Long? = null
-): AurisPalette {
+): CinencciPalette {
     val accent = customAccentArgb?.let { Color(it) }?.takeIf {
         val ratio = abs(it.luminance() - background.luminance())
         ratio > 0.18f
     } ?: primary
-    return AurisPalette(
+    return CinencciPalette(
         isDark = isDark,
         pitchBlack = background,
         darkBackground = surface,

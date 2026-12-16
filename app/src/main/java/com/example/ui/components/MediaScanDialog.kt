@@ -73,7 +73,7 @@ import com.example.data.scanner.ColdBootAutoScanPlanner
 import com.example.data.scanner.HybridScanProgress
 import com.example.data.scanner.StageStatus
 import com.example.ui.ScanProgressState
-import com.example.ui.theme.AurisColors
+import com.example.ui.theme.CinencciColors
 import com.example.ui.theme.PlusJakartaSans
 import java.io.File
 
@@ -96,7 +96,7 @@ fun MediaScanDialog(
     onCancelScan: () -> Unit = {},
     onDismiss: () -> Unit
 ) {
-    val palette = AurisColors
+    val palette = CinencciColors
     val context = LocalContext.current
     val isPipelineRunning = hybridProgress.isScanning || hybridProgress.isBackgroundEnriching || scanProgress.isScanning
     var scanMode by remember { mutableStateOf(0) } // 0: Full storage, 1: Select folders
@@ -903,7 +903,7 @@ private fun ScanStageRow(
     counterLabel: String,
     progressFraction: Float?
 ) {
-    val palette = AurisColors
+    val palette = CinencciColors
     val dotColor = when (status) {
         StageStatus.DONE, StageStatus.SKIPPED -> palette.bitPerfectEmerald
         StageStatus.RUNNING -> palette.electricCyan

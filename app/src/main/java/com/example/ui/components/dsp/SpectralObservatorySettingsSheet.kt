@@ -62,7 +62,7 @@ import com.example.audio.analysis.SpectralObservatoryEngine
 import com.example.audio.analysis.SpectralSourcePoint
 import com.example.audio.analysis.SpectralTelemetryState
 import com.example.audio.analysis.SpectralWindowType
-import com.example.ui.theme.AurisColors
+import com.example.ui.theme.CinencciColors
 import com.example.ui.theme.PlusJakartaSans
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
@@ -74,7 +74,7 @@ fun SpectralObservatorySettingsSheet(
     onResetPeakHold: () -> Unit,
     onDismiss: () -> Unit
 ) {
-    val palette = AurisColors
+    val palette = CinencciColors
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -342,7 +342,7 @@ fun FullscreenSpectralObservatoryDialog(
     onResetPeakHold: () -> Unit,
     onDismiss: () -> Unit
 ) {
-    val palette = AurisColors
+    val palette = CinencciColors
     Dialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false)
@@ -364,7 +364,7 @@ fun FullscreenSpectralObservatoryDialog(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        text = "AURIS SPECTRAL OBSERVATORY // FULLSCREEN LAB VIEW",
+                        text = "CINENCCI SPECTRAL OBSERVATORY // FULLSCREEN LAB VIEW",
                         color = palette.electricCyan,
                         fontSize = 11.sp,
                         fontWeight = FontWeight.Bold,
@@ -402,7 +402,7 @@ fun FullscreenSpectralObservatoryDialog(
 
 @Composable
 private fun SettingSectionLabel(text: String) {
-    val palette = AurisColors
+    val palette = CinencciColors
     Text(
         text = text,
         color = palette.textSecondary,
@@ -421,7 +421,7 @@ private fun ConfigPill(
     modifier: Modifier = Modifier,
     onClick: () -> Unit
 ) {
-    val palette = AurisColors
+    val palette = CinencciColors
     Box(
         modifier = modifier
             .defaultMinSize(minHeight = 36.dp)
@@ -454,7 +454,7 @@ private fun ObservatorySliderRow(
     accent: Color,
     onChange: (Float) -> Unit
 ) {
-    val palette = AurisColors
+    val palette = CinencciColors
     Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
         FlowRow(
             modifier = Modifier.fillMaxWidth(),

@@ -125,7 +125,7 @@ fun resolvePlaybackBadge(
                     rawBadge.contains("UNVERIFIED") ->
                     PlaybackBadgeTone.WARNING
                 rawBadge.endsWith("+DSP") ||
-                    rawBadge.contains("AURIS SOUND") ||
+                    rawBadge.contains("CINENCCI SOUND") ||
                     rawBadge.startsWith("SHARED") ||
                     rawBadge.startsWith("BLUETOOTH") ||
                     rawBadge.startsWith("STEMS") ||
@@ -149,7 +149,7 @@ fun resolvePlaybackBadge(
         PlaybackLifecycleState.IDLE,
         PlaybackLifecycleState.STOPPED -> {
             val idleBadge = when {
-                signalPath.transportBadge.contains("AURIS SOUND") -> signalPath.transportBadge
+                signalPath.transportBadge.contains("CINENCCI SOUND") -> signalPath.transportBadge
                 isDspEnabled -> "STANDARD+DSP"
                 else -> "STANDARD"
             }
@@ -157,7 +157,7 @@ fun resolvePlaybackBadge(
                 badgeText = idleBadge,
                 lifecycleLabel = lifecycleState.label,
                 detailLabel = signalPath.halStatus,
-                tone = if (isDspEnabled || idleBadge.contains("AURIS SOUND")) PlaybackBadgeTone.ACCENT else PlaybackBadgeTone.NEUTRAL,
+                tone = if (isDspEnabled || idleBadge.contains("CINENCCI SOUND")) PlaybackBadgeTone.ACCENT else PlaybackBadgeTone.NEUTRAL,
                 isExclusiveActive = false,
                 isMmapActive = false,
                 isBitPerfectActive = false,

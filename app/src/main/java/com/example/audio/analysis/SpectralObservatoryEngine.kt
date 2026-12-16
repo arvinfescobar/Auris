@@ -20,7 +20,7 @@ import kotlin.math.pow
 import kotlin.math.roundToInt
 
 /**
- * Lock-free SPSC PCM monitoring engine driving the Auris Spectral Observatory.
+ * Lock-free SPSC PCM monitoring engine driving the Cinencci Spectral Observatory.
  *
  * Threading guarantees:
  * - Audio / decoder threads write into fixed-capacity ring buffers with zero locks and zero heap allocations.
@@ -110,7 +110,7 @@ class SpectralObservatoryEngine {
         synchronized(workerLock) {
             if (workerExecutor != null) return
             val exec = Executors.newSingleThreadScheduledExecutor { r ->
-                Thread(r, "AurisSpectralWorker").apply {
+                Thread(r, "CinencciSpectralWorker").apply {
                     isDaemon = true
                     priority = Thread.NORM_PRIORITY
                 }

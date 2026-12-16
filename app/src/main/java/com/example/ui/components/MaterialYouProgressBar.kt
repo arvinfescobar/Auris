@@ -57,8 +57,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.data.model.Track
 import com.example.data.model.TrackBookmark
-import com.example.ui.theme.AurisColors
-import com.example.ui.theme.materialyou.AurisMaterialYou
+import com.example.ui.theme.CinencciColors
+import com.example.ui.theme.materialyou.CinencciMaterialYou
 import com.example.ui.theme.materialyou.MaterialYouProgressBarConfig
 import com.example.ui.theme.materialyou.ProgressBarStyle
 import com.example.ui.theme.materialyou.ProgressColorSource
@@ -93,10 +93,10 @@ fun MaterialYouPlaybackSeekBar(
     modifier: Modifier = Modifier
 ) {
     val scheme = MaterialTheme.colorScheme
-    val my = AurisMaterialYou
+    val my = CinencciMaterialYou
     val density = LocalDensity.current
     val haptic = LocalHapticFeedback.current
-    val palette = AurisColors
+    val palette = CinencciColors
 
     val albumAccent = if (config.colorSource == ProgressColorSource.ALBUM_ART_DERIVED) {
         rememberAlbumArtDerivedColor(

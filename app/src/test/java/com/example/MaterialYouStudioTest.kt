@@ -27,14 +27,14 @@ import com.example.data.art.ArtworkManager
 import com.example.ui.components.SplashScreen
 import com.example.ui.screens.SettingsScreen
 import com.example.ui.screens.studio.MaterialYouStudioSheet
-import com.example.ui.theme.AurisColors
-import com.example.ui.theme.AurisTheme
-import com.example.ui.theme.DarkAurisPalette
-import com.example.ui.theme.LightAurisPalette
+import com.example.ui.theme.CinencciColors
+import com.example.ui.theme.CinencciTheme
+import com.example.ui.theme.DarkCinencciPalette
+import com.example.ui.theme.LightCinencciPalette
 import com.example.ui.theme.materialyou.AppIconSwitcher
 import com.example.ui.theme.materialyou.AppIconVariant
 import com.example.ui.theme.materialyou.ArtworkShape
-import com.example.ui.theme.materialyou.AurisMaterialYou
+import com.example.ui.theme.materialyou.CinencciMaterialYou
 import com.example.ui.theme.materialyou.LibraryCardStyle
 import com.example.ui.theme.materialyou.MaterialYouColorConfig
 import com.example.ui.theme.materialyou.MaterialYouColorSource
@@ -48,7 +48,7 @@ import com.example.ui.theme.materialyou.TypographyAxisSpec
 import com.example.ui.theme.materialyou.TypographyRole
 import com.example.ui.theme.materialyou.buildMaterialYouColorScheme
 import com.example.ui.theme.materialyou.ensureContrastForeground
-import com.example.ui.widget.AurisMusicWidgetProvider
+import com.example.ui.widget.CinencciMusicWidgetProvider
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -84,18 +84,18 @@ class MaterialYouStudioTest {
             .edit().clear().commit()
         context.getSharedPreferences(DspPreferencesStore.PREFS_NAME, Context.MODE_PRIVATE)
             .edit().clear().commit()
-        context.getSharedPreferences("auris_widget_state_v1", Context.MODE_PRIVATE)
+        context.getSharedPreferences("cinencci_widget_state_v1", Context.MODE_PRIVATE)
             .edit().clear().commit()
-        AurisMusicWidgetProvider.flushPendingArtworkJobsForTest()
-        AurisMusicWidgetProvider.resetInMemoryStateForTest()
+        CinencciMusicWidgetProvider.flushPendingArtworkJobsForTest()
+        CinencciMusicWidgetProvider.resetInMemoryStateForTest()
         ArtworkManager.clearMemoryCache()
         clearFileProviderStaticCacheForTest()
     }
 
     @After
     fun tearDown() {
-        AurisMusicWidgetProvider.flushPendingArtworkJobsForTest()
-        AurisMusicWidgetProvider.resetInMemoryStateForTest()
+        CinencciMusicWidgetProvider.flushPendingArtworkJobsForTest()
+        CinencciMusicWidgetProvider.resetInMemoryStateForTest()
         ArtworkManager.clearMemoryCache()
         clearFileProviderStaticCacheForTest()
     }
@@ -246,24 +246,24 @@ class MaterialYouStudioTest {
         composeTestRule.setContent {
             val isDark = mode != 1
             val isMy = mode == 2
-            AurisTheme(
+            CinencciTheme(
                 darkTheme = isDark,
                 isMaterialYou = isMy,
                 materialYouConfig = MaterialYouConfig()
             ) {
-                observedActive = AurisMaterialYou.isActive
-                observedAccent = AurisColors.electricCyan
-                observedSurface = AurisColors.elevatedSurface
+                observedActive = CinencciMaterialYou.isActive
+                observedAccent = CinencciColors.electricCyan
+                observedSurface = CinencciColors.elevatedSurface
             }
         }
         composeTestRule.waitForIdle()
         assertFalse(observedActive)
-        assertEquals(DarkAurisPalette.electricCyan, observedAccent)
+        assertEquals(DarkCinencciPalette.electricCyan, observedAccent)
 
         mode = 1
         composeTestRule.waitForIdle()
         assertFalse(observedActive)
-        assertEquals(LightAurisPalette.elevatedSurface, observedSurface)
+        assertEquals(LightCinencciPalette.elevatedSurface, observedSurface)
 
         mode = 2
         composeTestRule.waitForIdle()
@@ -276,7 +276,7 @@ class MaterialYouStudioTest {
         var studioDismissed = false
 
         composeTestRule.setContent {
-            AurisTheme(darkTheme = true, isMaterialYou = true, materialYouConfig = latestConfig) {
+            CinencciTheme(darkTheme = true, isMaterialYou = true, materialYouConfig = latestConfig) {
                 MaterialYouStudioSheet(
                     activeConfig = latestConfig,
                     profiles = MaterialYouRepository.builtInProfiles(),
@@ -334,7 +334,7 @@ class MaterialYouStudioTest {
         val settings = AudiophileSettings(themeMode = AppThemeMode.MATERIAL_YOU)
 
         composeTestRule.setContent {
-            AurisTheme(darkTheme = true, isMaterialYou = true, materialYouConfig = MaterialYouConfig()) {
+            CinencciTheme(darkTheme = true, isMaterialYou = true, materialYouConfig = MaterialYouConfig()) {
                 SettingsScreen(
                     settings = settings,
                     onOutputEngineChange = {},
@@ -361,12 +361,12 @@ class MaterialYouStudioTest {
     @Test
     fun `splash screen renders material you variant when active and original when inactive`() {
         composeTestRule.setContent {
-            AurisTheme(darkTheme = true, isMaterialYou = true, materialYouConfig = MaterialYouConfig()) {
+            CinencciTheme(darkTheme = true, isMaterialYou = true, materialYouConfig = MaterialYouConfig()) {
                 SplashScreen(onSplashFinished = {})
             }
         }
         composeTestRule.waitForIdle()
-        composeTestRule.onNodeWithTag("auris_material_you_splash").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("cinencci_material_you_splash").assertIsDisplayed()
     }
 
     @Test
@@ -388,10 +388,10 @@ class MaterialYouStudioTest {
             val originalBytesCopy = coverFile.readBytes()
             val trackFile = File(tempDir, "master.flac").apply { writeBytes(byteArrayOf(1, 2, 3)) }
 
-            AurisMusicWidgetProvider.updatePlaybackState(
+            CinencciMusicWidgetProvider.updatePlaybackState(
                 context = context,
                 title = "Studio Master Adaptive",
-                artist = "Auris Ensemble",
+                artist = "Cinencci Ensemble",
                 album = "Reference Sessions",
                 isPlaying = true,
                 artworkDrawable = null,
@@ -403,9 +403,9 @@ class MaterialYouStudioTest {
                 trackFilePath = trackFile.absolutePath,
                 trackSignatureHash = "adaptive_sig"
             )
-            AurisMusicWidgetProvider.flushPendingArtworkJobsForTest()
+            CinencciMusicWidgetProvider.flushPendingArtworkJobsForTest()
 
-            val boundedBmp = AurisMusicWidgetProvider.getLastDecodedArtworkBitmapForTest()
+            val boundedBmp = CinencciMusicWidgetProvider.getLastDecodedArtworkBitmapForTest()
             assertNotNull(boundedBmp)
             assertEquals("Widget cover art must remain true-color 32-bit ARGB_8888 (no RGB_565 banding)", Bitmap.Config.ARGB_8888, boundedBmp!!.config)
             assertTrue(boundedBmp.width in 48..352 && boundedBmp.height in 48..352)
@@ -415,13 +415,13 @@ class MaterialYouStudioTest {
                 boundedBmp.allocationByteCount <= 524_288
             )
 
-            val studioGeom = AurisMusicWidgetProvider.resolveGeometryForKindForTest(
+            val studioGeom = CinencciMusicWidgetProvider.resolveGeometryForKindForTest(
                 context = context,
-                kind = com.example.ui.theme.materialyou.AurisWidgetKind.STUDIO
+                kind = com.example.ui.theme.materialyou.CinencciWidgetKind.STUDIO
             )
-            val compactGeom = AurisMusicWidgetProvider.resolveGeometryForKindForTest(
+            val compactGeom = CinencciMusicWidgetProvider.resolveGeometryForKindForTest(
                 context = context,
-                kind = com.example.ui.theme.materialyou.AurisWidgetKind.COMPACT
+                kind = com.example.ui.theme.materialyou.CinencciWidgetKind.COMPACT
             )
             assertTrue(
                 "Studio widget resolution (${studioGeom.targetResolutionPx}) should exceed Compact pill (${compactGeom.targetResolutionPx})",
@@ -445,14 +445,14 @@ class MaterialYouStudioTest {
                 putInt(AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT, 160)
                 putInt(AppWidgetManager.OPTION_APPWIDGET_MAX_HEIGHT, 180)
             }
-            val enlargedGeom = AurisMusicWidgetProvider.resolveGeometryForKindForTest(
+            val enlargedGeom = CinencciMusicWidgetProvider.resolveGeometryForKindForTest(
                 context = context,
-                kind = com.example.ui.theme.materialyou.AurisWidgetKind.STUDIO,
+                kind = com.example.ui.theme.materialyou.CinencciWidgetKind.STUDIO,
                 options = enlargedOpts
             )
-            val compactStudioGeom = AurisMusicWidgetProvider.resolveGeometryForKindForTest(
+            val compactStudioGeom = CinencciMusicWidgetProvider.resolveGeometryForKindForTest(
                 context = context,
-                kind = com.example.ui.theme.materialyou.AurisWidgetKind.STUDIO,
+                kind = com.example.ui.theme.materialyou.CinencciWidgetKind.STUDIO,
                 options = smallOpts
             )
             assertTrue(enlargedGeom.targetResolutionPx >= compactStudioGeom.targetResolutionPx)
@@ -468,10 +468,10 @@ class MaterialYouStudioTest {
             smallFile.outputStream().use { smallBmp.compress(Bitmap.CompressFormat.PNG, 100, it) }
             smallBmp.recycle()
 
-            AurisMusicWidgetProvider.updatePlaybackState(
+            CinencciMusicWidgetProvider.updatePlaybackState(
                 context = context,
                 title = "Small Wide Track",
-                artist = "Auris Ensemble",
+                artist = "Cinencci Ensemble",
                 album = "Pocket EP",
                 isPlaying = false,
                 artworkDrawable = null,
@@ -480,19 +480,19 @@ class MaterialYouStudioTest {
                 trackFilePath = trackFile.absolutePath,
                 trackSignatureHash = "small_wide_sig"
             )
-            AurisMusicWidgetProvider.flushPendingArtworkJobsForTest()
-            val smallDecoded = AurisMusicWidgetProvider.getLastDecodedArtworkBitmapForTest()
+            CinencciMusicWidgetProvider.flushPendingArtworkJobsForTest()
+            val smallDecoded = CinencciMusicWidgetProvider.getLastDecodedArtworkBitmapForTest()
             assertNotNull(smallDecoded)
             assertEquals(Bitmap.Config.ARGB_8888, smallDecoded!!.config)
             assertEquals(smallDecoded.width, smallDecoded.height)
             assertTrue("Must not upscale small cover art (${smallDecoded.width}px)", smallDecoded.width <= 96)
 
             // Resize notification & refresh trigger work cleanly
-            AurisMusicWidgetProvider.refreshAllWidgets(context)
+            CinencciMusicWidgetProvider.refreshAllWidgets(context)
             val mgr = AppWidgetManager.getInstance(context)
-            AurisMusicWidgetProvider().onUpdate(context, mgr, intArrayOf(42))
-            AurisMusicWidgetProvider().onAppWidgetOptionsChanged(context, mgr, 42, enlargedOpts)
-            AurisMusicWidgetProvider.flushPendingArtworkJobsForTest()
+            CinencciMusicWidgetProvider().onUpdate(context, mgr, intArrayOf(42))
+            CinencciMusicWidgetProvider().onAppWidgetOptionsChanged(context, mgr, 42, enlargedOpts)
+            CinencciMusicWidgetProvider.flushPendingArtworkJobsForTest()
 
             // Switch App Icon variant and verify component enabled state
             val switched = AppIconSwitcher.applyVariant(context, AppIconVariant.MATERIAL_YOU)

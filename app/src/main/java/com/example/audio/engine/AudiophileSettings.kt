@@ -104,7 +104,7 @@ data class AudiophileSettings(
     val spectrumVisualizerDamping: SpectrumVisualizerDamping = SpectrumVisualizerDamping.SILK,
     val spectrumVisualizerShowPeaks: Boolean = true,
     val isSpectrumColorEnabled: Boolean = false,
-    val isAurisSoundEnabled: Boolean = false,
+    val isCinencciSoundEnabled: Boolean = false,
     val isShakeToShuffleEnabled: Boolean = true,
     val shakeSensitivity: ShakeSensitivity = ShakeSensitivity.BALANCED
 )

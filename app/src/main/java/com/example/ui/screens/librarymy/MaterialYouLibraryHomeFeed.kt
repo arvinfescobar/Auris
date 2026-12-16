@@ -58,7 +58,7 @@ import com.example.ui.components.TrackItem
 import com.example.ui.screens.AlbumGroup
 import com.example.ui.screens.FolderGroup
 import com.example.ui.theme.materialyou.ArtworkSurface
-import com.example.ui.theme.materialyou.AurisMaterialYou
+import com.example.ui.theme.materialyou.CinencciMaterialYou
 import com.example.ui.theme.materialyou.LibraryArchetype
 import com.example.ui.theme.materialyou.LibraryDestination
 import com.example.ui.theme.materialyou.LibraryHomeSectionConfig
@@ -98,7 +98,7 @@ fun MaterialYouLibraryHomeFeed(
     onScanClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val my = AurisMaterialYou
+    val my = CinencciMaterialYou
     val scheme = MaterialTheme.colorScheme
     val libCfg = my.config.library
     val metrics = remember(libCfg.archetype, libCfg) { metricsForArchetype(libCfg.archetype, libCfg) }
@@ -239,7 +239,7 @@ private fun MyEditorialHeroBanner(
     onPlaySpotlight: () -> Unit,
     onShuffleAll: () -> Unit
 ) {
-    val my = AurisMaterialYou
+    val my = CinencciMaterialYou
     val scheme = MaterialTheme.colorScheme
     val libCfg = my.config.library
     val cornerDp = libCfg.heroCornerRadiusDp.coerceIn(10f, 36f).dp
@@ -381,7 +381,7 @@ private fun MyHomeSectionBlock(
     onPlayNext: (Track) -> Unit,
     onAddToQueue: (Track) -> Unit
 ) {
-    val my = AurisMaterialYou
+    val my = CinencciMaterialYou
     val scheme = MaterialTheme.colorScheme
     val libCfg = my.config.library
     val maxN = section.maxItems.coerceIn(2, 24)
@@ -656,7 +656,7 @@ private fun MySquareTrackCard(
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val my = AurisMaterialYou
+    val my = CinencciMaterialYou
     val scheme = MaterialTheme.colorScheme
     val libCfg = my.config.library
     Column(
@@ -720,7 +720,7 @@ private fun MyAlbumShelfCard(
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val my = AurisMaterialYou
+    val my = CinencciMaterialYou
     val scheme = MaterialTheme.colorScheme
     val libCfg = my.config.library
     Column(
@@ -775,7 +775,7 @@ private fun MyArtistPillCard(
     rawArtworkEnabled: Boolean,
     onClick: () -> Unit
 ) {
-    val my = AurisMaterialYou
+    val my = CinencciMaterialYou
     val scheme = MaterialTheme.colorScheme
     val libCfg = my.config.library
     Row(
@@ -825,7 +825,7 @@ private fun MyGenreDeckCard(
     rawArtworkEnabled: Boolean,
     onClick: () -> Unit
 ) {
-    val my = AurisMaterialYou
+    val my = CinencciMaterialYou
     val scheme = MaterialTheme.colorScheme
     val libCfg = my.config.library
     Column(
@@ -874,7 +874,7 @@ private fun MyPlaylistRowTile(
     playlist: PlaylistWithCount,
     onClick: () -> Unit
 ) {
-    val my = AurisMaterialYou
+    val my = CinencciMaterialYou
     val scheme = MaterialTheme.colorScheme
     val libCfg = my.config.library
     Row(
@@ -915,7 +915,7 @@ private fun MyFolderRowTile(
     folder: FolderGroup,
     onClick: () -> Unit
 ) {
-    val my = AurisMaterialYou
+    val my = CinencciMaterialYou
     val scheme = MaterialTheme.colorScheme
     val libCfg = my.config.library
     Row(
@@ -953,7 +953,7 @@ private fun MyFolderRowTile(
 
 @Composable
 private fun MyInlineHintCard(message: String) {
-    val my = AurisMaterialYou
+    val my = CinencciMaterialYou
     val scheme = MaterialTheme.colorScheme
     Box(
         modifier = Modifier
@@ -973,7 +973,7 @@ private fun MyInlineHintCard(message: String) {
 
 @Composable
 private fun MyEmptyHomeBanner(onScanClick: () -> Unit) {
-    val my = AurisMaterialYou
+    val my = CinencciMaterialYou
     val scheme = MaterialTheme.colorScheme
     Column(
         modifier = Modifier

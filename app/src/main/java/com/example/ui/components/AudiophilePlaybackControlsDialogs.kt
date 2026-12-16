@@ -88,7 +88,7 @@ import androidx.compose.ui.unit.sp
 import com.example.audio.engine.BookmarkPlaybackState
 import com.example.data.model.TrackBookmark
 import com.example.ui.theme.AuroraBlue
-import com.example.ui.theme.AurisColors
+import com.example.ui.theme.CinencciColors
 import com.example.ui.theme.PlusJakartaSans
 import java.util.Locale
 import kotlin.math.roundToInt
@@ -117,7 +117,7 @@ fun AbLoopDialog(
     onSaveLoopBookmark: ((Long, Long, String) -> Unit)? = null,
     onDismiss: () -> Unit
 ) {
-    val palette = AurisColors
+    val palette = CinencciColors
     val aMs = loopStartMs ?: 0L
     val bMs = loopEndMs ?: durationMs.takeIf { it > 0 } ?: (aMs + 10000L)
     val loopDurationSec = if (bMs > aMs) (bMs - aMs) / 1000.0 else 0.0
@@ -438,7 +438,7 @@ fun AbLoopDialog(
 
 @Composable
 private fun StepButton(label: String, onClick: () -> Unit) {
-    val palette = AurisColors
+    val palette = CinencciColors
     Box(
         modifier = Modifier
             .defaultMinSize(minWidth = 42.dp, minHeight = 36.dp)
@@ -464,7 +464,7 @@ fun PlaybackSpeedDialog(
     onResetSpeed: () -> Unit,
     onDismiss: () -> Unit
 ) {
-    val palette = AurisColors
+    val palette = CinencciColors
     var speedSlider by remember(playbackSpeed) { mutableFloatStateOf(playbackSpeed) }
 
     AlertDialog(
@@ -616,7 +616,7 @@ fun TrackBookmarksSheet(
     onStopBookmarkPlayback: () -> Unit = {},
     onDismiss: () -> Unit
 ) {
-    val palette = AurisColors
+    val palette = CinencciColors
     var newBookmarkName by remember { mutableStateOf("") }
     var editingBookmark by remember { mutableStateOf<TrackBookmark?>(null) }
     var editedName by remember { mutableStateOf("") }
@@ -948,7 +948,7 @@ fun PlayAsPositionDialog(
     onConfirmPosition: (Int) -> Unit,
     onDismiss: () -> Unit
 ) {
-    val palette = AurisColors
+    val palette = CinencciColors
     // Target position cannot be 1 (1 is currently playing track in queue)
     val minPos = if (isPlaylist) 1 else 2
     val maxPos = totalCount.coerceAtLeast(minPos)
@@ -1111,7 +1111,7 @@ fun SleepTimerSheet(
     onSetSleepTimerEndOfTrack: () -> Unit,
     onDismiss: () -> Unit
 ) {
-    val palette = AurisColors
+    val palette = CinencciColors
     val quickPresets = remember { listOf(15, 30, 45, 60, 90) }
     var isEndOfTrackSelected by remember(sleepTimerRemainingSec) {
         mutableStateOf(sleepTimerRemainingSec == -1)
@@ -1183,7 +1183,7 @@ fun SleepTimerSheet(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .aurisGlassPanel(
+                        .cinencciGlassPanel(
                             shape = RoundedCornerShape(14.dp),
                             tintColor = palette.electricCyan,
                             tintAlpha = if (palette.isDark) 0.14f else 0.12f,
@@ -1255,7 +1255,7 @@ fun SleepTimerSheet(
                         Box(
                             modifier = Modifier
                                 .defaultMinSize(minHeight = 40.dp)
-                                .aurisGlassPanel(
+                                .cinencciGlassPanel(
                                     shape = RoundedCornerShape(12.dp),
                                     tintColor = if (selected) palette.electricCyan else palette.secondarySurface,
                                     tintAlpha = if (selected) (if (palette.isDark) 0.24f else 0.18f) else (if (palette.isDark) 0.58f else 0.68f),
@@ -1283,7 +1283,7 @@ fun SleepTimerSheet(
                     Box(
                         modifier = Modifier
                             .defaultMinSize(minHeight = 40.dp)
-                            .aurisGlassPanel(
+                            .cinencciGlassPanel(
                                 shape = RoundedCornerShape(12.dp),
                                 tintColor = if (isEndOfTrackSelected) palette.electricCyan else palette.secondarySurface,
                                 tintAlpha = if (isEndOfTrackSelected) (if (palette.isDark) 0.24f else 0.18f) else (if (palette.isDark) 0.58f else 0.68f),
@@ -1334,7 +1334,7 @@ fun SleepTimerSheet(
                     Box(
                         modifier = Modifier
                             .defaultMinSize(minWidth = 44.dp, minHeight = 44.dp)
-                            .aurisGlassPanel(shape = RoundedCornerShape(12.dp))
+                            .cinencciGlassPanel(shape = RoundedCornerShape(12.dp))
                             .clickable {
                                 isEndOfTrackSelected = false
                                 val next = (parsedMinutes - 5).coerceIn(1, 360)
@@ -1374,7 +1374,7 @@ fun SleepTimerSheet(
                     Box(
                         modifier = Modifier
                             .defaultMinSize(minWidth = 44.dp, minHeight = 44.dp)
-                            .aurisGlassPanel(shape = RoundedCornerShape(12.dp))
+                            .cinencciGlassPanel(shape = RoundedCornerShape(12.dp))
                             .clickable {
                                 isEndOfTrackSelected = false
                                 val next = (parsedMinutes + 5).coerceIn(1, 360)

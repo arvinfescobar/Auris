@@ -64,7 +64,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.data.model.Track
-import com.example.ui.theme.materialyou.AurisMaterialYou
+import com.example.ui.theme.materialyou.CinencciMaterialYou
 import com.example.ui.theme.materialyou.LibraryNavBarStyle
 import com.example.ui.theme.materialyou.LibraryTypographyRole
 import com.example.ui.theme.materialyou.MaterialYouConfig
@@ -81,7 +81,7 @@ fun MaterialYouLibraryStudioSheet(
 ) {
     BackHandler(onBack = onDismiss)
 
-    val my = AurisMaterialYou
+    val my = CinencciMaterialYou
     val scheme = MaterialTheme.colorScheme
 
     var draftLib by remember { mutableStateOf(activeConfig.library) }
@@ -356,7 +356,7 @@ private fun LibraryStudioLivePreviewCard(
     isTablet: Boolean,
     modifier: Modifier = Modifier
 ) {
-    val my = AurisMaterialYou
+    val my = CinencciMaterialYou
     val scheme = MaterialTheme.colorScheme
     val visibleSections = draftLib.homeSections.filter { it.visible }.take(3)
     val navPreviewOrder = draftLib.categoryOrder.take(if (isTablet) 5 else 4)

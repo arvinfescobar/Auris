@@ -71,7 +71,7 @@ data class NativeUsbDacTelemetry(
 }
 
 /**
- * Kotlin JNI bridge to AurisUsbDacEngine (libusb UAC1 / UAC2 / UAC3 userspace PCM driver).
+ * Kotlin JNI bridge to CinencciUsbDacEngine (libusb UAC1 / UAC2 / UAC3 userspace PCM driver).
  * Completely independent from Android's AudioTrack / AAudio mixer paths.
  */
 class NativeUsbDacEngine {

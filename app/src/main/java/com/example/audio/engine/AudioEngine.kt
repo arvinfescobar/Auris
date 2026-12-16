@@ -21,7 +21,7 @@ import com.example.audio.analysis.SpectralObservatoryEngine
 import com.example.audio.bluetooth.BluetoothAudioManager
 import com.example.audio.capabilities.DeviceAudioCapabilitiesInspector
 import com.example.audio.capabilities.DeviceAudioCapabilityReport
-import com.example.audio.decoder.AurisMediaDecoder
+import com.example.audio.decoder.CinencciMediaDecoder
 import com.example.audio.decoder.LoopConfig
 import com.example.audio.decoder.SpeedConfig
 import com.example.audio.decoder.StreamRuntimeTelemetry
@@ -43,7 +43,7 @@ import com.example.audio.hal.AdaptiveDmaBufferPlan
 import com.example.audio.hal.DirectHalManager
 import com.example.audio.nativeengine.NativeAAudioEngine
 import com.example.audio.nativeengine.NativeDecodeEngine
-import com.example.audio.service.AurisPlaybackService
+import com.example.audio.service.CinencciPlaybackService
 import com.example.audio.spatial.HeadOrientationEuler
 import com.example.audio.spatial.HeadTrackingSensorManager
 import com.example.audio.spatial.NativeSpatialEngine
@@ -62,7 +62,14 @@ import com.example.data.model.DynamicRangeSource
 import com.example.data.model.Track
 import com.example.data.model.TrackBookmark
 import com.example.data.scanner.BackgroundEnrichmentEngine
-import com.example.ui.widget.AurisMusicWidgetProvider
+import com.example.audio.radio.DataLimitUnit
+import com.example.audio.radio.DataResetPeriod
+import com.example.audio.radio.DataTrackingScope
+import com.example.audio.radio.RadioCategory
+import com.example.audio.radio.RadioPlaybackManager
+import com.example.audio.radio.RadioPlaybackState
+import com.example.audio.radio.RadioStation
+import com.example.ui.widget.CinencciMusicWidgetProvider
 import java.io.File
 import java.util.concurrent.atomic.AtomicLong
 import kotlinx.coroutines.CoroutineScope
@@ -151,14 +158,14 @@ data class SignalPathInfo(
 data class AudioEngineDiagnostics(
     val androidVersion: String = "Android ${Build.VERSION.RELEASE ?: Build.VERSION.SDK_INT.toString()} (API ${Build.VERSION.SDK_INT})",
     val deviceModel: String = "${Build.MANUFACTURER} ${Build.MODEL}".trim(),
-    val aurisVersionBuild: String = "${BuildConfig.VERSION_NAME} (Build ${BuildConfig.VERSION_CODE})",
+    val cinencciVersionBuild: String = "${BuildConfig.VERSION_NAME} (Build ${BuildConfig.VERSION_CODE})",
     val audioApi: String = "AudioTrack",
     val requestedSharingMode: String = "EXCLUSIVE (Requested)",
     val actualSharingMode: String = "SHARED",
     val mmapStatus: String = if (NativeAAudioEngine.isNativeLoaded()) {
-        "Idle (Native libauris_aaudio Ready • Pending Stream)"
+        "Idle (Native libcinencci_aaudio Ready • Pending Stream)"
     } else {
-        "False (AudioTrack backend; native libauris_aaudio unavailable)"
+        "False (AudioTrack backend; native libcinencci_aaudio unavailable)"
     },
     val rawPcmStatus: String = "Idle (RAW PCM Requested • Pending Stream)",
     val performanceMode: String = "LOW_LATENCY",
@@ -206,7 +213,7 @@ class AudioEngine(private val context: Context) {
     val directHalManager = DirectHalManager(context)
     val dspProcessor = DspProcessor(context)
     val spectralObservatory = SpectralObservatoryEngine()
-    private val mediaDecoder = AurisMediaDecoder(context)
+    private val mediaDecoder = CinencciMediaDecoder(context)
 
     private val _dspSettings = MutableStateFlow(dspPrefsStore.loadSettings())
     val dspSettings: StateFlow<DspSettings> = _dspSettings.asStateFlow()
@@ -430,6 +437,14 @@ class AudioEngine(private val context: Context) {
     val usbGenericDriverManager = UsbGenericDriverManager(context)
     val genericDriverDiagnostics: StateFlow<GenericDriverDiagnostics> = usbGenericDriverManager.diagnostics
     val capabilitiesInspector = DeviceAudioCapabilitiesInspector(context)
+    val radioPlaybackManager = RadioPlaybackManager(context)
+    val radioState: StateFlow<RadioPlaybackState> = radioPlaybackManager.radioState
+    val radioStations: StateFlow<List<RadioStation>> = radioPlaybackManager.allStations
+    val radioFavoriteStations: StateFlow<List<RadioStation>> = radioPlaybackManager.favoriteStations
+    val radioRecentStations: StateFlow<List<RadioStation>> = radioPlaybackManager.recentStations
+    val radioCategory: StateFlow<RadioCategory> = radioPlaybackManager.selectedCategory
+    val radioSearchQuery: StateFlow<String> = radioPlaybackManager.searchQuery
+    val radioDirectoryLoading: StateFlow<Boolean> = radioPlaybackManager.isDirectoryLoading
     var onGhostTrackDetected: ((Track) -> Unit)? = null
 
     private val _capabilityReport = MutableStateFlow(DeviceAudioCapabilityReport())
@@ -510,6 +525,7 @@ class AudioEngine(private val context: Context) {
             _analogVolumeFraction.value
         )
         spectralObservatory.startWorker()
+        radioPlaybackManager.initialize()
         val savedSofa = spatialPresetStore.loadSavedSofaMetadata()
         cachedSofaMetadata = savedSofa
         if (savedSofa != null && NativeSpatialEngine.isLibraryLoaded) {
@@ -534,13 +550,13 @@ class AudioEngine(private val context: Context) {
         val initialConv = _dspSettings.value.convolution
         val initialExt = computeExternalAudioOutputConnected()
         _isExternalAudioOutputConnected.value = initialExt
-        if (!initialExt && _settings.value.isAurisSoundEnabled) {
-            val disarmed = _settings.value.copy(isAurisSoundEnabled = false)
+        if (!initialExt && _settings.value.isCinencciSoundEnabled) {
+            val disarmed = _settings.value.copy(isCinencciSoundEnabled = false)
             _settings.value = disarmed
             enginePrefsStore.saveSettings(disarmed)
-            dspProcessor.setAurisSoundEnabled(false)
+            dspProcessor.setCinencciSoundEnabled(false)
         } else {
-            dspProcessor.setAurisSoundEnabled(initialExt && _settings.value.isAurisSoundEnabled)
+            dspProcessor.setCinencciSoundEnabled(initialExt && _settings.value.isCinencciSoundEnabled)
         }
         dspProcessor.updateFiltersWithoutFir(_dspSettings.value, 48000)
         if (initialConv.isEnabled) {
@@ -611,17 +627,17 @@ class AudioEngine(private val context: Context) {
             val trackNow = _currentTrack.value
             val updatedTrackRate = trackNow?.sampleRate?.coerceIn(8000, 768000) ?: 48000
             val activeFirSum = if (current.convolution.isEnabled) _firSummary.value else null
-            val aurisBoostDb = dspProcessor.getAurisSoundPredictedBoostDb()
+            val cinencciBoostDb = dspProcessor.getCinencciSoundPredictedBoostDb()
             val resolvedAuto = DspProcessor.resolveAutoPreampDb(
                 settings = current,
                 sampleRate = updatedTrackRate,
                 firSummary = activeFirSum,
                 trackReplayGainDb = currentTrackReplayGainDb,
                 trackReplayGainPeak = currentTrackReplayGainPeak,
-                extraAurisSoundBoostDb = aurisBoostDb
+                extraCinencciSoundBoostDb = cinencciBoostDb
             )
             _dspClipTelemetry.value = telemetry.copy(
-                recommendedPreampDb = if ((current.isMasterDspEnabled || aurisBoostDb > 0.01f) && current.replayGain.preventClipping) {
+                recommendedPreampDb = if ((current.isMasterDspEnabled || cinencciBoostDb > 0.01f) && current.replayGain.preventClipping) {
                     lockedAutoPreampDb ?: resolvedAuto
                 } else {
                     resolvedAuto
@@ -659,7 +675,7 @@ class AudioEngine(private val context: Context) {
                 val callback = object : AudioDeviceCallback() {
                     override fun onAudioDevicesAdded(addedDevices: Array<out AudioDeviceInfo>?) {
                         refreshAudioRouteVolumeLabel()
-                        refreshExternalAudioOutputAndSyncAurisSound()
+                        refreshExternalAudioOutputAndSyncCinencciSound()
                         updateSignalPath()
                         val rate = lastTelemetry?.actualSampleRate?.takeIf { it > 0 } ?: 48000
                         val buf = lastTelemetry?.bufferSizeInFrames?.takeIf { it > 0 } ?: _settings.value.latencyProfile.frames
@@ -687,7 +703,7 @@ class AudioEngine(private val context: Context) {
                             pause()
                         }
                         refreshAudioRouteVolumeLabel()
-                        refreshExternalAudioOutputAndSyncAurisSound()
+                        refreshExternalAudioOutputAndSyncCinencciSound()
                         updateSignalPath()
                         val rate = lastTelemetry?.actualSampleRate?.takeIf { it > 0 } ?: 48000
                         val buf = lastTelemetry?.bufferSizeInFrames?.takeIf { it > 0 } ?: _settings.value.latencyProfile.frames
@@ -750,7 +766,7 @@ class AudioEngine(private val context: Context) {
                         UsbManager.ACTION_USB_DEVICE_ATTACHED -> {
                             usbAudioManager.refreshUsbState()
                             usbGenericDriverManager.refreshDeviceState()
-                            refreshExternalAudioOutputAndSyncAurisSound()
+                            refreshExternalAudioOutputAndSyncCinencciSound()
                             updateSignalPath()
                             refreshDeviceCapabilities()
                             val rate = lastTelemetry?.actualSampleRate?.takeIf { it > 0 } ?: 48000
@@ -761,7 +777,7 @@ class AudioEngine(private val context: Context) {
                         UsbManager.ACTION_USB_DEVICE_DETACHED -> {
                             usbAudioManager.refreshUsbState()
                             usbGenericDriverManager.refreshDeviceState()
-                            refreshExternalAudioOutputAndSyncAurisSound()
+                            refreshExternalAudioOutputAndSyncCinencciSound()
                             if (!_isPlaying.value) {
                                 mediaDecoder.releaseWarmStream()
                                 lastTelemetry = null
@@ -803,7 +819,7 @@ class AudioEngine(private val context: Context) {
             bitPerfectAuditReason = if (nativeReady) {
                 "Idle: Start playback to audit live AAudio Exclusive hardware path."
             } else {
-                "False: Active backend uses Kotlin AudioTrack (STANDARD mode); native libauris_aaudio unavailable."
+                "False: Active backend uses Kotlin AudioTrack (STANDARD mode); native libcinencci_aaudio unavailable."
             },
             dspBypassed = true,
             audioFlingerBypassed = false,
@@ -819,9 +835,9 @@ class AudioEngine(private val context: Context) {
             isMmapExclusiveRequested = true,
             isMmapExclusiveVerified = false,
             mmapAuditReason = if (nativeReady) {
-                "Idle: libauris_aaudio loaded; MMAP Exclusive status verified once stream opens."
+                "Idle: libcinencci_aaudio loaded; MMAP Exclusive status verified once stream opens."
             } else {
-                "False: MMAP direct ring requires native libauris_aaudio C++ stream; active playback uses AudioTrack."
+                "False: MMAP direct ring requires native libcinencci_aaudio C++ stream; active playback uses AudioTrack."
             },
             isRawPcmRequested = _settings.value.isRawPcmEnabled,
             isRawPcmVerified = false,
@@ -898,9 +914,9 @@ class AudioEngine(private val context: Context) {
             isGenericSelected ->
                 "Standby (Generic Driver Selected • Userspace libusb UAC1/2/3)"
             t == null && NativeAAudioEngine.isNativeLoaded() ->
-                "Idle (Native libauris_aaudio Ready • Pending Stream)"
+                "Idle (Native libcinencci_aaudio Ready • Pending Stream)"
             t == null ->
-                "False (AudioTrack backend; native libauris_aaudio unavailable)"
+                "False (AudioTrack backend; native libcinencci_aaudio unavailable)"
             t.audioApi == "AAudio" && t.isMmapUsed -> when (t.mmapVerificationMode) {
                 1 -> "True (Active • Verified by AAudioStream_isMMapUsed)"
                 2 -> "True (Active • AAudio EXCLUSIVE Low-Latency MMAP Grant)"
@@ -911,7 +927,7 @@ class AudioEngine(private val context: Context) {
             t.nativeLoaded ->
                 "False (AudioTrack backend active)"
             else ->
-                "False (AudioTrack backend; native libauris_aaudio unavailable)"
+                "False (AudioTrack backend; native libcinencci_aaudio unavailable)"
         }
         val rawPcmTelemetryStr = when {
             isGenericActive -> "Active • Direct libusb USB Isochronous Integer PCM"
@@ -932,7 +948,7 @@ class AudioEngine(private val context: Context) {
         val neonStatusStr = when {
             andeCaps.isNativeLoaded && andeCaps.hasNeon -> "Active (${andeCaps.architecture}, ${andeCaps.cpuCores} cores, NEON SIMD)"
             andeCaps.isNativeLoaded -> "Scalar Fallback (${andeCaps.architecture}, ${andeCaps.cpuCores} cores)"
-            else -> "JVM Fallback (Native libauris_aaudio unavailable)"
+            else -> "JVM Fallback (Native libcinencci_aaudio unavailable)"
         }
         val audioApiLabel = when {
             isGenericActive -> "libusb UAC (${genDiag.uacVersionLabel})"
@@ -943,7 +959,7 @@ class AudioEngine(private val context: Context) {
         return AudioEngineDiagnostics(
             androidVersion = "Android ${Build.VERSION.RELEASE ?: Build.VERSION.SDK_INT.toString()} (API ${Build.VERSION.SDK_INT})",
             deviceModel = "${Build.MANUFACTURER} ${Build.MODEL}".trim(),
-            aurisVersionBuild = appVer,
+            cinencciVersionBuild = appVer,
             audioApi = audioApiLabel,
             requestedSharingMode = reqSharing,
             actualSharingMode = t?.actualSharingMode ?: if (isGenericSelected) "USB_HOST_DIRECT" else "SHARED",
@@ -992,7 +1008,7 @@ class AudioEngine(private val context: Context) {
         val isWired = !isBt && !isUsb && hasWiredAnalogOutput()
         val heavyDsp = (dsp.isMasterDspEnabled && (dsp.convolution.isEnabled || dsp.spatial.safEnabled)) ||
             (stems.isEnabled && stems.modifiesPcm) ||
-            (st.isAurisSoundEnabled && computeExternalAudioOutputConnected())
+            (st.isCinencciSoundEnabled && computeExternalAudioOutputConnected())
         val sr = t?.actualSampleRate?.takeIf { it > 0 } ?: track?.sampleRate?.takeIf { it > 0 } ?: 48000
         val bits = track?.bitDepth?.takeIf { it > 0 } ?: 16
         val burst = t?.framesPerBurst?.takeIf { it > 0 } ?: halCap.nativeBurstFrames
@@ -1055,18 +1071,18 @@ class AudioEngine(private val context: Context) {
         return false
     }
 
-    private fun refreshExternalAudioOutputAndSyncAurisSound(): Boolean {
+    private fun refreshExternalAudioOutputAndSyncCinencciSound(): Boolean {
         val extConnected = computeExternalAudioOutputConnected()
         _isExternalAudioOutputConnected.value = extConnected
         val cur = _settings.value
-        val effectiveAurisSound = extConnected && cur.isAurisSoundEnabled
-        if (!extConnected && cur.isAurisSoundEnabled) {
-            val disarmed = cur.copy(isAurisSoundEnabled = false)
+        val effectiveCinencciSound = extConnected && cur.isCinencciSoundEnabled
+        if (!extConnected && cur.isCinencciSoundEnabled) {
+            val disarmed = cur.copy(isCinencciSoundEnabled = false)
             _settings.value = disarmed
             enginePrefsStore.saveSettings(disarmed)
         }
-        dspProcessor.setAurisSoundEnabled(effectiveAurisSound)
-        return effectiveAurisSound
+        dspProcessor.setCinencciSoundEnabled(effectiveCinencciSound)
+        return effectiveCinencciSound
     }
 
     private fun acquireAudioFocus(): Int {
@@ -1141,7 +1157,7 @@ class AudioEngine(private val context: Context) {
             val heavyDsp = (_dspSettings.value.isMasterDspEnabled &&
                 (_dspSettings.value.convolution.isEnabled || _dspSettings.value.spatial.safEnabled)) ||
                 (_stemSettings.value.isEnabled && _stemSettings.value.modifiesPcm) ||
-                (st.isAurisSoundEnabled && _isExternalAudioOutputConnected.value)
+                (st.isCinencciSoundEnabled && _isExternalAudioOutputConnected.value)
             val rateHint = _currentTrack.value?.sampleRate ?: 48000
             val warmSnap = mediaDecoder.prewarmOutputStream(
                 engineSettings = st,
@@ -1168,22 +1184,22 @@ class AudioEngine(private val context: Context) {
         }
         val extConnected = computeExternalAudioOutputConnected()
         _isExternalAudioOutputConnected.value = extConnected
-        val clampedAuris = safeSettings.copy(
-            isAurisSoundEnabled = safeSettings.isAurisSoundEnabled && extConnected
+        val clampedCinencci = safeSettings.copy(
+            isCinencciSoundEnabled = safeSettings.isCinencciSoundEnabled && extConnected
         )
-        dspProcessor.setAurisSoundEnabled(clampedAuris.isAurisSoundEnabled)
-        _settings.value = clampedAuris
-        enginePrefsStore.saveSettings(clampedAuris)
-        val audioPathChanged = prevSettings.outputEngine != clampedAuris.outputEngine ||
-            prevSettings.isMmapExclusiveEnabled != clampedAuris.isMmapExclusiveEnabled ||
-            prevSettings.isTransferEngineEnabled != clampedAuris.isTransferEngineEnabled ||
-            prevSettings.transferEngineMode != clampedAuris.transferEngineMode ||
-            prevSettings.routingPreference != clampedAuris.routingPreference ||
-            prevSettings.isRawPcmEnabled != clampedAuris.isRawPcmEnabled
+        dspProcessor.setCinencciSoundEnabled(clampedCinencci.isCinencciSoundEnabled)
+        _settings.value = clampedCinencci
+        enginePrefsStore.saveSettings(clampedCinencci)
+        val audioPathChanged = prevSettings.outputEngine != clampedCinencci.outputEngine ||
+            prevSettings.isMmapExclusiveEnabled != clampedCinencci.isMmapExclusiveEnabled ||
+            prevSettings.isTransferEngineEnabled != clampedCinencci.isTransferEngineEnabled ||
+            prevSettings.transferEngineMode != clampedCinencci.transferEngineMode ||
+            prevSettings.routingPreference != clampedCinencci.routingPreference ||
+            prevSettings.isRawPcmEnabled != clampedCinencci.isRawPcmEnabled
         if (audioPathChanged && !_isPlaying.value) {
-            if (clampedAuris.outputEngine != OutputEngineType.AAUDIO_MMAP_EXCLUSIVE ||
-                !clampedAuris.isTransferEngineEnabled ||
-                clampedAuris.transferEngineMode == TransferEngineMode.STANDARD_PCM
+            if (clampedCinencci.outputEngine != OutputEngineType.AAUDIO_MMAP_EXCLUSIVE ||
+                !clampedCinencci.isTransferEngineEnabled ||
+                clampedCinencci.transferEngineMode == TransferEngineMode.STANDARD_PCM
             ) {
                 mediaDecoder.releaseWarmStream()
                 lastTelemetry = null
@@ -1192,7 +1208,7 @@ class AudioEngine(private val context: Context) {
             }
         }
         updateSignalPath()
-        if (clampedAuris.isGaplessEnabled != prevGapless) {
+        if (clampedCinencci.isGaplessEnabled != prevGapless) {
             preloadNextTrackForGapless()
         }
     }
@@ -1319,12 +1335,12 @@ class AudioEngine(private val context: Context) {
         updateSettings(_settings.value.copy(isSpectrumColorEnabled = enabled))
     }
 
-    fun toggleAurisSound(enabled: Boolean) {
+    fun toggleCinencciSound(enabled: Boolean) {
         val extConnected = computeExternalAudioOutputConnected()
         _isExternalAudioOutputConnected.value = extConnected
         val effective = enabled && extConnected
-        dspProcessor.setAurisSoundEnabled(effective)
-        updateSettings(_settings.value.copy(isAurisSoundEnabled = effective))
+        dspProcessor.setCinencciSoundEnabled(effective)
+        updateSettings(_settings.value.copy(isCinencciSoundEnabled = effective))
         val isUsbBpActive = usbAudioManager.usbDeviceState.value.bitPerfectStatus == UsbBitPerfectStatus.USB_BIT_PERFECT
         if (effective && isUsbBpActive && _currentTrack.value != null) {
             loadAndPlayCurrent(startPositionMs = _playbackPositionMs.value)
@@ -1477,8 +1493,8 @@ class AudioEngine(private val context: Context) {
         sampleRate: Int,
         firSummaryOverride: FirImpulseSummary? = null
     ): DspSettings {
-        val aurisBoostDb = dspProcessor.getAurisSoundPredictedBoostDb()
-        if ((!candidate.isMasterDspEnabled && aurisBoostDb <= 0.01f) || !candidate.replayGain.preventClipping) {
+        val cinencciBoostDb = dspProcessor.getCinencciSoundPredictedBoostDb()
+        if ((!candidate.isMasterDspEnabled && cinencciBoostDb <= 0.01f) || !candidate.replayGain.preventClipping) {
             lockedAutoPreampDb = null
             return candidate
         }
@@ -1493,7 +1509,7 @@ class AudioEngine(private val context: Context) {
             firSummary = activeFirSum,
             trackReplayGainDb = currentTrackReplayGainDb,
             trackReplayGainPeak = currentTrackReplayGainPeak,
-            extraAurisSoundBoostDb = aurisBoostDb
+            extraCinencciSoundBoostDb = cinencciBoostDb
         )
         lockedAutoPreampDb = resolvedPreamp
         return candidate.copy(
@@ -1506,15 +1522,15 @@ class AudioEngine(private val context: Context) {
 
     private fun computeEffectiveRecommendedPreamp(settings: DspSettings, sampleRate: Int): Pair<Float, Float> {
         val activeFirSum = if (settings.isMasterDspEnabled && settings.convolution.isEnabled) _firSummary.value else null
-        val aurisBoostDb = dspProcessor.getAurisSoundPredictedBoostDb()
-        val (predictedBoostDb, _) = DspProcessor.computePresetClipHeadroom(settings, sampleRate, activeFirSum, aurisBoostDb)
+        val cinencciBoostDb = dspProcessor.getCinencciSoundPredictedBoostDb()
+        val (predictedBoostDb, _) = DspProcessor.computePresetClipHeadroom(settings, sampleRate, activeFirSum, cinencciBoostDb)
         val rec = DspProcessor.resolveAutoPreampDb(
             settings = settings,
             sampleRate = sampleRate,
             firSummary = activeFirSum,
             trackReplayGainDb = currentTrackReplayGainDb,
             trackReplayGainPeak = currentTrackReplayGainPeak,
-            extraAurisSoundBoostDb = aurisBoostDb
+            extraCinencciSoundBoostDb = cinencciBoostDb
         )
         return predictedBoostDb to rec
     }
@@ -1524,20 +1540,20 @@ class AudioEngine(private val context: Context) {
         sampleRate: Int,
         resetClipState: Boolean = false
     ) {
-        val aurisBoostDb = dspProcessor.getAurisSoundPredictedBoostDb()
-        if (!settings.isMasterDspEnabled && aurisBoostDb <= 0.01f) {
+        val cinencciBoostDb = dspProcessor.getCinencciSoundPredictedBoostDb()
+        if (!settings.isMasterDspEnabled && cinencciBoostDb <= 0.01f) {
             _dspClipTelemetry.value = DspClipTelemetry()
             return
         }
         val activeFirSum = if (settings.isMasterDspEnabled && settings.convolution.isEnabled) _firSummary.value else null
-        val (predictedNetBoostDb, _) = DspProcessor.computePresetClipHeadroom(settings, sampleRate, activeFirSum, aurisBoostDb)
+        val (predictedNetBoostDb, _) = DspProcessor.computePresetClipHeadroom(settings, sampleRate, activeFirSum, cinencciBoostDb)
         val recPreamp = DspProcessor.resolveAutoPreampDb(
             settings = settings,
             sampleRate = sampleRate,
             firSummary = activeFirSum,
             trackReplayGainDb = currentTrackReplayGainDb,
             trackReplayGainPeak = currentTrackReplayGainPeak,
-            extraAurisSoundBoostDb = aurisBoostDb
+            extraCinencciSoundBoostDb = cinencciBoostDb
         )
         val current = if (resetClipState) DspClipTelemetry() else _dspClipTelemetry.value
         val liveStillClipping = !resetClipState && _isPlaying.value && current.isClipping &&
@@ -1960,7 +1976,7 @@ class AudioEngine(private val context: Context) {
 
         refreshAudioRouteVolumeLabel()
 
-        val isAurisSoundActive = refreshExternalAudioOutputAndSyncAurisSound()
+        val isCinencciSoundActive = refreshExternalAudioOutputAndSyncCinencciSound()
         val genDiag = usbGenericDriverManager.diagnostics.value
         val isGenericSelected = st.outputEngine == OutputEngineType.USB_GENERIC_LIBUSB
         val isGenericActive = t?.isUsbGenericActive == true || (isGenericSelected && genDiag.isStreaming)
@@ -1999,7 +2015,7 @@ class AudioEngine(private val context: Context) {
             activeSampleRate = if (isGenericActive && genDiag.activeSampleRateHz > 0) genDiag.activeSampleRateHz else (t?.actualSampleRate ?: 0),
             activeEncoding = t?.actualEncoding ?: 0,
             activeChannels = if (isGenericActive && genDiag.activeChannels > 0) genDiag.activeChannels else (t?.actualChannelCount ?: 0),
-            isDspBypassed = !isDspActive && !isStemsModifyingPcm && !isAurisSoundActive,
+            isDspBypassed = !isDspActive && !isStemsModifyingPcm && !isCinencciSoundActive,
             isSoftwareVolumeBypassed = isUnityVolume || (isGenericActive && st.isGenericUsbHardwareVolumeEnabled),
             fallbackOrErrorReason = t?.usbFallbackReason,
             isGenericDriverSelected = isGenericSelected,
@@ -2008,10 +2024,10 @@ class AudioEngine(private val context: Context) {
         val usbInfo = usbAudioManager.refreshUsbState(usbSnapshot)
         val isUsbConnected = !isBtActive && (usbInfo.isConnected || (isGenericSelected && genDiag.isUsbDacAttached))
         val isUsbGenericBitPerfect = isGenericActive &&
-            !isDspActive && !isStemsModifyingPcm && !isAurisSoundActive &&
+            !isDspActive && !isStemsModifyingPcm && !isCinencciSoundActive &&
             (isUnityVolume || st.isGenericUsbHardwareVolumeEnabled)
         val isUsbBitPerfectVerified = isUsbGenericBitPerfect || (isUsbConnected &&
-            !isAurisSoundActive &&
+            !isCinencciSoundActive &&
             usbInfo.bitPerfectStatus == UsbBitPerfectStatus.USB_BIT_PERFECT)
 
         val usbRateStr = if (halCap.maxNativeSampleRate % 1000 == 0) {
@@ -2035,19 +2051,19 @@ class AudioEngine(private val context: Context) {
         val isVerifiedExclusiveNow = isAAudioBackendActive && t?.actualSharingMode == "EXCLUSIVE" && isMmapInUse
         val transportBadgeText = when {
             isGenericSelected -> when {
-                isAurisSoundActive -> "GENERIC + AURIS SOUND"
+                isCinencciSoundActive -> "GENERIC + CINENCCI SOUND"
                 !genDiag.isUsbDacAttached -> "GENERIC LIBUSB (NO DAC)"
                 !genDiag.hasUsbPermission -> "USB PERMISSION NEEDED"
                 genDiag.status == GenericDriverConnectionStatus.OPEN_ERROR -> "GENERIC USB ERROR"
-                isUsbGenericBitPerfect -> "USB GENERIC BIT-PERFECT"
+                isUsbGenericBitPerfect -> "LIBUSB BIT-PERFECT"
                 isGenericActive -> "USB GENERIC + DSP"
                 else -> "GENERIC LIBUSB READY"
             }
-            isAurisSoundActive -> when {
-                isBtActive -> "BLUETOOTH + AURIS SOUND"
-                isVerifiedExclusiveNow -> "EXCLUSIVE + AURIS SOUND"
-                isAAudioBackendActive -> "SHARED + AURIS SOUND"
-                else -> "STANDARD + AURIS SOUND"
+            isCinencciSoundActive -> when {
+                isBtActive -> "BLUETOOTH + CINENCCI SOUND"
+                isVerifiedExclusiveNow -> "EXCLUSIVE + CINENCCI SOUND"
+                isAAudioBackendActive -> "SHARED + CINENCCI SOUND"
+                else -> "STANDARD + CINENCCI SOUND"
             }
             isBtActive -> if (isDspActive) "BLUETOOTH+DSP" else "BLUETOOTH"
             isUsbConnected && isAAudioBackendActive && t?.actualSharingMode == "EXCLUSIVE" ->
@@ -2164,7 +2180,7 @@ class AudioEngine(private val context: Context) {
                 if (kotlin.math.abs(dsp.balance.balanceTrimDb) > 0.01f) add("Balance")
             }
             if (isStemsModifyingPcm) add("Stems")
-            if (isAurisSoundActive) add("Auris Sound")
+            if (isCinencciSoundActive) add("Cinencci Sound")
         }
         _activeDspSummary.value = activeStageList.joinToString(" • ")
 
@@ -2173,11 +2189,11 @@ class AudioEngine(private val context: Context) {
             if (dsp.convolution.isEnabled) add("FIR")
             if (dsp.crossfeed.isEnabled) add("Crossfeed")
         }.ifEmpty { listOf("Active") }.joinToString(" + ")
-        val aurisSoundSuffix = if (isAurisSoundActive) " + Auris Sound" else ""
+        val cinencciSoundSuffix = if (isCinencciSoundActive) " + Cinencci Sound" else ""
         val dspDesc = when {
-            isBtActive && isDspActive -> "Bluetooth Pre-Transmission DSP Active$safSuffix$aurisSoundSuffix"
-            isDspActive -> (if (dsp.is64BitProcessingEnabled) "64-Bit Precision DSP Active ($activeStagesLabel$safSuffix)" else "32-Bit DSP Active ($activeStagesLabel$safSuffix)") + aurisSoundSuffix
-            isAurisSoundActive -> "64-Bit Auris Sound Active"
+            isBtActive && isDspActive -> "Bluetooth Pre-Transmission DSP Active$safSuffix$cinencciSoundSuffix"
+            isDspActive -> (if (dsp.is64BitProcessingEnabled) "64-Bit Precision DSP Active ($activeStagesLabel$safSuffix)" else "32-Bit DSP Active ($activeStagesLabel$safSuffix)") + cinencciSoundSuffix
+            isCinencciSoundActive -> "64-Bit Cinencci Sound Active"
             else -> "Bypassed (In-App DSP Disabled)"
         }
 
@@ -2262,7 +2278,7 @@ class AudioEngine(private val context: Context) {
             verifiedDirectPcm = verifiedMixerBypass &&
                 !isDspActive &&
                 !isStemsModifyingPcm &&
-                !isAurisSoundActive &&
+                !isCinencciSoundActive &&
                 isSampleRateMatched &&
                 verifiedDigitalVolumeBypass
 
@@ -2281,8 +2297,8 @@ class AudioEngine(private val context: Context) {
                     "Verified: True • Bit-exact Native Hardware $dsdBadgeLabel passthrough."
                 verifiedDirectPcm ->
                     "Verified: True • Bit-perfect unmodified PCM ($actualRateKhz kHz / $actualFormatBits) direct to AAudio EXCLUSIVE."
-                isAurisSoundActive ->
-                    "False: Auris Sound modifies PCM before output."
+                isCinencciSoundActive ->
+                    "False: Cinencci Sound modifies PCM before output."
                 isStemsModifyingPcm ->
                     "False: 4-Stem Source Separation modifies PCM before output."
                 isDspActive ->
@@ -2310,7 +2326,7 @@ class AudioEngine(private val context: Context) {
         }
 
         val finalTransportBadge = when {
-            isAurisSoundActive -> transportBadgeText
+            isCinencciSoundActive -> transportBadgeText
             isStemsModifyingPcm && isDspActive -> "ACOUSTICS ACTIVE"
             isStemsModifyingPcm -> "STEMS ACTIVE"
             isNativeDsdActive && isUsbBitPerfectVerified -> "NATIVE $dsdBadgeLabel"
@@ -2320,9 +2336,9 @@ class AudioEngine(private val context: Context) {
 
         val finalDspSummary = when {
             isDsdPassthrough -> "Strict DSD Bit-Exact Bypass (${t?.dsdSignalLabel ?: dsdBadgeLabel})"
-            isStemsModifyingPcm && isDspActive && isAurisSoundActive -> "DSP + 4-Stem Separation + Auris Sound"
+            isStemsModifyingPcm && isDspActive && isCinencciSoundActive -> "DSP + 4-Stem Separation + Cinencci Sound"
             isStemsModifyingPcm && isDspActive -> "DSP + 4-Stem Separation Active"
-            isStemsModifyingPcm && isAurisSoundActive -> "4-Stem Separation + Auris Sound"
+            isStemsModifyingPcm && isCinencciSoundActive -> "4-Stem Separation + Cinencci Sound"
             isStemsModifyingPcm -> "4-Stem DSP Separation"
             else -> dspDesc
         }
@@ -2390,10 +2406,10 @@ class AudioEngine(private val context: Context) {
             mode = st.adaptiveNoiseShapingMode,
             isDsdPassthrough = isDsdPassthrough,
             isDsdToPcmConversion = isDsdTrack && !isDsdPassthrough,
-            isExactNativePcmBypass = !isDsdTrack && !isDspActive && !isStemsModifyingPcm && !isAurisSoundActive && !srcConverted &&
+            isExactNativePcmBypass = !isDsdTrack && !isDspActive && !isStemsModifyingPcm && !isCinencciSoundActive && !srcConverted &&
                 ((track?.bitDepth ?: 16) <= actualBitsNum),
             isBitDepthReduction = !isDsdTrack && ((track?.bitDepth ?: 16) > actualBitsNum),
-            isDspQuantizationRequired = !isDsdTrack && (isDspActive || isStemsModifyingPcm || isAurisSoundActive || srcConverted) &&
+            isDspQuantizationRequired = !isDsdTrack && (isDspActive || isStemsModifyingPcm || isCinencciSoundActive || srcConverted) &&
                 (t?.actualEncoding != AudioFormat.ENCODING_PCM_FLOAT),
             sampleRateHz = actualRate.coerceAtLeast(44100)
         )
@@ -2455,7 +2471,7 @@ class AudioEngine(private val context: Context) {
             isBitPerfect = verifiedDirectPcm,
             isBitPerfectVerified = verifiedDirectPcm,
             bitPerfectAuditReason = finalDirectReason,
-            dspBypassed = !isDspActive && !isStemsModifyingPcm && !isAurisSoundActive,
+            dspBypassed = !isDspActive && !isStemsModifyingPcm && !isCinencciSoundActive,
             audioFlingerBypassed = verifiedMixerBypass,
             isMixerBypassedVerified = verifiedMixerBypass,
             mixerBypassAuditReason = mixerBypassReason,
@@ -2888,7 +2904,7 @@ class AudioEngine(private val context: Context) {
     fun syncHardwareVolumeRockerBinding() {
         val useRemote = isBitPerfectHardwareVolumeRockerActive()
         val step100 = (_analogVolumeFraction.value * 100f).roundToInt().coerceIn(0, 100)
-        com.example.audio.service.AurisPlaybackService.syncRemoteVolumeState(useRemote, step100)
+        com.example.audio.service.CinencciPlaybackService.syncRemoteVolumeState(useRemote, step100)
     }
 
     fun adjustBitPerfectVolumeStep(direction: Int) {
@@ -2919,6 +2935,7 @@ class AudioEngine(private val context: Context) {
             } catch (_: Exception) {}
         }
         mediaDecoder.setGenericUsbHardwareVolume(_settings.value.isGenericUsbHardwareVolumeEnabled, clamped)
+        radioPlaybackManager.setVolumeFraction(clamped)
         syncHardwareVolumeRockerBinding()
         updateSignalPath()
     }
@@ -2957,10 +2974,10 @@ class AudioEngine(private val context: Context) {
 
     private fun computeTrackOrDspExcessDb(track: Track?, settings: DspSettings, sampleRate: Int): Float {
         var excessDb = 0f
-        val aurisBoostDb = dspProcessor.getAurisSoundPredictedBoostDb()
-        if ((settings.isMasterDspEnabled || aurisBoostDb > 0.01f) && !settings.replayGain.preventClipping) {
+        val cinencciBoostDb = dspProcessor.getCinencciSoundPredictedBoostDb()
+        if ((settings.isMasterDspEnabled || cinencciBoostDb > 0.01f) && !settings.replayGain.preventClipping) {
             val activeFirSum = if (settings.isMasterDspEnabled && settings.convolution.isEnabled) _firSummary.value else null
-            val (predictedBoostDb, _) = DspProcessor.computePresetClipHeadroom(settings, sampleRate, activeFirSum, aurisBoostDb)
+            val (predictedBoostDb, _) = DspProcessor.computePresetClipHeadroom(settings, sampleRate, activeFirSum, cinencciBoostDb)
             val appliedPreamp = if (settings.replayGain.isEnabled) settings.replayGain.preampGainDb else 0f
             excessDb = maxOf(excessDb, (predictedBoostDb + appliedPreamp).coerceAtLeast(0f))
         }
@@ -3190,10 +3207,86 @@ class AudioEngine(private val context: Context) {
     }
 
     private fun syncPlaybackUiTargets(posOverrideMs: Long? = null, durOverrideMs: Long? = null) {
+        val activeRadio = radioState.value
+        if (activeRadio.isRadioModeActive) {
+            val st = activeRadio.activeStation
+            val radioTitle = when {
+                activeRadio.isDataLimitExhausted -> "Data Allowance Exhausted"
+                st != null -> st.name
+                else -> "Internet Radio"
+            }
+            val radioArtist = when {
+                activeRadio.isDataLimitExhausted ->
+                    "Streaming stopped • ${activeRadio.dataLimiter.usedFormatted} used"
+                !activeRadio.errorMessage.isNullOrBlank() -> activeRadio.errorMessage
+                activeRadio.isBuffering -> "Buffering stream..."
+                !activeRadio.liveIcyTitle.isNullOrBlank() -> activeRadio.liveIcyTitle
+                activeRadio.isPaused && st != null -> "Paused • ${st.locationLabel}"
+                st != null -> "${st.locationLabel} • ${st.technicalSpec}"
+                else -> "Select a station to stream"
+            }
+            val radioCodec = activeRadio.streamCodecLabel.ifBlank { st?.codec?.ifBlank { "LIVE" } ?: "LIVE" }
+            val radioAlbum = if (st != null) "Internet Radio • $radioCodec" else "Cinencci Internet Radio"
+            val favicon = st?.faviconUrl?.takeIf { it.isNotBlank() }
+
+            CinencciMusicWidgetProvider.updatePlaybackState(
+                context = context,
+                title = radioTitle,
+                artist = radioArtist,
+                album = radioAlbum,
+                isPlaying = activeRadio.isPlaying,
+                artworkDrawable = "ic_cinencci_splash_logo",
+                artworkUri = favicon,
+                positionMs = 0L,
+                durationMs = 0L,
+                isShuffle = _isShuffle.value,
+                repeatMode = _repeatMode.value,
+                trackUri = st?.resolvedUrl,
+                trackFilePath = null,
+                trackSignatureHash = "radio_${st?.stationUuid ?: "idle"}"
+            )
+
+            val notifyTrack = Track(
+                id = -1001L,
+                title = radioTitle,
+                artist = radioArtist,
+                album = radioAlbum,
+                durationMs = 0L,
+                filePath = st?.resolvedUrl.orEmpty(),
+                uri = st?.resolvedUrl.orEmpty(),
+                artworkUri = favicon,
+                artworkDrawable = "ic_cinencci_splash_logo",
+                sampleRate = activeRadio.streamSampleRateHz.takeIf { it > 0 } ?: 44100,
+                bitDepth = 16,
+                channels = activeRadio.streamChannels.coerceIn(1, 2),
+                format = radioCodec,
+                bitrateKbps = st?.bitrateKbps ?: 0,
+                fileSizeBytes = 0L,
+                signatureHash = "radio_${st?.stationUuid ?: "idle"}",
+                dateAdded = 0L
+            )
+            CinencciPlaybackService.updateNotification(
+                context = context,
+                track = notifyTrack,
+                isPlaying = activeRadio.isPlaying,
+                positionMs = 0L,
+                durationMs = 0L,
+                transportBadge = if (activeRadio.isDataLimitExhausted) {
+                    activeRadio.internetAvailability.badgeText
+                } else {
+                    activeRadio.dspStatus.badgeText
+                },
+                isShuffle = _isShuffle.value,
+                repeatMode = _repeatMode.value,
+                lifecycleState = _lifecycleState.value
+            )
+            return
+        }
+
         val track = _currentTrack.value
         val pos = posOverrideMs ?: _playbackPositionMs.value
         val dur = durOverrideMs ?: _durationMs.value
-        AurisMusicWidgetProvider.updatePlaybackState(
+        CinencciMusicWidgetProvider.updatePlaybackState(
             context = context,
             title = track?.title,
             artist = track?.artist,
@@ -3210,7 +3303,7 @@ class AudioEngine(private val context: Context) {
             trackSignatureHash = track?.signatureHash
         )
         if (track != null) {
-            AurisPlaybackService.updateNotification(
+            CinencciPlaybackService.updateNotification(
                 context = context,
                 track = track,
                 isPlaying = _isPlaying.value,
@@ -3229,7 +3322,11 @@ class AudioEngine(private val context: Context) {
         _isPlaying.value = false
         spectralObservatory.markPlaybackActive(false)
         syncHeadTrackingState()
-        mediaDecoder.pause()
+        if (radioState.value.isRadioModeActive && (radioState.value.isPlaying || radioState.value.isBuffering)) {
+            radioPlaybackManager.pauseRadioPlayback { onRadioStateUpdated(it) }
+        } else {
+            mediaDecoder.pause()
+        }
         if (abandonFocus) {
             abandonAudioFocus()
         }
@@ -3245,6 +3342,20 @@ class AudioEngine(private val context: Context) {
     }
 
     fun resume() {
+        if (radioState.value.isRadioModeActive) {
+            val focusResult = acquireAudioFocus()
+            if (focusResult != AudioManager.AUDIOFOCUS_REQUEST_GRANTED) return
+            radioPlaybackManager.resumeRadioPlayback(
+                dspProcessor = dspProcessor,
+                dspSettingsProvider = { _dspSettings.value },
+                engineSettingsProvider = { _settings.value },
+                spectralObservatory = spectralObservatory,
+                usbGenericDriverManager = usbGenericDriverManager,
+                onStopLocalPlayback = { stopLocalPlaybackForRadio() },
+                onStateChanged = { onRadioStateUpdated(it) }
+            )
+            return
+        }
         if (_currentTrack.value == null && _playbackQueue.value.isNotEmpty()) {
             currentIndex = 0
             loadAndPlayCurrent()
@@ -3277,6 +3388,120 @@ class AudioEngine(private val context: Context) {
         }
     }
 
+    val showIncompatibleRadioStations: StateFlow<Boolean> = radioPlaybackManager.showIncompatibleStations
+
+    fun setShowIncompatibleRadioStations(show: Boolean) =
+        radioPlaybackManager.setShowIncompatibleStations(show)
+
+    fun setRadioDataLimiterEnabled(enabled: Boolean) {
+        radioPlaybackManager.setDataLimiterEnabled(enabled)
+        syncPlaybackUiTargets()
+    }
+
+    fun updateRadioDataLimiterConfig(
+        limitAmount: Double,
+        unit: DataLimitUnit,
+        trackingScope: DataTrackingScope,
+        resetPeriod: DataResetPeriod
+    ) {
+        radioPlaybackManager.updateDataLimiterConfig(limitAmount, unit, trackingScope, resetPeriod)
+        syncPlaybackUiTargets()
+    }
+
+    fun resetRadioDataLimiterUsage() {
+        radioPlaybackManager.resetDataLimiterUsage()
+        syncPlaybackUiTargets()
+    }
+
+    fun selectRadioCategory(category: RadioCategory) = radioPlaybackManager.selectCategory(category)
+
+    fun setRadioSearchQuery(query: String) = radioPlaybackManager.setSearchQuery(query)
+
+    fun searchRadioStationsLive(query: String) = radioPlaybackManager.searchStationsLive(query)
+
+    fun refreshRadioDirectory() = radioPlaybackManager.refreshDirectory(autoTriggered = false)
+
+    fun toggleRadioFavorite(station: RadioStation): Boolean = radioPlaybackManager.toggleFavorite(station)
+
+    fun exitRadioMode() {
+        if (radioState.value.isRadioModeActive) {
+            radioPlaybackManager.stopRadioPlayback(exitRadioMode = true)
+            _isPlaying.value = false
+            _lifecycleState.value = PlaybackLifecycleState.STOPPED
+            spectralObservatory.markPlaybackActive(false)
+            updateSignalPath()
+            syncPlaybackUiTargets()
+        }
+    }
+
+    fun playRadioStation(station: RadioStation) {
+        val focusResult = acquireAudioFocus()
+        if (focusResult != AudioManager.AUDIOFOCUS_REQUEST_GRANTED) {
+            _playbackError.value = "Audio focus denied by system."
+            return
+        }
+        radioPlaybackManager.setVolumeFraction(_analogVolumeFraction.value)
+        radioPlaybackManager.playInternetStation(
+            station = station,
+            dspProcessor = dspProcessor,
+            dspSettingsProvider = { _dspSettings.value },
+            engineSettingsProvider = { _settings.value },
+            spectralObservatory = spectralObservatory,
+            usbGenericDriverManager = usbGenericDriverManager,
+            onStopLocalPlayback = { stopLocalPlaybackForRadio() },
+            onStateChanged = { onRadioStateUpdated(it) }
+        )
+    }
+
+    fun skipNextRadioStation() {
+        val next = radioPlaybackManager.nextPlayableStation() ?: return
+        playRadioStation(next)
+    }
+
+    fun skipPreviousRadioStation() {
+        val prev = radioPlaybackManager.previousPlayableStation() ?: return
+        playRadioStation(prev)
+    }
+
+    fun stopRadioPlayback(exitRadioMode: Boolean = false) {
+        radioPlaybackManager.stopRadioPlayback(exitRadioMode = exitRadioMode)
+        if (!_isPlaying.value && radioState.value.isRadioModeActive) {
+            _lifecycleState.value = PlaybackLifecycleState.STOPPED
+        }
+        syncPlaybackUiTargets()
+    }
+
+    private fun stopLocalPlaybackForRadio() {
+        playbackGeneration.incrementAndGet()
+        mediaDecoder.clearPreloadedTrack()
+        _isGaplessPreloaded.value = false
+        mediaDecoder.stop()
+        _isPlaying.value = false
+        spectralObservatory.markPlaybackActive(false)
+        _playbackPositionMs.value = 0L
+        _playbackError.value = null
+    }
+
+    private fun onRadioStateUpdated(next: RadioPlaybackState) {
+        if (!next.isRadioModeActive) return
+        _isPlaying.value = next.isPlaying
+        _lifecycleState.value = when {
+            next.isBuffering -> PlaybackLifecycleState.PREPARING
+            next.isPlaying -> PlaybackLifecycleState.PLAYING
+            next.isPaused -> PlaybackLifecycleState.PAUSED
+            next.errorMessage != null -> PlaybackLifecycleState.ERROR
+            else -> PlaybackLifecycleState.STOPPED
+        }
+        spectralObservatory.markPlaybackActive(next.isPlaying)
+        if (!next.errorMessage.isNullOrBlank()) {
+            _playbackError.value = next.errorMessage
+        } else {
+            _playbackError.value = null
+        }
+        updateSignalPath()
+        syncPlaybackUiTargets()
+    }
+
     fun seekTo(positionMs: Long) {
         val dur = _durationMs.value.coerceAtLeast(1L)
         val clamped = positionMs.coerceIn(0L, dur)
@@ -3286,6 +3511,10 @@ class AudioEngine(private val context: Context) {
     }
 
     fun skipToNext() {
+        if (radioState.value.isRadioModeActive) {
+            skipNextRadioStation()
+            return
+        }
         val queue = _playbackQueue.value
         if (queue.isEmpty()) return
         lastNavigationDirection = 1
@@ -3338,6 +3567,10 @@ class AudioEngine(private val context: Context) {
     }
 
     fun skipToPrevious() {
+        if (radioState.value.isRadioModeActive) {
+            skipPreviousRadioStation()
+            return
+        }
         val queue = _playbackQueue.value
         if (queue.isEmpty()) return
         val now = System.currentTimeMillis()
@@ -3386,6 +3619,9 @@ class AudioEngine(private val context: Context) {
     }
 
     private fun loadAndPlayCurrent(startPositionMs: Long = 0L) {
+        if (radioState.value.isRadioModeActive || radioState.value.isPlaying || radioState.value.isBuffering) {
+            radioPlaybackManager.stopRadioPlayback(exitRadioMode = true)
+        }
         val queue = _playbackQueue.value
         if (currentIndex !in queue.indices) return
         val track = queue[currentIndex]
@@ -3848,6 +4084,7 @@ class AudioEngine(private val context: Context) {
         mediaDecoder.clearPreloadedTrack()
         mediaDecoder.releaseWarmStream()
         mediaDecoder.stop()
+        radioPlaybackManager.stopRadioPlayback(exitRadioMode = true)
         usbGenericDriverManager.release()
         dspProcessor.resetAnalysis()
         dspProcessor.release()

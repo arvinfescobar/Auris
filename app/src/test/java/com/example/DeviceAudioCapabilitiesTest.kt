@@ -18,7 +18,7 @@ import com.example.audio.capabilities.CapabilityClassification
 import com.example.audio.capabilities.DeviceAudioCapabilitiesInspector
 import com.example.audio.capabilities.MeasurementProvenance
 import com.example.audio.capabilities.UsbBitPerfectVerdict
-import com.example.audio.decoder.AurisMediaDecoder
+import com.example.audio.decoder.CinencciMediaDecoder
 import com.example.audio.decoder.StreamRuntimeTelemetry
 import com.example.audio.dsp.DspSettings
 import com.example.audio.engine.AudiophileSettings
@@ -33,7 +33,7 @@ import com.example.audio.usb.UsbDescriptorCapabilities
 import com.example.data.model.Track
 import com.example.ui.components.DeviceAudioCapabilitiesSheet
 import com.example.ui.screens.SettingsScreen
-import com.example.ui.theme.AurisTheme
+import com.example.ui.theme.CinencciTheme
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -133,7 +133,7 @@ class DeviceAudioCapabilitiesTest {
 
     @Test
     fun `windowed sinc resampler prevents chipmunk drift and attenuates ultrasonic aliasing hiss`() {
-        val resampler = AurisMediaDecoder.FloatStereoSincResampler()
+        val resampler = CinencciMediaDecoder.FloatStereoSincResampler()
         val srcRate = 192000
         val dstRate = 48000
         val totalSrcFrames = 19200 // 0.1 seconds
@@ -196,7 +196,7 @@ class DeviceAudioCapabilitiesTest {
     fun `tpdf dither packers produce exact lengths, finite clamps, and bounded 1 LSB dither`() {
         val silence = FloatArray(512) { 0.0f }
         val shortsOut = ShortArray(512)
-        val packedCount = AurisMediaDecoder.packFloatsToPcm16WithTpdfDither(silence, 512, shortsOut)
+        val packedCount = CinencciMediaDecoder.packFloatsToPcm16WithTpdfDither(silence, 512, shortsOut)
         assertEquals(512, packedCount)
         assertTrue("TPDF dither on silence must stay within +/- 1 LSB", shortsOut.all { it in -1..1 })
         val mean16 = shortsOut.map { it.toDouble() }.average()
@@ -204,7 +204,7 @@ class DeviceAudioCapabilitiesTest {
 
         val nonFinite = floatArrayOf(Float.NaN, Float.POSITIVE_INFINITY, Float.NEGATIVE_INFINITY, 1.5f, -1.5f)
         val bytes24 = ByteArray(5 * 3)
-        val written24 = AurisMediaDecoder.packFloatsToPcm24PackedWithTpdfDither(nonFinite, 5, bytes24)
+        val written24 = CinencciMediaDecoder.packFloatsToPcm24PackedWithTpdfDither(nonFinite, 5, bytes24)
         assertEquals(15, written24)
     }
 
@@ -326,7 +326,7 @@ class DeviceAudioCapabilitiesTest {
         var inspectorOpened = false
 
         composeTestRule.setContent {
-            AurisTheme {
+            CinencciTheme {
                 SettingsScreen(
                     settings = settingsState,
                     activeRouteSummary = "Internal Speaker • 16-bit / 48 kHz",
@@ -380,7 +380,7 @@ class DeviceAudioCapabilitiesTest {
         )
 
         composeTestRule.setContent {
-            AurisTheme {
+            CinencciTheme {
                 DeviceAudioCapabilitiesSheet(
                     report = report,
                     onRefresh = {},

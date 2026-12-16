@@ -16,7 +16,7 @@ val PlusJakartaSans = FontFamily(
     Font(R.font.plus_jakarta_sans, FontWeight.Bold)
 )
 
-val AurisTypography = Typography(
+val CinencciTypography = Typography(
     headlineLarge = TextStyle(
         fontFamily = PlusJakartaSans,
         fontWeight = FontWeight.Bold,
@@ -96,4 +96,4 @@ val AurisTypography = Typography(
     )
 )
 
-val Typography = AurisTypography
+val Typography = CinencciTypography

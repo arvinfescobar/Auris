@@ -30,7 +30,7 @@ data class NativeFirBenchmarkOutcome(
 )
 
 /**
- * JNI wrapper over Auris's native C++ lock-free NUPOLS FFT + Direct FIR convolver.
+ * JNI wrapper over Cinencci's native C++ lock-free NUPOLS FFT + Direct FIR convolver.
  * Gracefully degrades to unloaded state on local JVM/Robolectric unit tests so Kotlin's
  * partitioned FFT fallback executes identically without mocking.
  */
@@ -208,7 +208,7 @@ class NativeFirConvolver {
 
     companion object {
         val isLibraryLoaded: Boolean = try {
-            System.loadLibrary("auris_aaudio")
+            System.loadLibrary("cinencci_aaudio")
             true
         } catch (_: UnsatisfiedLinkError) {
             false

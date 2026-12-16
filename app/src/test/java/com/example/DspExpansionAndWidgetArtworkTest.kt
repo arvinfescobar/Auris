@@ -35,10 +35,10 @@ import android.view.LayoutInflater
 import android.widget.FrameLayout
 import android.widget.LinearLayout
 import com.example.ui.screens.AcousticsScreen
-import com.example.ui.theme.AurisTheme
-import com.example.ui.theme.DarkAurisPalette
-import com.example.ui.theme.LightAurisPalette
-import com.example.ui.widget.AurisMusicWidgetProvider
+import com.example.ui.theme.CinencciTheme
+import com.example.ui.theme.DarkCinencciPalette
+import com.example.ui.theme.LightCinencciPalette
+import com.example.ui.widget.CinencciMusicWidgetProvider
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.After
@@ -76,24 +76,24 @@ class DspExpansionAndWidgetArtworkTest {
         context = ApplicationProvider.getApplicationContext()
         context.getSharedPreferences(DspPreferencesStore.PREFS_NAME, Context.MODE_PRIVATE)
             .edit().clear().commit()
-        context.getSharedPreferences("auris_widget_state_v1", Context.MODE_PRIVATE)
+        context.getSharedPreferences("cinencci_widget_state_v1", Context.MODE_PRIVATE)
             .edit().clear().commit()
-        AurisMusicWidgetProvider.resetInMemoryStateForTest()
+        CinencciMusicWidgetProvider.resetInMemoryStateForTest()
         ArtworkManager.clearMemoryCache()
         com.example.audio.service.AudioEngineHolder.instance = null
     }
 
     @After
     fun tearDown() {
-        AurisMusicWidgetProvider.resetInMemoryStateForTest()
+        CinencciMusicWidgetProvider.resetInMemoryStateForTest()
         ArtworkManager.clearMemoryCache()
         com.example.audio.service.AudioEngineHolder.instance = null
     }
 
     @Test
-    fun `version bumped to 1_12_0 with versionCode 13`() {
-        assertEquals(13, BuildConfig.VERSION_CODE)
-        assertEquals("1.12.0", BuildConfig.VERSION_NAME)
+    fun `version bumped to 1_13_0 with versionCode 14`() {
+        assertEquals(14, BuildConfig.VERSION_CODE)
+        assertEquals("1.13.0", BuildConfig.VERSION_NAME)
     }
 
     @Test
@@ -339,7 +339,7 @@ class DspExpansionAndWidgetArtworkTest {
         )
 
         composeTestRule.setContent {
-            AurisTheme {
+            CinencciTheme {
                 AcousticsScreen(
                     dspSettings = dspState,
                     presets = emptyList(),
@@ -406,7 +406,7 @@ class DspExpansionAndWidgetArtworkTest {
             val audioFile = File(tempDir, "song_a.flac").apply { writeBytes(byteArrayOf(1, 2, 3, 4)) }
 
             // Track A has null artworkUri so widget MUST decode via trackFallback (external cover.png)
-            AurisMusicWidgetProvider.updatePlaybackState(
+            CinencciMusicWidgetProvider.updatePlaybackState(
                 context = context,
                 title = "Track Alpha",
                 artist = "Artist Alpha",
@@ -422,25 +422,25 @@ class DspExpansionAndWidgetArtworkTest {
                 trackFilePath = audioFile.absolutePath,
                 trackSignatureHash = "sig_alpha"
             )
-            AurisMusicWidgetProvider.flushPendingArtworkJobsForTest()
+            CinencciMusicWidgetProvider.flushPendingArtworkJobsForTest()
 
-            val decodedA = AurisMusicWidgetProvider.getLastDecodedArtworkBitmapForTest()
+            val decodedA = CinencciMusicWidgetProvider.getLastDecodedArtworkBitmapForTest()
             assertNotNull("Expected widget to decode folder cover via trackFallback", decodedA)
             assertFalse("Decoded widget bitmap must not be recycled", decodedA!!.isRecycled)
 
             // Verify SharedPreferences snapshot survives simulated process restart (clearing in-memory widget state)
-            AurisMusicWidgetProvider.resetInMemoryStateForTest()
-            val provider = AurisMusicWidgetProvider()
+            CinencciMusicWidgetProvider.resetInMemoryStateForTest()
+            val provider = CinencciMusicWidgetProvider()
             provider.onUpdate(context, AppWidgetManager.getInstance(context), intArrayOf(1))
-            AurisMusicWidgetProvider.flushPendingArtworkJobsForTest()
+            CinencciMusicWidgetProvider.flushPendingArtworkJobsForTest()
 
-            assertEquals("Track Alpha", AurisMusicWidgetProvider.getLastTrackTitleForTest())
-            val restoredAfterRestart = AurisMusicWidgetProvider.getLastDecodedArtworkBitmapForTest()
+            assertEquals("Track Alpha", CinencciMusicWidgetProvider.getLastTrackTitleForTest())
+            val restoredAfterRestart = CinencciMusicWidgetProvider.getLastDecodedArtworkBitmapForTest()
             assertNotNull("Widget artwork must restore cleanly after process restart", restoredAfterRestart)
             assertFalse(restoredAfterRestart!!.isRecycled)
 
             // Switching to Track B without artwork must immediately clear Track A's bitmap (no stale cover!)
-            AurisMusicWidgetProvider.updatePlaybackState(
+            CinencciMusicWidgetProvider.updatePlaybackState(
                 context = context,
                 title = "Track Beta (No Art)",
                 artist = "Artist Beta",
@@ -455,9 +455,9 @@ class DspExpansionAndWidgetArtworkTest {
                 trackSignatureHash = "sig_beta"
             )
             // Immediately after call (even before decode finishes), old Track A bitmap must be cleared
-            assertNull(AurisMusicWidgetProvider.getLastDecodedArtworkBitmapForTest())
-            AurisMusicWidgetProvider.flushPendingArtworkJobsForTest()
-            assertNull(AurisMusicWidgetProvider.getLastDecodedArtworkBitmapForTest())
+            assertNull(CinencciMusicWidgetProvider.getLastDecodedArtworkBitmapForTest())
+            CinencciMusicWidgetProvider.flushPendingArtworkJobsForTest()
+            assertNull(CinencciMusicWidgetProvider.getLastDecodedArtworkBitmapForTest())
 
             // Ensure shared ArtworkManager cache bitmap was never recycled
             val stillInCache = ArtworkManager.loadSampledBitmapBlocking(
@@ -474,12 +474,12 @@ class DspExpansionAndWidgetArtworkTest {
     }
 
     @Test
-    fun `all five distinct auris home screen widgets update cleanly with shared state and artwork`() {
+    fun `all five distinct cinencci home screen widgets update cleanly with shared state and artwork`() {
         val mgr = AppWidgetManager.getInstance(context)
-        AurisMusicWidgetProvider.updatePlaybackState(
+        CinencciMusicWidgetProvider.updatePlaybackState(
             context = context,
             title = "Midnight Glass",
-            artist = "Auris Ensemble",
+            artist = "Cinencci Ensemble",
             album = "Noir Sessions",
             isPlaying = true,
             artworkDrawable = null,
@@ -491,30 +491,30 @@ class DspExpansionAndWidgetArtworkTest {
         )
 
         val providers = listOf(
-            AurisMusicWidgetProvider(),
-            com.example.ui.widget.AurisCompactWidgetProvider(),
-            com.example.ui.widget.AurisCoverWidgetProvider(),
-            com.example.ui.widget.AurisFrostWidgetProvider(),
-            com.example.ui.widget.AurisStudioWidgetProvider()
+            CinencciMusicWidgetProvider(),
+            com.example.ui.widget.CinencciCompactWidgetProvider(),
+            com.example.ui.widget.CinencciCoverWidgetProvider(),
+            com.example.ui.widget.CinencciFrostWidgetProvider(),
+            com.example.ui.widget.CinencciStudioWidgetProvider()
         )
         providers.forEachIndexed { idx, provider ->
             provider.onUpdate(context, mgr, intArrayOf(100 + idx))
         }
-        AurisMusicWidgetProvider.flushPendingArtworkJobsForTest()
-        assertEquals("Midnight Glass", AurisMusicWidgetProvider.getLastTrackTitleForTest())
+        CinencciMusicWidgetProvider.flushPendingArtworkJobsForTest()
+        assertEquals("Midnight Glass", CinencciMusicWidgetProvider.getLastTrackTitleForTest())
     }
 
     @Test
     fun `obsidian graphite and misty white themes replace cyan teal and studio widget enlarges cover art`() {
-        assertTrue(DarkAurisPalette.isDark)
-        assertFalse(LightAurisPalette.isDark)
+        assertTrue(DarkCinencciPalette.isDark)
+        assertFalse(LightCinencciPalette.isDark)
         // Ensure old bright cyan/teal accent is replaced with muted platinum on Obsidian Graphite
-        assertFalse(DarkAurisPalette.electricCyan.value == 0xFF00D9F5UL)
-        assertEquals(0xFF07080AL, (DarkAurisPalette.pitchBlack.value shr 32).toLong() and 0xFFFFFFFFL)
-        assertEquals(0xFFF7FAFDL, (LightAurisPalette.elevatedSurface.value shr 32).toLong() and 0xFFFFFFFFL)
+        assertFalse(DarkCinencciPalette.electricCyan.value == 0xFF00D9F5UL)
+        assertEquals(0xFF07080AL, (DarkCinencciPalette.pitchBlack.value shr 32).toLong() and 0xFFFFFFFFL)
+        assertEquals(0xFFF7FAFDL, (LightCinencciPalette.elevatedSurface.value shr 32).toLong() and 0xFFFFFFFFL)
 
         // Verify Studio editorial widget expands cover art frame to fill available space
-        val studioRoot = LayoutInflater.from(context).inflate(R.layout.widget_auris_studio_editorial, null)
+        val studioRoot = LayoutInflater.from(context).inflate(R.layout.widget_cinencci_studio_editorial, null)
         val artFrame = studioRoot.findViewById<FrameLayout>(R.id.widget_album_art_frame)
         assertNotNull(artFrame)
         val lp = artFrame.layoutParams as LinearLayout.LayoutParams
@@ -523,11 +523,11 @@ class DspExpansionAndWidgetArtworkTest {
 
         // Verify all 5 widget XML layouts inflate cleanly
         listOf(
-            R.layout.widget_auris_glass,
-            R.layout.widget_auris_compact_pill,
-            R.layout.widget_auris_square_cover,
-            R.layout.widget_auris_light_frost,
-            R.layout.widget_auris_studio_editorial
+            R.layout.widget_cinencci_glass,
+            R.layout.widget_cinencci_compact_pill,
+            R.layout.widget_cinencci_square_cover,
+            R.layout.widget_cinencci_light_frost,
+            R.layout.widget_cinencci_studio_editorial
         ).forEach { layoutRes ->
             val view = LayoutInflater.from(context).inflate(layoutRes, null)
             assertNotNull(view.findViewById<android.view.View>(R.id.widget_album_art))

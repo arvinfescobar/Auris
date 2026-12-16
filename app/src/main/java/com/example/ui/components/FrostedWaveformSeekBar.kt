@@ -43,7 +43,7 @@ import androidx.compose.ui.semantics.setProgress
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.example.ui.theme.AurisColors
+import com.example.ui.theme.CinencciColors
 import com.example.ui.theme.PlusJakartaSans
 import kotlin.math.abs
 
@@ -52,7 +52,7 @@ import kotlin.math.abs
  *
  * Designed for bit-perfect playback scrubbing with:
  * - Zero per-frame object allocations inside [Canvas] onDraw (only scalar math + precomputed colors).
- * - Translucent specular-rimmed glass housing (`aurisGlassPanel`) with subtle bottom waveform reflection.
+ * - Translucent specular-rimmed glass housing (`cinencciGlassPanel`) with subtle bottom waveform reflection.
  * - Fractional pixel-accurate split between played gradient energy and unplayed frosted glass bars.
  * - Tap-to-seek, 1:1 horizontal drag, and vertical precision modes (`1:1 SCRUB`, `HALF 0.5×`, `FINE 0.25×`).
  * - A/B loop translucent region band and clickable markers (`seek_marker_pin_a` / `seek_marker_pin_b`).
@@ -76,7 +76,7 @@ fun FrostedWaveformSeekBar(
     onJumpToLoopPoint: (Long) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val palette = AurisColors
+    val palette = CinencciColors
     val scheme = MaterialTheme.colorScheme
     val density = LocalDensity.current
     val haptic = LocalHapticFeedback.current
@@ -137,7 +137,7 @@ fun FrostedWaveformSeekBar(
             modifier = Modifier
                 .fillMaxWidth()
                 .height(containerHeightDp)
-                .aurisGlassPanel(
+                .cinencciGlassPanel(
                     shape = panelCorner,
                     tintColor = if (palette.isDark) palette.elevatedSurface else Color.White,
                     tintAlpha = if (palette.isDark) 0.56f else 0.72f,

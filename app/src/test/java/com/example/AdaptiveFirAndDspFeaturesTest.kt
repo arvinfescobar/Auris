@@ -33,7 +33,7 @@ import com.example.audio.stems.StemSettings
 import com.example.ui.components.dsp.DspToolsInfographicDialog
 import com.example.ui.screens.AcousticsScreen
 import com.example.ui.screens.SettingsScreen
-import com.example.ui.theme.AurisTheme
+import com.example.ui.theme.CinencciTheme
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -63,7 +63,7 @@ class AdaptiveFirAndDspFeaturesTest {
     @Before
     fun setup() {
         context = ApplicationProvider.getApplicationContext()
-        context.getSharedPreferences("auris_dsp_preferences", Context.MODE_PRIVATE)
+        context.getSharedPreferences(DspPreferencesStore.PREFS_NAME, Context.MODE_PRIVATE)
             .edit()
             .clear()
             .commit()
@@ -292,7 +292,7 @@ class AdaptiveFirAndDspFeaturesTest {
     @Test
     fun `dsp infographic dialog scrolls to Band Pass filter and 64-Bit Double Processing module`() {
         composeTestRule.setContent {
-            AurisTheme {
+            CinencciTheme {
                 DspToolsInfographicDialog(onDismiss = {})
             }
         }
@@ -339,7 +339,7 @@ class AdaptiveFirAndDspFeaturesTest {
         )
 
         composeTestRule.setContent {
-            AurisTheme {
+            CinencciTheme {
                 AcousticsScreen(
                     dspSettings = dspState,
                     presets = DspPresetRepository.builtInPresets(),
@@ -414,7 +414,7 @@ class AdaptiveFirAndDspFeaturesTest {
         )
 
         composeTestRule.setContent {
-            AurisTheme {
+            CinencciTheme {
                 SettingsScreen(
                     settings = AudiophileSettings(),
                     diagnostics = diag,
@@ -496,7 +496,7 @@ class AdaptiveFirAndDspFeaturesTest {
         var diagnosticsState by mutableStateOf(engine.getDiagnostics(isFirEnabled = true))
 
         composeTestRule.setContent {
-            AurisTheme {
+            CinencciTheme {
                 AcousticsScreen(
                     dspSettings = dspState,
                     presets = DspPresetRepository.builtInPresets(),

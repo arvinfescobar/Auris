@@ -15,7 +15,7 @@ data class StreamLockdownStatus(
 )
 
 /**
- * Coordinates Auris Stream Lockdown when MMAP Exclusive is verified active:
+ * Coordinates Cinencci Stream Lockdown when MMAP Exclusive is verified active:
  * - Verifies ACCESS_NOTIFICATION_POLICY permission before claiming DND priority policy.
  * - Uses INTERRUPTION_FILTER_PRIORITY with a Policy that explicitly allows media playback
  *   (PRIORITY_CATEGORY_MEDIA) and silences notifications, calls, and optionally alarms —
@@ -81,9 +81,9 @@ class StreamLockdownController(context: Context) {
             !isPlaying -> "Standby — activates automatically once MMAP Exclusive playback starts."
             !isMmapExclusiveVerified -> "Waiting for verified AAudio MMAP Exclusive path (unavailable on Shared/Bluetooth)."
             isEngaged && engagedMuteAlarms ->
-                "Lockdown Active: Priority DND silences calls, notifications & alarms while explicitly allowing Auris media playback (AUDIOFOCUS_GAIN active)."
+                "Lockdown Active: Priority DND silences calls, notifications & alarms while explicitly allowing Cinencci media playback (AUDIOFOCUS_GAIN active)."
             isEngaged ->
-                "Lockdown Active: Priority DND silences calls & notifications while explicitly allowing alarms & Auris media playback (AUDIOFOCUS_GAIN active)."
+                "Lockdown Active: Priority DND silences calls & notifications while explicitly allowing alarms & Cinencci media playback (AUDIOFOCUS_GAIN active)."
             else -> "Standby"
         }
 
@@ -137,7 +137,7 @@ class StreamLockdownController(context: Context) {
                 }
                 notificationManager.notificationPolicy = lockdownPolicy
                 // Explicitly use INTERRUPTION_FILTER_PRIORITY (never INTERRUPTION_FILTER_NONE)
-                // so Auris media playback is never silenced by system Total Silence.
+                // so Cinencci media playback is never silenced by system Total Silence.
                 notificationManager.setInterruptionFilter(NotificationManager.INTERRUPTION_FILTER_PRIORITY)
             }
         } catch (t: Throwable) {

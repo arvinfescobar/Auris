@@ -39,7 +39,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
 /**
- * 6-Stage Auris Artwork Pipeline:
+ * 6-Stage Cinencci Artwork Pipeline:
  * 1. Extract artwork (embedded tags or external cover files) WITHOUT immediately decoding to pixels.
  * 2. Inspect image metadata (dimensions, MIME type, encoding, bit depth, animation, color profile).
  * 3. Decode with downsampling DURING decoding (`ImageDecoder.setTargetSize` / `inSampleSize`), never post-decode.
@@ -798,7 +798,7 @@ object ArtworkManager {
  * fallback to multi-decoder + lower-resolution decoding and track cover re-extraction.
  */
 @Composable
-fun AurisArtworkImage(
+fun CinencciArtworkImage(
     artworkUri: String?,
     artworkDrawable: String? = null,
     track: Track? = null,

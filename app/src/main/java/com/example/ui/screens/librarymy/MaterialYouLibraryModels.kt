@@ -20,12 +20,12 @@ import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import com.example.data.art.AurisArtworkImage
+import com.example.data.art.CinencciArtworkImage
 import com.example.data.model.Track
 import com.example.ui.screens.AlbumGroup
 import com.example.ui.screens.formatAlbumDurationSummary
 import com.example.ui.theme.materialyou.ArtworkSurface
-import com.example.ui.theme.materialyou.AurisMaterialYou
+import com.example.ui.theme.materialyou.CinencciMaterialYou
 import com.example.ui.theme.materialyou.LibraryArchetype
 import com.example.ui.theme.materialyou.MaterialYouLibraryConfig
 import com.example.ui.theme.materialyou.toComposeShape
@@ -220,7 +220,7 @@ fun MyArtworkFrame(
     targetSizePx: Int = 256,
     fallbackIconTint: Color = MaterialTheme.colorScheme.primary
 ) {
-    val my = AurisMaterialYou
+    val my = CinencciMaterialYou
     val scheme = MaterialTheme.colorScheme
     val style = my.config.artwork.forSurface(surface)
     val shape = overrideShape ?: style.toComposeShape()
@@ -243,7 +243,7 @@ fun MyArtworkFrame(
         contentAlignment = Alignment.Center
     ) {
         if (track != null) {
-            AurisArtworkImage(
+            CinencciArtworkImage(
                 artworkUri = track.artworkUri,
                 artworkDrawable = track.artworkDrawable,
                 track = track,

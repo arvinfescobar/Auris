@@ -68,7 +68,7 @@ import com.example.audio.capabilities.DeviceAudioCapabilityReport
 import com.example.audio.capabilities.MeasurementProvenance
 import com.example.audio.capabilities.ProvenancedValue
 import com.example.audio.capabilities.UsbBitPerfectVerdict
-import com.example.ui.theme.AurisColors
+import com.example.ui.theme.CinencciColors
 import com.example.ui.theme.PlusJakartaSans
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
@@ -80,7 +80,7 @@ fun DeviceAudioCapabilitiesSheet(
     onOpenBluetoothSheet: (() -> Unit)? = null,
     onDismiss: () -> Unit
 ) {
-    val palette = AurisColors
+    val palette = CinencciColors
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
     ModalBottomSheet(
@@ -281,7 +281,7 @@ fun DeviceAudioCapabilitiesSheet(
                 testTag = "capabilities_mmap_card"
             ) {
                 CapabilityKvRow("AAudio API Available", if (report.mmapArchitecture.aaudioAvailable) "True (API ${report.internalHardware.apiLevel})" else "False")
-                CapabilityKvRow("Native libauris_aaudio", if (report.mmapArchitecture.nativeAAudioLoaded) "Loaded" else "Unavailable")
+                CapabilityKvRow("Native libcinencci_aaudio", if (report.mmapArchitecture.nativeAAudioLoaded) "Loaded" else "Unavailable")
                 ProvenancedKvRow("MMAP Availability", report.mmapArchitecture.mmapAvailable)
                 CapabilityKvRow("MMAP Requested vs Used", "Req: ${report.mmapArchitecture.mmapRequested} • Used: ${report.mmapArchitecture.mmapActuallyUsed}")
                 CapabilityKvRow("Sharing Mode", "Req Exclusive: ${report.mmapArchitecture.exclusiveRequested} • Granted: ${report.mmapArchitecture.actualSharingMode}")
@@ -567,7 +567,7 @@ fun DeviceAudioCapabilitiesSheet(
                 report.audioQualitySpecs.metrics.forEach { metric ->
                     val provColor = when (metric.provenance) {
                         MeasurementProvenance.NOT_EXPOSED -> palette.textTertiary
-                        MeasurementProvenance.AURIS_MEASUREMENT -> palette.bitPerfectEmerald
+                        MeasurementProvenance.CINENCCI_MEASUREMENT -> palette.bitPerfectEmerald
                         MeasurementProvenance.INDEPENDENT_LAB_MEASUREMENT -> palette.electricCyan
                         MeasurementProvenance.MANUFACTURER_SPECIFICATION -> palette.tubeAmber
                     }
@@ -620,11 +620,11 @@ private fun InspectorSectionCard(
     testTag: String,
     content: @Composable () -> Unit
 ) {
-    val palette = AurisColors
+    val palette = CinencciColors
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .aurisGlassPanel(
+            .cinencciGlassPanel(
                 shape = RoundedCornerShape(16.dp),
                 accentColor = accentColor
             )
@@ -690,12 +690,12 @@ private fun CollapsibleInspectorCard(
     testTag: String,
     content: @Composable () -> Unit
 ) {
-    val palette = AurisColors
+    val palette = CinencciColors
     var expanded by remember { mutableStateOf(initiallyExpanded) }
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .aurisGlassPanel(
+            .cinencciGlassPanel(
                 shape = RoundedCornerShape(16.dp),
                 accentColor = accentColor
             )
@@ -773,11 +773,11 @@ private fun CollapsibleInspectorCard(
 
 @Composable
 private fun PipelineStageRow(stage: Int, label: String, value: String, accentColor: Color) {
-    val palette = AurisColors
+    val palette = CinencciColors
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .aurisGlassPanel(
+            .cinencciGlassPanel(
                 shape = RoundedCornerShape(10.dp),
                 tintColor = palette.secondarySurface,
                 tintAlpha = if (palette.isDark) 0.58f else 0.68f,
@@ -832,7 +832,7 @@ private fun CapabilityKvRow(
     highlight: Boolean = false,
     highlightColor: Color = Color.Unspecified
 ) {
-    val palette = AurisColors
+    val palette = CinencciColors
     val resolvedHighlight = if (highlightColor == Color.Unspecified) palette.electricCyan else highlightColor
     Row(
         modifier = Modifier.fillMaxWidth(),
@@ -863,7 +863,7 @@ private fun CapabilityKvRow(
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun ProvenancedKvRow(label: String, pv: ProvenancedValue) {
-    val palette = AurisColors
+    val palette = CinencciColors
     Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
         FlowRow(
             modifier = Modifier.fillMaxWidth(),
@@ -900,7 +900,7 @@ private fun ProvenancedKvRow(label: String, pv: ProvenancedValue) {
 
 @Composable
 private fun ClassificationPill(classification: CapabilityClassification) {
-    val palette = AurisColors
+    val palette = CinencciColors
     val color = when (classification) {
         CapabilityClassification.VERIFIED_OUTPUT -> palette.bitPerfectEmerald
         CapabilityClassification.SUCCESSFULLY_OPENED,
@@ -935,7 +935,7 @@ private fun BypassAuditRow(
     summary: String,
     limitationNote: String
 ) {
-    val palette = AurisColors
+    val palette = CinencciColors
     val badgeColor = when (state) {
         BypassTruthState.VERIFIED_EFFECTIVE -> palette.bitPerfectEmerald
         BypassTruthState.ACCEPTED_BY_SYSTEM -> palette.electricCyan

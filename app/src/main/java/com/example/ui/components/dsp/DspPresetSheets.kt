@@ -72,7 +72,7 @@ import androidx.compose.ui.unit.sp
 import com.example.audio.dsp.DspPresetEntity
 import com.example.audio.dsp.DspPresetRepository
 import com.example.audio.dsp.DspSettings
-import com.example.ui.theme.AurisColors
+import com.example.ui.theme.CinencciColors
 import com.example.ui.theme.PlusJakartaSans
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
@@ -90,7 +90,7 @@ fun DspPresetSelectorSheet(
     onInspectDocs: (DspPresetEntity) -> Unit,
     onDismiss: () -> Unit
 ) {
-    val palette = AurisColors
+    val palette = CinencciColors
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var searchQuery by remember { mutableStateOf("") }
     var selectedCategory by remember { mutableStateOf("All") }
@@ -406,7 +406,7 @@ private fun PresetRowCard(
     onRename: (() -> Unit)?,
     onDelete: (() -> Unit)?
 ) {
-    val palette = AurisColors
+    val palette = CinencciColors
     val fontScale = LocalDensity.current.fontScale
     BoxWithConstraints(
         modifier = Modifier
@@ -529,7 +529,7 @@ fun PresetTechnicalDocsDialog(
     onSaveNote: (presetKey: String, note: String) -> Unit,
     onDismiss: () -> Unit
 ) {
-    val palette = AurisColors
+    val palette = CinencciColors
     val presetName = preset?.name ?: fallbackPresetName
     val resolvedEntity = remember(preset, presetName) {
         preset ?: DspPresetEntity(
@@ -632,7 +632,7 @@ fun PresetTechnicalDocsDialog(
 
 @Composable
 private fun DocsSection(title: String, body: String) {
-    val palette = AurisColors
+    val palette = CinencciColors
     Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
         Text(
             text = title,
@@ -679,7 +679,7 @@ private fun PresetNameDialog(
     onConfirm: (name: String, notes: String) -> Unit,
     onDismiss: () -> Unit
 ) {
-    val palette = AurisColors
+    val palette = CinencciColors
     var name by remember { mutableStateOf(initialName) }
     var notes by remember { mutableStateOf("") }
 

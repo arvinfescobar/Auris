@@ -16,12 +16,12 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Equalizer
-import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.LibraryMusic
+import androidx.compose.material.icons.filled.Radio
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.outlined.Equalizer
-import androidx.compose.material.icons.outlined.GraphicEq
 import androidx.compose.material.icons.outlined.LibraryMusic
+import androidx.compose.material.icons.outlined.Radio
 import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -47,9 +47,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.ui.ScreenTab
-import com.example.ui.theme.AurisColors
+import com.example.ui.theme.CinencciColors
 import com.example.ui.theme.PlusJakartaSans
-import com.example.ui.theme.materialyou.AurisMaterialYou
+import com.example.ui.theme.materialyou.CinencciMaterialYou
 import com.example.ui.theme.materialyou.MaterialYouNavLabelMode
 import com.example.ui.theme.materialyou.MaterialYouNavStyle
 import com.example.ui.theme.materialyou.TypographyRole
@@ -62,12 +62,12 @@ data class NavItem(
     val testTag: String
 )
 
-private val aurisNavItems = listOf(
+private val cinencciNavItems = listOf(
     NavItem(
         tab = ScreenTab.NOW_PLAYING,
-        label = "Now Playing",
-        selectedIcon = Icons.Filled.GraphicEq,
-        unselectedIcon = Icons.Outlined.GraphicEq,
+        label = "Radio Streaming",
+        selectedIcon = Icons.Filled.Radio,
+        unselectedIcon = Icons.Outlined.Radio,
         testTag = "nav_now_playing"
     ),
     NavItem(
@@ -100,8 +100,8 @@ fun BottomNavBar(
     isCompact: Boolean = false,
     modifier: Modifier = Modifier
 ) {
-    val palette = AurisColors
-    val my = AurisMaterialYou
+    val palette = CinencciColors
+    val my = CinencciMaterialYou
     val fontScale = LocalDensity.current.fontScale
 
     if (my.isActive) {
@@ -130,7 +130,7 @@ fun BottomNavBar(
                     .heightIn(min = if (isCompact) 54.dp else 68.dp)
                     .testTag("bottom_nav_bar")
             ) {
-                aurisNavItems.forEach { item ->
+                cinencciNavItems.forEach { item ->
                     val isSelected = currentTab == item.tab
                     NavigationBarItem(
                         selected = isSelected,
@@ -234,7 +234,7 @@ fun BottomNavBar(
                     }
                 )
             ) {
-                aurisNavItems.forEach { item ->
+                cinencciNavItems.forEach { item ->
                     val isSelected = currentTab == item.tab
                     NavigationBarItem(
                         selected = isSelected,
@@ -280,13 +280,13 @@ fun BottomNavBar(
 }
 
 @Composable
-fun AurisNavigationRail(
+fun CinencciNavigationRail(
     currentTab: ScreenTab,
     onTabSelected: (ScreenTab) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val palette = AurisColors
-    val my = AurisMaterialYou
+    val palette = CinencciColors
+    val my = CinencciMaterialYou
     if (my.isActive) {
         val comp = my.config.components
         val scheme = MaterialTheme.colorScheme
@@ -312,7 +312,7 @@ fun AurisNavigationRail(
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
-                    aurisNavItems.forEach { item ->
+                    cinencciNavItems.forEach { item ->
                         val isSelected = currentTab == item.tab
                         NavigationRailItem(
                             selected = isSelected,
@@ -384,7 +384,7 @@ fun AurisNavigationRail(
                         verticalArrangement = Arrangement.spacedBy(10.dp),
                         horizontalAlignment = Alignment.CenterHorizontally
                     ) {
-                        aurisNavItems.forEach { item ->
+                        cinencciNavItems.forEach { item ->
                             val isSelected = currentTab == item.tab
                             NavigationRailItem(
                                 selected = isSelected,

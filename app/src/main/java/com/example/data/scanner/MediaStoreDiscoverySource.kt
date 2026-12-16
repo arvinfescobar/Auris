@@ -17,7 +17,23 @@ import kotlinx.coroutines.ensureActive
  */
 class MediaStoreDiscoverySource(private val context: Context) {
 
-    private val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+    private val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).also { current ->
+        if (!current.contains(KEY_MS_VERSION) && !current.contains(KEY_LAST_SCAN_MS)) {
+            val legacy = context.getSharedPreferences(LEGACY_PREFS_NAME, Context.MODE_PRIVATE)
+            val legVer = legacy.getString(KEY_MS_VERSION, null)
+            val legGen = legacy.getLong(KEY_MS_MAX_GEN, 0L)
+            val legCnt = legacy.getInt(KEY_LAST_TRACK_COUNT, 0)
+            val legMs = legacy.getLong(KEY_LAST_SCAN_MS, 0L)
+            if (legVer != null || legGen > 0L || legMs > 0L) {
+                current.edit()
+                    .putString(KEY_MS_VERSION, legVer)
+                    .putLong(KEY_MS_MAX_GEN, legGen)
+                    .putInt(KEY_LAST_TRACK_COUNT, legCnt)
+                    .putLong(KEY_LAST_SCAN_MS, legMs)
+                    .apply()
+            }
+        }
+    }
     private val contentResolver: ContentResolver = context.contentResolver
 
     fun getCurrentMediaStoreVersion(): String? {
@@ -538,7 +554,7 @@ class MediaStoreDiscoverySource(private val context: Context) {
                     else -> ""
                 }
 
-                // Do not filter out Auris-supported formats (FLAC, OPUS, WAV, OGG, AAC, M4A, MP3)
+                // Do not filter out Cinencci-supported formats (FLAC, OPUS, WAV, OGG, AAC, M4A, MP3)
                 if (!ScanPathNormalizer.isSupportedAudioCandidate(
                         filePathOrName = effectivePath.ifBlank { displayName },
                         mimeType = mimeType
@@ -655,7 +671,8 @@ class MediaStoreDiscoverySource(private val context: Context) {
 
     companion object {
         private const val TAG = "MediaStoreDiscovery"
-        private const val PREFS_NAME = "auris_scanner_checkpoint"
+        private const val PREFS_NAME = "cinencci_scanner_checkpoint"
+        private const val LEGACY_PREFS_NAME = "auris_scanner_checkpoint"
         private const val KEY_MS_VERSION = "ms_version"
         private const val KEY_MS_MAX_GEN = "ms_max_generation"
         private const val KEY_LAST_TRACK_COUNT = "last_track_count"

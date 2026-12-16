@@ -226,7 +226,7 @@ class HybridScannerTest {
         val reportLines = ArrayList<String>()
 
         for (count in benchSizes) {
-            context.getSharedPreferences("auris_scanner_checkpoint", Context.MODE_PRIVATE)
+            context.getSharedPreferences("cinencci_scanner_checkpoint", Context.MODE_PRIVATE)
                 .edit().clear().commit()
 
             provider.rows.clear()
@@ -310,7 +310,7 @@ class HybridScannerTest {
     @Test
     fun `test incremental modification updates track in place without breaking playlists or deleting physical files`() = runBlocking {
         val context = ApplicationProvider.getApplicationContext<Context>()
-        val tempDir = File(context.cacheDir, "auris_incremental_update_test").apply {
+        val tempDir = File(context.cacheDir, "cinencci_incremental_update_test").apply {
             deleteRecursively()
             mkdirs()
         }
@@ -374,9 +374,9 @@ class HybridScannerTest {
     @Test
     fun `test hybrid mediastore plus unindexed filesystem merges cleanly without duplicating overlapping files`() = runBlocking {
         val context = ApplicationProvider.getApplicationContext<Context>()
-        context.getSharedPreferences("auris_scanner_checkpoint", Context.MODE_PRIVATE).edit().clear().commit()
+        context.getSharedPreferences("cinencci_scanner_checkpoint", Context.MODE_PRIVATE).edit().clear().commit()
 
-        val rootDir = File(context.cacheDir, "auris_hybrid_merge_test").apply {
+        val rootDir = File(context.cacheDir, "cinencci_hybrid_merge_test").apply {
             deleteRecursively()
             mkdirs()
         }
@@ -460,7 +460,7 @@ class HybridScannerTest {
         val provider = FakeMediaStoreProvider()
         ShadowContentResolver.registerProviderInternal("media", provider)
 
-        val safAuthority = "com.auris.test.saf"
+        val safAuthority = "com.cinencci.test.saf"
         val safProvider = FakeSafProvider().apply {
             childrenByParent["primary:MusicSaf"] = mutableListOf(
                 FakeSafProvider.SafDoc(
@@ -490,8 +490,8 @@ class HybridScannerTest {
         }
         ShadowContentResolver.registerProviderInternal(safAuthority, safProvider)
 
-        val folderA = File(context.cacheDir, "auris_sel_folder_a").apply { deleteRecursively(); mkdirs() }
-        val folderB = File(context.cacheDir, "auris_sel_folder_b").apply { deleteRecursively(); mkdirs() }
+        val folderA = File(context.cacheDir, "cinencci_sel_folder_a").apply { deleteRecursively(); mkdirs() }
+        val folderB = File(context.cacheDir, "cinencci_sel_folder_b").apply { deleteRecursively(); mkdirs() }
         val inA = File(folderA, "selected_a.wav").apply { writeBytes(ByteArray(64) { 1 }) }
         val inB = File(folderB, "excluded_b.flac").apply { writeBytes(ByteArray(64) { 2 }) }
 
@@ -561,7 +561,7 @@ class HybridScannerTest {
     @Test
     fun `test room migration 7 to 8 preserves tracks playlists and bookmarks without data loss`() = runBlocking {
         val context = ApplicationProvider.getApplicationContext<Context>()
-        val dbFile = File(context.cacheDir, "auris_migration_v7_test.db").apply { delete() }
+        val dbFile = File(context.cacheDir, "cinencci_migration_v7_test.db").apply { delete() }
 
         // Build exact v7 SQLite database on disk
         val rawDb = SQLiteDatabase.openOrCreateDatabase(dbFile, null)
@@ -701,9 +701,9 @@ class HybridScannerTest {
     @Test
     fun `test dsf and dff discovery via local scan, MediaStore Files, and direct document import`() = runBlocking {
         val context = ApplicationProvider.getApplicationContext<Context>()
-        context.getSharedPreferences("auris_scanner_checkpoint", Context.MODE_PRIVATE).edit().clear().commit()
+        context.getSharedPreferences("cinencci_scanner_checkpoint", Context.MODE_PRIVATE).edit().clear().commit()
 
-        val dsdDir = File(context.cacheDir, "auris_dsd_scan_test").apply {
+        val dsdDir = File(context.cacheDir, "cinencci_dsd_scan_test").apply {
             deleteRecursively()
             mkdirs()
         }
@@ -748,7 +748,7 @@ class HybridScannerTest {
             assertTrue(fullRes.mediaStoreCandidates >= 1)
 
             // 3. Direct SAF document URI import accepts picked .dsf file URI cleanly
-            val safAuthority = "com.auris.dsd.doc"
+            val safAuthority = "com.cinencci.dsd.doc"
             val docId = "primary:DSD/picked_single.dff"
             val safProvider = FakeSafProvider().apply {
                 childrenByParent[docId] = mutableListOf(

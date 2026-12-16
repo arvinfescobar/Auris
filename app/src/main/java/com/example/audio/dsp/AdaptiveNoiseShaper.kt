@@ -4,9 +4,9 @@ import com.example.audio.engine.AdaptiveNoiseShapingMode
 import kotlin.math.roundToInt
 
 /**
- * Pure policy evaluation for Auris Adaptive Noise Shaping.
+ * Pure policy evaluation for Cinencci Adaptive Noise Shaping.
  *
- * Enforces the Suggested Auris configuration:
+ * Enforces the Suggested Cinencci configuration:
  * - Native DSD / DoP passthrough -> OFF (never touch raw 1-bit or DoP containers)
  * - Native PCM at matched bit depth with no DSP/SRC/volume modification -> OFF (untouched)
  * - DSD-to-PCM conversion -> applies selected shaping (Off / Moderate / Psychoacoustic)

@@ -47,7 +47,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.example.ui.theme.materialyou.AurisMaterialYou
+import com.example.ui.theme.materialyou.CinencciMaterialYou
 import com.example.ui.theme.materialyou.MaterialYouSwitch
 import com.example.ui.theme.materialyou.TypographyRole
 import com.example.ui.theme.materialyou.ensureContrastForeground
@@ -64,7 +64,7 @@ fun StudioSectionCard(
     content: @Composable ColumnScope.() -> Unit
 ) {
     val scheme = MaterialTheme.colorScheme
-    val my = AurisMaterialYou
+    val my = CinencciMaterialYou
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -126,7 +126,7 @@ fun StudioLabeledSlider(
     testTag: String? = null
 ) {
     val scheme = MaterialTheme.colorScheme
-    val my = AurisMaterialYou
+    val my = CinencciMaterialYou
     Column(modifier = Modifier.fillMaxWidth()) {
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -172,7 +172,7 @@ fun <T> StudioChoiceChips(
     tagPrefix: String = "studio_chip"
 ) {
     val scheme = MaterialTheme.colorScheme
-    val my = AurisMaterialYou
+    val my = CinencciMaterialYou
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         if (!label.isNullOrBlank()) {
             Text(
@@ -239,7 +239,7 @@ fun StudioToggleRow(
     testTag: String? = null
 ) {
     val scheme = MaterialTheme.colorScheme
-    val my = AurisMaterialYou
+    val my = CinencciMaterialYou
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -284,7 +284,7 @@ fun StudioColorSwatchRow(
     testTag: String? = null
 ) {
     val scheme = MaterialTheme.colorScheme
-    val my = AurisMaterialYou
+    val my = CinencciMaterialYou
     var showPicker by remember { mutableStateOf(false) }
     val displayColor = argb?.let { Color(it) } ?: fallbackColor
 

@@ -57,8 +57,8 @@ import com.example.audio.engine.OutputEngineType
 import com.example.ui.MainViewModel
 import com.example.ui.ScreenTab
 import com.example.ui.components.AudiophileHeader
-import com.example.ui.components.AurisAmbientBlurBackdrop
-import com.example.ui.components.AurisNavigationRail
+import com.example.ui.components.CinencciAmbientBlurBackdrop
+import com.example.ui.components.CinencciNavigationRail
 import com.example.ui.components.BottomNavBar
 import com.example.ui.components.MiniPlayerBar
 import com.example.ui.components.BluetoothConnectionSheet
@@ -74,11 +74,11 @@ import com.example.ui.screens.NowPlayingScreen
 import com.example.ui.screens.SettingsScreen
 import com.example.ui.screens.studio.MaterialYouStudioSheet
 import com.example.ui.screens.studio.library.MaterialYouLibraryStudioSheet
-import com.example.ui.theme.AurisTheme
+import com.example.ui.theme.CinencciTheme
 import com.example.ui.theme.materialyou.resolveMaterialYouIsDark
 import com.example.ui.theme.rememberAnimatedNoirBrush
-import com.example.ui.widget.AurisMusicWidgetProvider
-import com.example.audio.service.AurisPlaybackService
+import com.example.ui.widget.CinencciMusicWidgetProvider
+import com.example.audio.service.CinencciPlaybackService
 import com.example.audio.service.AudioEngineHolder
 import android.Manifest
 import android.os.Build
@@ -128,7 +128,7 @@ class MainActivity : ComponentActivity() {
                 )
             }
 
-            AurisTheme(
+            CinencciTheme(
                 darkTheme = darkTheme,
                 isMaterialYou = isMaterialYou,
                 materialYouConfig = materialYouConfig,
@@ -412,6 +412,12 @@ fun MainAppScreen(
     val materialYouNotice by viewModel.materialYouNotice.collectAsStateWithLifecycle()
     val recentTrackIds by viewModel.recentTrackIds.collectAsStateWithLifecycle()
     val recentSearchQueries by viewModel.recentSearchQueries.collectAsStateWithLifecycle()
+    val radioState by viewModel.radioState.collectAsStateWithLifecycle()
+    val filteredRadioStations by viewModel.filteredRadioStations.collectAsStateWithLifecycle()
+    val radioCategory by viewModel.radioCategory.collectAsStateWithLifecycle()
+    val radioSearchQuery by viewModel.radioSearchQuery.collectAsStateWithLifecycle()
+    val radioDirectoryLoading by viewModel.radioDirectoryLoading.collectAsStateWithLifecycle()
+    val isRadioDeckSelected by viewModel.isRadioDeckSelected.collectAsStateWithLifecycle()
 
     var showHeaderSignalPathSheet by remember { mutableStateOf(false) }
     var showDeviceCapabilitiesSheet by remember { mutableStateOf(false) }
@@ -496,7 +502,7 @@ fun MainAppScreen(
         }
     }
 
-    // Bind AudioEngineHolder so AurisPlaybackService can control playback & AVRCP
+    // Bind AudioEngineHolder so CinencciPlaybackService can control playback & AVRCP
     LaunchedEffect(Unit) {
         AudioEngineHolder.instance = viewModel.audioEngine
     }
@@ -517,7 +523,9 @@ fun MainAppScreen(
         permissionLauncher.launch(perms.toTypedArray())
     }
 
-    // Keep home-screen widget and media notification synchronized on state/track changes
+    val showIncompatibleRadioStations by viewModel.showIncompatibleRadioStations.collectAsStateWithLifecycle()
+
+    // Keep home-screen widget and media notification synchronized across local & Internet Radio playback
     LaunchedEffect(
         currentTrack,
         isPlaying,
@@ -526,36 +534,113 @@ fun MainAppScreen(
         durationMs,
         signalPath,
         isShuffle,
-        repeatMode
+        repeatMode,
+        radioState
     ) {
-        AurisMusicWidgetProvider.updatePlaybackState(
-            context = context,
-            title = currentTrack?.title,
-            artist = currentTrack?.artist,
-            album = currentTrack?.album,
-            isPlaying = isPlaying,
-            artworkDrawable = currentTrack?.artworkDrawable,
-            artworkUri = currentTrack?.artworkUri,
-            positionMs = playbackPositionMs,
-            durationMs = durationMs,
-            isShuffle = isShuffle,
-            repeatMode = repeatMode,
-            trackUri = currentTrack?.uri,
-            trackFilePath = currentTrack?.filePath,
-            trackSignatureHash = currentTrack?.signatureHash
-        )
+        if (radioState.isRadioModeActive) {
+            val st = radioState.activeStation
+            val radioTitle = when {
+                radioState.isDataLimitExhausted -> "Data Allowance Exhausted"
+                st != null -> st.name
+                else -> "Internet Radio"
+            }
+            val errMsg = radioState.errorMessage
+            val icyTitle = radioState.liveIcyTitle
+            val radioArtist: String = when {
+                radioState.isDataLimitExhausted ->
+                    "Streaming stopped • ${radioState.dataLimiter.usedFormatted} used"
+                !errMsg.isNullOrBlank() -> errMsg
+                radioState.isBuffering -> "Buffering stream..."
+                !icyTitle.isNullOrBlank() -> icyTitle
+                radioState.isPaused && st != null -> "Paused • ${st.locationLabel}"
+                st != null -> "${st.locationLabel} • ${st.technicalSpec}"
+                else -> "Select a station to stream"
+            }
+            val radioCodec = radioState.streamCodecLabel.ifBlank { st?.codec?.ifBlank { "LIVE" } ?: "LIVE" }
+            val radioAlbum = if (st != null) "Internet Radio • $radioCodec" else "Cinencci Internet Radio"
+            val favicon = st?.faviconUrl?.takeIf { it.isNotBlank() }
 
-        AurisPlaybackService.updateNotification(
-            context = context,
-            track = currentTrack,
-            isPlaying = isPlaying,
-            positionMs = playbackPositionMs,
-            durationMs = durationMs,
-            transportBadge = statusPresentation.badgeText,
-            isShuffle = isShuffle,
-            repeatMode = repeatMode,
-            lifecycleState = playbackLifecycleState
-        )
+            CinencciMusicWidgetProvider.updatePlaybackState(
+                context = context,
+                title = radioTitle,
+                artist = radioArtist,
+                album = radioAlbum,
+                isPlaying = radioState.isPlaying,
+                artworkDrawable = "ic_cinencci_splash_logo",
+                artworkUri = favicon,
+                positionMs = 0L,
+                durationMs = 0L,
+                isShuffle = isShuffle,
+                repeatMode = repeatMode,
+                trackUri = st?.resolvedUrl,
+                trackFilePath = null,
+                trackSignatureHash = "radio_${st?.stationUuid ?: "idle"}"
+            )
+
+            val notifyTrack = com.example.data.model.Track(
+                id = -1001L,
+                title = radioTitle,
+                artist = radioArtist,
+                album = radioAlbum,
+                durationMs = 0L,
+                filePath = st?.resolvedUrl.orEmpty(),
+                uri = st?.resolvedUrl.orEmpty(),
+                artworkUri = favicon,
+                artworkDrawable = "ic_cinencci_splash_logo",
+                sampleRate = radioState.streamSampleRateHz.takeIf { it > 0 } ?: 44100,
+                bitDepth = 16,
+                channels = radioState.streamChannels.coerceIn(1, 2),
+                format = radioCodec,
+                bitrateKbps = st?.bitrateKbps ?: 0,
+                fileSizeBytes = 0L,
+                signatureHash = "radio_${st?.stationUuid ?: "idle"}",
+                dateAdded = 0L
+            )
+            CinencciPlaybackService.updateNotification(
+                context = context,
+                track = notifyTrack,
+                isPlaying = radioState.isPlaying,
+                positionMs = 0L,
+                durationMs = 0L,
+                transportBadge = if (radioState.isDataLimitExhausted) {
+                    radioState.internetAvailability.badgeText
+                } else {
+                    radioState.dspStatus.badgeText
+                },
+                isShuffle = isShuffle,
+                repeatMode = repeatMode,
+                lifecycleState = playbackLifecycleState
+            )
+        } else {
+            CinencciMusicWidgetProvider.updatePlaybackState(
+                context = context,
+                title = currentTrack?.title,
+                artist = currentTrack?.artist,
+                album = currentTrack?.album,
+                isPlaying = isPlaying,
+                artworkDrawable = currentTrack?.artworkDrawable,
+                artworkUri = currentTrack?.artworkUri,
+                positionMs = playbackPositionMs,
+                durationMs = durationMs,
+                isShuffle = isShuffle,
+                repeatMode = repeatMode,
+                trackUri = currentTrack?.uri,
+                trackFilePath = currentTrack?.filePath,
+                trackSignatureHash = currentTrack?.signatureHash
+            )
+
+            CinencciPlaybackService.updateNotification(
+                context = context,
+                track = currentTrack,
+                isPlaying = isPlaying,
+                positionMs = playbackPositionMs,
+                durationMs = durationMs,
+                transportBadge = statusPresentation.badgeText,
+                isShuffle = isShuffle,
+                repeatMode = repeatMode,
+                lifecycleState = playbackLifecycleState
+            )
+        }
     }
 
     // Android Hardware Back button handling (yields to Studio / fullscreen lyrics overlay when open)
@@ -678,10 +763,11 @@ fun MainAppScreen(
     ) {
         val isCompactDisplay = maxWidth < 360.dp || maxHeight < 480.dp
         val useNavRail = maxWidth >= 680.dp && maxHeight >= 460.dp
-        val hideNavChrome = currentTab == ScreenTab.NOW_PLAYING
+        val isRadioViewActive = currentTab == ScreenTab.NOW_PLAYING && isRadioDeckSelected
+        val hideNavChrome = currentTab == ScreenTab.NOW_PLAYING && !isRadioViewActive
 
         if (currentTab != ScreenTab.NOW_PLAYING) {
-            AurisAmbientBlurBackdrop(
+            CinencciAmbientBlurBackdrop(
                 track = currentTrack,
                 isLibraryLayer = true,
                 modifier = Modifier.fillMaxSize()
@@ -690,9 +776,12 @@ fun MainAppScreen(
 
         Row(modifier = Modifier.fillMaxSize()) {
             if (useNavRail && !hideNavChrome) {
-                AurisNavigationRail(
+                CinencciNavigationRail(
                     currentTab = currentTab,
-                    onTabSelected = { viewModel.selectTab(it) }
+                    onTabSelected = { tab ->
+                        if (tab == ScreenTab.NOW_PLAYING) viewModel.openRadioDeckFromNav()
+                        else viewModel.selectTab(tab)
+                    }
                 )
             }
 
@@ -704,7 +793,7 @@ fun MainAppScreen(
                 snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
                 contentWindowInsets = WindowInsets.safeDrawing,
                 topBar = {
-                    // Top headers (Auris, Bit-Perfect, Scan Media, Queue) are hidden when on Now Playing Screen
+                    // Top headers (Cinencci, Bit-Perfect, Scan Media, Queue) are hidden when on Now Playing Screen
                     if (currentTab != ScreenTab.NOW_PLAYING) {
                         AudiophileHeader(
                             signalPath = signalPath,
@@ -722,7 +811,13 @@ fun MainAppScreen(
                 bottomBar = {
                     if (!hideNavChrome) {
                         Column {
-                            if (currentTab != ScreenTab.NOW_PLAYING && currentTrack != null) {
+                            val hasActiveRadioForMini = radioState.isRadioModeActive && (
+                                radioState.activeStation != null ||
+                                    radioState.isPlaying ||
+                                    radioState.isBuffering ||
+                                    radioState.isDataLimitExhausted
+                                )
+                            if (currentTab != ScreenTab.NOW_PLAYING && (currentTrack != null || hasActiveRadioForMini)) {
                                 MiniPlayerBar(
                                     track = currentTrack,
                                     isPlaying = isPlaying,
@@ -730,7 +825,8 @@ fun MainAppScreen(
                                     durationMs = durationMs,
                                     rawArtworkEnabled = settings.isRawCoverArtEnabled,
                                     isCompact = isCompactDisplay,
-                                    onBarClick = { viewModel.selectTab(ScreenTab.NOW_PLAYING) },
+                                    radioState = radioState,
+                                    onBarClick = { viewModel.openPlaybackDeckFromMiniPlayer() },
                                     onTogglePlayPause = { viewModel.togglePlayPause() },
                                     onSkipNext = { viewModel.skipNext() }
                                 )
@@ -738,7 +834,10 @@ fun MainAppScreen(
                             if (!useNavRail) {
                                 BottomNavBar(
                                     currentTab = currentTab,
-                                    onTabSelected = { viewModel.selectTab(it) },
+                                    onTabSelected = { tab ->
+                                        if (tab == ScreenTab.NOW_PLAYING) viewModel.openRadioDeckFromNav()
+                                        else viewModel.selectTab(tab)
+                                    },
                                     isCompact = isCompactDisplay
                                 )
                             }
@@ -783,9 +882,9 @@ fun MainAppScreen(
                         onToggleSpectrumColor = { viewModel.toggleSpectrumColor(it) },
                         nextTrack = nextTrackInQueue,
                         activeDspSummary = activeDspSummary,
-                        isAurisSoundEnabled = settings.isAurisSoundEnabled,
+                        isCinencciSoundEnabled = settings.isCinencciSoundEnabled,
                         isExternalAudioOutputConnected = isExternalAudioOutputConnected,
-                        onToggleAurisSound = { viewModel.toggleAurisSound(it) },
+                        onToggleCinencciSound = { viewModel.toggleCinencciSound(it) },
                         onNavigateToAcoustics = { viewModel.selectTab(ScreenTab.ACOUSTICS) },
                         onSelectDestination = { viewModel.selectTab(it) },
                         isLoopActive = isLoopActive,
@@ -841,7 +940,30 @@ fun MainAppScreen(
                             showDeviceCapabilitiesSheet = true
                         },
                         onOpenQueue = { showQueueSheet = true },
-                        onBackClick = { viewModel.selectTab(ScreenTab.LIBRARY) }
+                        onBackClick = { viewModel.selectTab(ScreenTab.LIBRARY) },
+                        isRadioView = isRadioDeckSelected,
+                        radioState = radioState,
+                        radioStations = filteredRadioStations,
+                        radioCategory = radioCategory,
+                        radioSearchQuery = radioSearchQuery,
+                        isRadioDirectoryLoading = radioDirectoryLoading,
+                        showIncompatibleRadioStations = showIncompatibleRadioStations,
+                        onSwitchViewMode = { viewModel.setRadioDeckSelected(it) },
+                        onSelectRadioCategory = { viewModel.selectRadioCategory(it) },
+                        onRadioSearchQueryChange = { viewModel.setRadioSearchQuery(it) },
+                        onRadioSearchSubmit = { viewModel.searchRadioStationsLive(it) },
+                        onRefreshRadioDirectory = { viewModel.refreshRadioDirectory() },
+                        onToggleShowIncompatibleStations = { viewModel.setShowIncompatibleRadioStations(it) },
+                        onPlayRadioStation = { viewModel.playRadioStation(it) },
+                        onToggleRadioFavorite = { viewModel.toggleRadioFavorite(it) },
+                        onSkipNextRadioStation = { viewModel.skipNextRadioStation() },
+                        onSkipPreviousRadioStation = { viewModel.skipPreviousRadioStation() },
+                        onStopRadio = { viewModel.stopRadioPlayback() },
+                        onSetRadioDataLimitEnabled = { viewModel.setRadioDataLimiterEnabled(it) },
+                        onUpdateRadioDataLimitConfig = { amt, u, sc, per ->
+                            viewModel.updateRadioDataLimiterConfig(amt, u, sc, per)
+                        },
+                        onResetRadioDataUsage = { viewModel.resetRadioDataLimiterUsage() }
                     )
                 }
 

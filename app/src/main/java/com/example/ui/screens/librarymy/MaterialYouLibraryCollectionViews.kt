@@ -75,7 +75,7 @@ import com.example.ui.components.resolveAlphabetJumpIndex
 import com.example.ui.screens.AlbumGroup
 import com.example.ui.screens.FolderGroup
 import com.example.ui.theme.materialyou.ArtworkSurface
-import com.example.ui.theme.materialyou.AurisMaterialYou
+import com.example.ui.theme.materialyou.CinencciMaterialYou
 import com.example.ui.theme.materialyou.LibraryTypographyRole
 import com.example.ui.theme.materialyou.MaterialYouSwitch
 import com.example.ui.theme.materialyou.materialYouLibraryCard
@@ -96,7 +96,7 @@ fun MyTracksCollectionView(
     onAddToQueue: (Track) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val my = AurisMaterialYou
+    val my = CinencciMaterialYou
     val scheme = MaterialTheme.colorScheme
     val libCfg = my.config.library
     val scope = rememberCoroutineScope()
@@ -216,7 +216,7 @@ fun MyAlbumsCollectionView(
     onOpenAlbum: (AlbumGroup) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val my = AurisMaterialYou
+    val my = CinencciMaterialYou
     val scheme = MaterialTheme.colorScheme
     val libCfg = my.config.library
     val overrideCols = my.config.artwork.albumGrid.gridColumnsOverride
@@ -360,7 +360,7 @@ fun MyArtistsCollectionView(
     onOpenArtist: (ArtistGroupSummary) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val my = AurisMaterialYou
+    val my = CinencciMaterialYou
     val scheme = MaterialTheme.colorScheme
     val libCfg = my.config.library
     val overrideCols = my.config.artwork.artistGrid.gridColumnsOverride
@@ -476,7 +476,7 @@ fun MyPlaylistsCollectionView(
     onDeletePlaylist: (Long) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val my = AurisMaterialYou
+    val my = CinencciMaterialYou
     val scheme = MaterialTheme.colorScheme
     val libCfg = my.config.library
 
@@ -566,7 +566,7 @@ fun MyGenresCollectionView(
     onAddToQueue: (Track) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val my = AurisMaterialYou
+    val my = CinencciMaterialYou
     val scheme = MaterialTheme.colorScheme
     val libCfg = my.config.library
     val activeGenre = genres.firstOrNull { it.name.equals(selectedGenreName, ignoreCase = true) }
@@ -698,7 +698,7 @@ fun MyFoldersCollectionView(
     onToggleFolderVisibility: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val my = AurisMaterialYou
+    val my = CinencciMaterialYou
     val scheme = MaterialTheme.colorScheme
     val libCfg = my.config.library
 
@@ -778,7 +778,7 @@ fun MySearchDestinationView(
     onAddToQueue: (Track) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val my = AurisMaterialYou
+    val my = CinencciMaterialYou
     val scheme = MaterialTheme.colorScheme
     val libCfg = my.config.library
     val q = query.trim().lowercase()
@@ -979,7 +979,7 @@ fun MySearchDestinationView(
 
 @Composable
 private fun MyEmptyDestinationView(message: String, modifier: Modifier = Modifier) {
-    val my = AurisMaterialYou
+    val my = CinencciMaterialYou
     Box(
         modifier = modifier
             .fillMaxWidth()

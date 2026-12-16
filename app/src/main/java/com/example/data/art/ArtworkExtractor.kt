@@ -31,7 +31,7 @@ data class ArtworkMetadata(
 )
 
 /**
- * Stage 1 & Stage 2 of the Auris Artwork Pipeline:
+ * Stage 1 & Stage 2 of the Cinencci Artwork Pipeline:
  * - Stage 1: Extracts embedded or external cover art WITHOUT decoding it to a Bitmap.
  * - Stage 2: Inspects dimensions, MIME type, encoding, bit depth, animation, and color profile.
  */

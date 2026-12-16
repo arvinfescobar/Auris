@@ -482,7 +482,7 @@ class DspPresetRepository(private val dspPresetDao: DspPresetDao) {
                     basisClassification = if (preset.isBuiltIn) "Factory Profile" else "User Custom Profile",
                     purpose = preset.userNotes.ifBlank { "Custom user-authored Studio DSP preset capturing active PEQ, FIR, Spatial, Dynamics, and Mastering parameters." },
                     referenceTargetOrEquipment = "User-calibrated headphone, IEM, or speaker chain.",
-                    sourceCitation = "Stored locally in Auris Room SQLite database.",
+                    sourceCitation = "Stored locally in Cinencci Room SQLite database.",
                     referenceUrl = "",
                     processingAlgorithm = "7+ band RBJ PEQ + optional FIR / Spatial / Dynamics / Harmonic DSP graph.",
                     expectedBehavior = "Applies exact saved filter coefficients, gain, and Q parameters.",

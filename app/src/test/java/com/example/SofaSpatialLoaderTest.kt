@@ -27,7 +27,7 @@ import com.example.audio.spatial.SpatialPresetStore
 import com.example.audio.spatial.SpatialRuntimeState
 import com.example.audio.spatial.SpatialTelemetrySnapshot
 import com.example.ui.components.dsp.SpatialInspector
-import com.example.ui.theme.AurisTheme
+import com.example.ui.theme.CinencciTheme
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -147,7 +147,7 @@ class SofaSpatialLoaderTest {
         )
 
         composeTestRule.setContent {
-            AurisTheme {
+            CinencciTheme {
                 Column(
                     modifier = Modifier
                         .fillMaxSize()

@@ -376,10 +376,10 @@ class NativeAAudioEngine {
                         } catch (_: Throwable) {
                             // Fall through; linker may still resolve DT_NEEDED directly from apk lib dir
                         }
-                        System.loadLibrary("auris_aaudio")
+                        System.loadLibrary("cinencci_aaudio")
                         true
                     } catch (t: UnsatisfiedLinkError) {
-                        Log.i(TAG, "libauris_aaudio.so unavailable on this runtime (${t.message}); AudioTrack fallback active")
+                        Log.i(TAG, "libcinencci_aaudio.so unavailable on this runtime (${t.message}); AudioTrack fallback active")
                         false
                     } catch (t: Throwable) {
                         Log.w(TAG, "Native library load failed", t)

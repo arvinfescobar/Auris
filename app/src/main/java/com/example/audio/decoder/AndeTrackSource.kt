@@ -28,7 +28,7 @@ data class AndeOpenedSource(
 )
 
 /**
- * Unified track source backed by the Auris Native Decode Engine (ANDE):
+ * Unified track source backed by the Cinencci Native Decode Engine (ANDE):
  *  1) Native C++ Direct RIFF/WAVE & AIFF PCM readers, Native ALAC, Native FLAC, Native DSD (DSF/DFF)
  *  2) Native C++ NDK MediaExtractor + MediaCodec with dedicated producer thread & SPSC packets
  *  3) Kotlin Direct RIFF/WAVE & AIFF PCM reader fallback when native .so is unavailable

@@ -69,7 +69,7 @@ import com.example.audio.usb.GenericDriverConnectionStatus
 import com.example.audio.usb.GenericDriverDiagnostics
 import com.example.audio.usb.UsbAudioDeviceInfo
 import com.example.audio.usb.UsbBitPerfectStatus
-import com.example.ui.theme.AurisColors
+import com.example.ui.theme.CinencciColors
 import com.example.ui.theme.PlusJakartaSans
 import java.util.Locale
 
@@ -91,7 +91,7 @@ fun UsbAudioSheet(
     onRefresh: () -> Unit,
     onDismiss: () -> Unit
 ) {
-    val palette = AurisColors
+    val palette = CinencciColors
     val clipboardManager = LocalClipboardManager.current
     var logCopied by remember { mutableStateOf(false) }
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
@@ -208,7 +208,7 @@ fun UsbAudioSheet(
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .aurisGlassPanel(
+                        .cinencciGlassPanel(
                             shape = RoundedCornerShape(16.dp),
                             accentColor = statusColor,
                             borderColor = statusColor.copy(alpha = 0.55f)
@@ -242,7 +242,7 @@ fun UsbAudioSheet(
 
                             Box(
                                 modifier = Modifier
-                                    .aurisGlassPanel(
+                                    .cinencciGlassPanel(
                                         shape = RoundedCornerShape(100.dp),
                                         tintColor = statusColor,
                                         tintAlpha = 0.16f,
@@ -280,7 +280,7 @@ fun UsbAudioSheet(
                                     Box(
                                         modifier = Modifier
                                             .heightIn(min = 36.dp)
-                                            .aurisGlassPanel(
+                                            .cinencciGlassPanel(
                                                 shape = RoundedCornerShape(100.dp),
                                                 tintColor = palette.tubeAmber,
                                                 tintAlpha = 0.18f,
@@ -305,7 +305,7 @@ fun UsbAudioSheet(
                                     Box(
                                         modifier = Modifier
                                             .heightIn(min = 36.dp)
-                                            .aurisGlassPanel(
+                                            .cinencciGlassPanel(
                                                 shape = RoundedCornerShape(100.dp),
                                                 tintColor = palette.electricCyan,
                                                 tintAlpha = 0.18f,
@@ -332,7 +332,7 @@ fun UsbAudioSheet(
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .aurisGlassPanel(shape = RoundedCornerShape(16.dp))
+                        .cinencciGlassPanel(shape = RoundedCornerShape(16.dp))
                         .padding(18.dp),
                     contentAlignment = Alignment.Center
                 ) {
@@ -377,7 +377,7 @@ fun UsbAudioSheet(
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .aurisGlassPanel(shape = RoundedCornerShape(16.dp))
+                    .cinencciGlassPanel(shape = RoundedCornerShape(16.dp))
                     .padding(14.dp)
             ) {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -454,7 +454,7 @@ fun UsbAudioSheet(
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .aurisGlassPanel(shape = RoundedCornerShape(16.dp))
+                    .cinencciGlassPanel(shape = RoundedCornerShape(16.dp))
                     .padding(14.dp)
             ) {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -628,7 +628,7 @@ fun UsbAudioSheet(
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .aurisGlassPanel(shape = RoundedCornerShape(16.dp))
+                        .cinencciGlassPanel(shape = RoundedCornerShape(16.dp))
                         .padding(14.dp)
                 ) {
                     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -735,7 +735,7 @@ fun UsbAudioSheet(
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .aurisGlassPanel(
+                        .cinencciGlassPanel(
                             shape = RoundedCornerShape(16.dp),
                             accentColor = genericColor,
                             borderColor = genericColor.copy(alpha = 0.45f)
@@ -783,7 +783,7 @@ fun UsbAudioSheet(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .heightIn(min = 48.dp)
-                                    .aurisGlassPanel(
+                                    .cinencciGlassPanel(
                                         shape = RoundedCornerShape(12.dp),
                                         tintColor = palette.tubeAmber,
                                         tintAlpha = 0.22f,
@@ -944,7 +944,7 @@ fun UsbAudioSheet(
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .aurisGlassPanel(shape = RoundedCornerShape(16.dp))
+                    .cinencciGlassPanel(shape = RoundedCornerShape(16.dp))
                     .padding(14.dp)
             ) {
                 Row(
@@ -969,7 +969,7 @@ fun UsbAudioSheet(
                             fontFamily = PlusJakartaSans
                         )
                         Text(
-                            text = "Auris uses Android's official MIXER_BEHAVIOR_BIT_PERFECT API on API 34+ while preserving system alarms, calls, and unplug safety. Status switches to USB BIT-PERFECT only when verified by Android's mixer listener; internal AAudio MMAP Exclusive remains separate.",
+                            text = "Cinencci uses Android's official MIXER_BEHAVIOR_BIT_PERFECT API on API 34+ while preserving system alarms, calls, and unplug safety. Status switches to USB BIT-PERFECT only when verified by Android's mixer listener; internal AAudio MMAP Exclusive remains separate.",
                             color = palette.textSecondary,
                             fontSize = 11.sp,
                             lineHeight = 15.sp,
@@ -991,7 +991,7 @@ private fun UsbInfoRow(
     highlight: Boolean = false,
     highlightColor: Color = Color.Unspecified
 ) {
-    val palette = AurisColors
+    val palette = CinencciColors
     val resolvedHighlight = if (highlightColor == Color.Unspecified) palette.electricCyan else highlightColor
     Row(
         modifier = Modifier.fillMaxWidth(),

@@ -107,10 +107,10 @@ import com.example.audio.engine.TransferEngineMode
 import com.example.audio.usb.GenericDriverConnectionStatus
 import com.example.audio.usb.GenericDriverDiagnostics
 import com.example.data.art.RawArtworkCapabilityReport
-import com.example.ui.components.aurisGlassPanel
-import com.example.ui.theme.AurisColors
+import com.example.ui.components.cinencciGlassPanel
+import com.example.ui.theme.CinencciColors
 import com.example.ui.theme.PlusJakartaSans
-import com.example.ui.theme.materialyou.AurisMaterialYou
+import com.example.ui.theme.materialyou.CinencciMaterialYou
 import com.example.ui.theme.materialyou.MaterialYouSwitch
 import com.example.ui.theme.materialyou.TypographyRole
 import kotlinx.coroutines.Dispatchers
@@ -172,8 +172,8 @@ fun SettingsScreen(
     onOpenMaterialYouStudio: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
-    val palette = AurisColors
-    val my = AurisMaterialYou
+    val palette = CinencciColors
+    val my = CinencciMaterialYou
     val scheme = MaterialTheme.colorScheme
     val context = LocalContext.current
     val coroutineScope = rememberCoroutineScope()
@@ -371,7 +371,7 @@ fun SettingsScreen(
                         modifier = Modifier.size(20.dp)
                     )
                     Text(
-                        text = "Select canvas theme across Auris & Splash",
+                        text = "Select canvas theme across Cinencci & Splash",
                         color = palette.textSecondary,
                         fontSize = 11.5.sp,
                         fontFamily = PlusJakartaSans
@@ -427,7 +427,7 @@ fun SettingsScreen(
                                     .background(scheme.primaryContainer.copy(alpha = 0.85f))
                                     .border(1.dp, scheme.primary.copy(alpha = 0.40f), RoundedCornerShape(16.dp))
                             } else {
-                                m.aurisGlassPanel(
+                                m.cinencciGlassPanel(
                                     shape = RoundedCornerShape(16.dp),
                                     tintColor = palette.electricCyan,
                                     tintAlpha = 0.16f,
@@ -461,7 +461,7 @@ fun SettingsScreen(
                                 fontFamily = my.fontFamilyFor(TypographyRole.HEADINGS)
                             )
                             Text(
-                                text = "Customize dynamic colors, Google Sans Flex, artwork, controls, app icon, splash & 1080p widgets",
+                                text = "Customize dynamic colors, Google Sans Flex, artwork, controls, app icon, splash & widgets",
                                 color = if (my.isActive) scheme.onPrimaryContainer.copy(alpha = 0.82f) else palette.textSecondary,
                                 fontSize = 11.sp,
                                 fontFamily = my.fontFamilyFor(TypographyRole.METADATA)
@@ -523,7 +523,7 @@ fun SettingsScreen(
                             )
                             Box(
                                 modifier = Modifier
-                                    .aurisGlassPanel(
+                                    .cinencciGlassPanel(
                                         shape = RoundedCornerShape(100.dp),
                                         tintColor = if (rawSupported) palette.bitPerfectEmerald else palette.tubeAmber,
                                         tintAlpha = 0.15f,
@@ -599,7 +599,7 @@ fun SettingsScreen(
                 )
                 HorizontalDivider(color = palette.glassBorder)
                 EngineTruthRow(
-                    label = "Auris Native Decode Engine (ANDE)",
+                    label = "Cinencci Native Decode Engine (ANDE)",
                     value = "${diagnostics.decoderEngine} • ${diagnostics.neonSimdStatus}",
                     accent = palette.electricCyan
                 )
@@ -677,7 +677,7 @@ fun SettingsScreen(
                             fontFamily = PlusJakartaSans
                         )
                         Text(
-                            text = "Runs strictly once when Auris launches cold, scanning only your checked folders while excluding Internal Storage Downloads.",
+                            text = "Scans checked folders once on cold launch, excluding Internal Storage Downloads.",
                             color = palette.textTertiary,
                             fontSize = 10.5.sp,
                             fontFamily = PlusJakartaSans
@@ -799,7 +799,7 @@ fun SettingsScreen(
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .aurisGlassPanel(
+                        .cinencciGlassPanel(
                             shape = RoundedCornerShape(14.dp),
                             tintColor = genericAccent,
                             tintAlpha = if (palette.isDark) 0.14f else 0.12f,
@@ -841,7 +841,7 @@ fun SettingsScreen(
                                 Box(
                                     modifier = Modifier
                                         .heightIn(min = 48.dp)
-                                        .aurisGlassPanel(
+                                        .cinencciGlassPanel(
                                             shape = RoundedCornerShape(12.dp),
                                             tintColor = palette.tubeAmber,
                                             tintAlpha = 0.22f,
@@ -866,7 +866,7 @@ fun SettingsScreen(
                             Box(
                                 modifier = Modifier
                                     .heightIn(min = 48.dp)
-                                    .aurisGlassPanel(
+                                    .cinencciGlassPanel(
                                         shape = RoundedCornerShape(12.dp),
                                         tintColor = palette.electricCyan,
                                         tintAlpha = 0.16f,
@@ -927,7 +927,7 @@ fun SettingsScreen(
                                     .weight(1f)
                                     .widthIn(min = 96.dp)
                                     .heightIn(min = 44.dp)
-                                    .aurisGlassPanel(
+                                    .cinencciGlassPanel(
                                         shape = RoundedCornerShape(12.dp),
                                         tintColor = if (selected) palette.electricCyan else palette.secondarySurface,
                                         tintAlpha = if (selected) (if (palette.isDark) 0.22f else 0.18f) else (if (palette.isDark) 0.58f else 0.66f),
@@ -961,7 +961,7 @@ fun SettingsScreen(
                                 modifier = Modifier
                                     .weight(1f)
                                     .heightIn(min = 44.dp)
-                                    .aurisGlassPanel(
+                                    .cinencciGlassPanel(
                                         shape = RoundedCornerShape(12.dp),
                                         tintColor = if (selected) palette.electricCyan else palette.secondarySurface,
                                         tintAlpha = if (selected) (if (palette.isDark) 0.22f else 0.18f) else (if (palette.isDark) 0.58f else 0.66f),
@@ -988,8 +988,8 @@ fun SettingsScreen(
             }
         }
 
-        // Section: Auris Stream Lockdown (Priority DND & Playback Protection)
-        SettingsSection(title = "AURIS STREAM LOCKDOWN") {
+        // Section: Cinencci Stream Lockdown (Priority DND & Playback Protection)
+        SettingsSection(title = "CINENCCI STREAM LOCKDOWN") {
             SettingToggleRow(
                 icon = Icons.Outlined.Lock,
                 title = "Stream Lockdown",
@@ -1023,7 +1023,7 @@ fun SettingsScreen(
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .aurisGlassPanel(
+                    .cinencciGlassPanel(
                         shape = RoundedCornerShape(12.dp),
                         tintColor = lockdownTint,
                         tintAlpha = if (palette.isDark) 0.14f else 0.12f,
@@ -1131,7 +1131,7 @@ fun SettingsScreen(
                                 modifier = Modifier
                                     .weight(1f)
                                     .heightIn(min = 44.dp)
-                                    .aurisGlassPanel(
+                                    .cinencciGlassPanel(
                                         shape = RoundedCornerShape(12.dp),
                                         tintColor = if (selected) palette.electricCyan else palette.secondarySurface,
                                         tintAlpha = if (selected) (if (palette.isDark) 0.22f else 0.18f) else (if (palette.isDark) 0.58f else 0.66f),
@@ -1338,7 +1338,7 @@ fun SettingsScreen(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .aurisGlassPanel(
+                    .cinencciGlassPanel(
                         shape = RoundedCornerShape(12.dp),
                         tintColor = palette.electricCyan,
                         tintAlpha = if (palette.isDark) 0.10f else 0.08f,
@@ -1421,7 +1421,7 @@ fun SettingsScreen(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .aurisGlassPanel(
+                    .cinencciGlassPanel(
                         shape = RoundedCornerShape(12.dp),
                         tintColor = palette.tubeAmber,
                         tintAlpha = if (palette.isDark) 0.10f else 0.08f,
@@ -1439,7 +1439,7 @@ fun SettingsScreen(
                     fontFamily = PlusJakartaSans
                 )
                 Text(
-                    text = "Auris automatically bypasses shaping on bit-exact Native PCM and Native DSD / DoP passthrough. Noise shaping never runs continuously on already-quantized audio, and high sample rates (>= 88.2 kHz) bound ultrasonic noise energy to protect downstream analog equipment.",
+                    text = "Bypassed on bit-exact Native PCM and Native DSD / DoP. High sample rates (>= 88.2 kHz) bound ultrasonic noise energy.",
                     color = palette.textSecondary,
                     fontSize = 11.sp,
                     fontFamily = PlusJakartaSans
@@ -1452,7 +1452,7 @@ fun SettingsScreen(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .aurisGlassPanel(
+                    .cinencciGlassPanel(
                         shape = RoundedCornerShape(14.dp),
                         tintColor = palette.electricCyan,
                         tintAlpha = if (palette.isDark) 0.12f else 0.10f,
@@ -1494,7 +1494,7 @@ fun SettingsScreen(
                 }
                 Box(
                     modifier = Modifier
-                        .aurisGlassPanel(
+                        .cinencciGlassPanel(
                             shape = RoundedCornerShape(100.dp),
                             tintColor = palette.electricCyan,
                             tintAlpha = 0.92f,
@@ -1590,7 +1590,7 @@ fun SettingsScreen(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .aurisGlassPanel(
+                    .cinencciGlassPanel(
                         shape = RoundedCornerShape(14.dp),
                         tintColor = palette.secondarySurface,
                         tintAlpha = if (palette.isDark) 0.58f else 0.68f
@@ -1636,7 +1636,7 @@ fun SettingsScreen(
                 }
                 Box(
                     modifier = Modifier
-                        .aurisGlassPanel(
+                        .cinencciGlassPanel(
                             shape = RoundedCornerShape(100.dp),
                             tintColor = palette.electricCyan,
                             tintAlpha = 0.16f,
@@ -1658,7 +1658,7 @@ fun SettingsScreen(
         // Section: Global Engine Reset
         SettingsSection(title = "ENGINE RESET & MAINTENANCE") {
             Text(
-                text = "Selective resets above restore individual sections cleanly. Use the action below to restore all Engine preferences to factory defaults without altering Studio DSP presets.",
+                text = "Restore all Engine preferences to factory defaults without altering Studio DSP presets.",
                 color = palette.textSecondary,
                 fontSize = 11.5.sp,
                 fontFamily = PlusJakartaSans
@@ -1708,8 +1708,8 @@ private fun ThemeModeChip(
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val palette = AurisColors
-    val my = AurisMaterialYou
+    val palette = CinencciColors
+    val my = CinencciMaterialYou
     val scheme = MaterialTheme.colorScheme
     Box(
         modifier = modifier
@@ -1724,7 +1724,7 @@ private fun ThemeModeChip(
                             shape = RoundedCornerShape(14.dp)
                         )
                 } else {
-                    m.aurisGlassPanel(
+                    m.cinencciGlassPanel(
                         shape = RoundedCornerShape(12.dp),
                         tintColor = if (selected) palette.electricCyan else palette.secondarySurface,
                         tintAlpha = if (selected) (if (palette.isDark) 0.22f else 0.18f) else (if (palette.isDark) 0.58f else 0.66f),
@@ -1759,7 +1759,7 @@ private fun EngineTruthRow(
     value: String,
     accent: Color
 ) {
-    val palette = AurisColors
+    val palette = CinencciColors
     Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
         Text(
             text = label,
@@ -1785,8 +1785,8 @@ private fun SettingsSection(
     onResetClick: (() -> Unit)? = null,
     content: @Composable () -> Unit
 ) {
-    val palette = AurisColors
-    val my = AurisMaterialYou
+    val palette = CinencciColors
+    val my = CinencciMaterialYou
     val scheme = MaterialTheme.colorScheme
     Column {
         Row(
@@ -1823,7 +1823,7 @@ private fun SettingsSection(
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .aurisGlassPanel(shape = RoundedCornerShape(18.dp))
+                .cinencciGlassPanel(shape = RoundedCornerShape(18.dp))
                 .padding(14.dp)
         ) {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -1843,7 +1843,7 @@ private fun OutputEngineOption(
     onClick: () -> Unit,
     testTag: String
 ) {
-    val palette = AurisColors
+    val palette = CinencciColors
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -1874,7 +1874,7 @@ private fun OutputEngineOption(
                 )
                 Box(
                     modifier = Modifier
-                        .aurisGlassPanel(
+                        .cinencciGlassPanel(
                             shape = RoundedCornerShape(100.dp),
                             tintColor = if (isSelected) palette.electricCyan else palette.secondarySurface,
                             tintAlpha = if (isSelected) 0.92f else (if (palette.isDark) 0.62f else 0.72f),
@@ -1920,8 +1920,8 @@ private fun SettingToggleRow(
     onCheckedChange: (Boolean) -> Unit,
     testTag: String
 ) {
-    val palette = AurisColors
-    val my = AurisMaterialYou
+    val palette = CinencciColors
+    val my = CinencciMaterialYou
     val scheme = MaterialTheme.colorScheme
     Row(
         modifier = Modifier
@@ -1970,7 +1970,7 @@ private fun LatencyProfileOption(
     onClick: () -> Unit,
     testTag: String? = null
 ) {
-    val palette = AurisColors
+    val palette = CinencciColors
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -2022,7 +2022,7 @@ private fun AndeBenchmarkModalSheet(
     onRerun: () -> Unit,
     onDismiss: () -> Unit
 ) {
-    val palette = AurisColors
+    val palette = CinencciColors
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),

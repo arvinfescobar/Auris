@@ -78,12 +78,12 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
 import com.example.audio.engine.SignalPathInfo
-import com.example.data.art.AurisArtworkImage
+import com.example.data.art.CinencciArtworkImage
 import com.example.data.model.LyricLine
 import com.example.data.model.Track
-import com.example.ui.theme.AurisColors
+import com.example.ui.theme.CinencciColors
 import com.example.ui.theme.PlusJakartaSans
-import com.example.ui.theme.materialyou.AurisMaterialYou
+import com.example.ui.theme.materialyou.CinencciMaterialYou
 import com.example.ui.theme.materialyou.TypographyRole
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
@@ -141,8 +141,8 @@ fun SyncedLyricsOverlay(
     onSeek: (Long) -> Unit,
     onDismiss: () -> Unit
 ) {
-    val palette = AurisColors
-    val my = AurisMaterialYou
+    val palette = CinencciColors
+    val my = CinencciMaterialYou
     val scheme = MaterialTheme.colorScheme
     val coroutineScope = rememberCoroutineScope()
 
@@ -176,7 +176,7 @@ fun SyncedLyricsOverlay(
                 .testTag("dedicated_fullscreen_lyrics_screen")
         ) {
             // Layer 1: Ambient theme backdrop
-            AurisAmbientBlurBackdrop(
+            CinencciAmbientBlurBackdrop(
                 track = currentTrack,
                 isLibraryLayer = false,
                 modifier = Modifier.fillMaxSize()
@@ -184,7 +184,7 @@ fun SyncedLyricsOverlay(
 
             // Layer 2: Dedicated blurred cover aura for lyric immersion (with graceful < API 31 scrim fallback)
             if (currentTrack != null) {
-                AurisArtworkImage(
+                CinencciArtworkImage(
                     artworkUri = currentTrack.artworkUri,
                     artworkDrawable = currentTrack.artworkDrawable,
                     track = currentTrack,
@@ -194,7 +194,7 @@ fun SyncedLyricsOverlay(
                     contentScale = ContentScale.Crop,
                     modifier = Modifier
                         .fillMaxSize()
-                        .aurisBackdropBlur(46.dp)
+                        .cinencciBackdropBlur(46.dp)
                         .alpha(if (palette.isDark || my.isDark) 0.24f else 0.16f),
                     placeholder = {}
                 )
@@ -265,7 +265,7 @@ fun SyncedLyricsOverlay(
                             .padding(end = 8.dp),
                         verticalArrangement = Arrangement.spacedBy(2.dp)
                     ) {
-                        AurisMarqueeText(
+                        CinencciMarqueeText(
                             text = currentTrack?.title ?: "Lyrics",
                             color = primaryTextColor,
                             fontSize = 16.5.sp,
@@ -274,7 +274,7 @@ fun SyncedLyricsOverlay(
                                 .fillMaxWidth()
                                 .testTag("lyrics_header_title")
                         )
-                        AurisMarqueeText(
+                        CinencciMarqueeText(
                             text = currentTrack?.artist ?: "",
                             color = accentColor,
                             fontSize = 12.sp,
@@ -319,7 +319,7 @@ fun SyncedLyricsOverlay(
                         Box(
                             modifier = Modifier
                                 .defaultMinSize(minWidth = 34.dp, minHeight = 36.dp)
-                                .aurisGlassPanel(shape = RoundedCornerShape(10.dp))
+                                .cinencciGlassPanel(shape = RoundedCornerShape(10.dp))
                                 .clickable { onAdjustLyricsFontSizeSp(-1f) }
                                 .padding(horizontal = 8.dp, vertical = 4.dp)
                                 .testTag("lyrics_font_minus_button"),
@@ -337,7 +337,7 @@ fun SyncedLyricsOverlay(
                         Box(
                             modifier = Modifier
                                 .defaultMinSize(minHeight = 36.dp)
-                                .aurisGlassPanel(
+                                .cinencciGlassPanel(
                                     shape = RoundedCornerShape(10.dp),
                                     tintColor = palette.secondarySurface,
                                     tintAlpha = if (palette.isDark) 0.62f else 0.72f,
@@ -360,7 +360,7 @@ fun SyncedLyricsOverlay(
                         Box(
                             modifier = Modifier
                                 .defaultMinSize(minWidth = 34.dp, minHeight = 36.dp)
-                                .aurisGlassPanel(shape = RoundedCornerShape(10.dp))
+                                .cinencciGlassPanel(shape = RoundedCornerShape(10.dp))
                                 .clickable { onAdjustLyricsFontSizeSp(1f) }
                                 .padding(horizontal = 8.dp, vertical = 4.dp)
                                 .testTag("lyrics_font_plus_button"),
@@ -379,7 +379,7 @@ fun SyncedLyricsOverlay(
                             onClick = onDismiss,
                             modifier = Modifier
                                 .size(44.dp)
-                                .aurisGlassPanel(shape = CircleShape)
+                                .cinencciGlassPanel(shape = CircleShape)
                                 .testTag("close_lyrics_screen_button")
                         ) {
                             Icon(
@@ -398,7 +398,7 @@ fun SyncedLyricsOverlay(
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(top = 6.dp)
-                            .aurisGlassPanel(shape = RoundedCornerShape(14.dp), borderWidth = 0.75.dp)
+                            .cinencciGlassPanel(shape = RoundedCornerShape(14.dp), borderWidth = 0.75.dp)
                             .padding(horizontal = 10.dp, vertical = 6.dp)
                             .testTag("lyrics_sync_controls_panel"),
                         verticalArrangement = Arrangement.spacedBy(4.dp)
@@ -410,7 +410,7 @@ fun SyncedLyricsOverlay(
                         ) {
                             Box(
                                 modifier = Modifier
-                                    .aurisGlassPanel(
+                                    .cinencciGlassPanel(
                                         shape = RoundedCornerShape(100.dp),
                                         tintColor = if (isAutoSynced) palette.bitPerfectEmerald else palette.secondarySurface,
                                         tintAlpha = if (isAutoSynced) 0.14f else (if (palette.isDark) 0.62f else 0.72f),
@@ -447,7 +447,7 @@ fun SyncedLyricsOverlay(
                                 Box(
                                     modifier = Modifier
                                         .defaultMinSize(minHeight = 32.dp)
-                                        .aurisGlassPanel(
+                                        .cinencciGlassPanel(
                                             shape = RoundedCornerShape(100.dp),
                                             tintColor = if (lyricsAutoMmapSyncEnabled) accentColor else palette.secondarySurface,
                                             tintAlpha = if (lyricsAutoMmapSyncEnabled) 0.16f else (if (palette.isDark) 0.62f else 0.72f),
@@ -477,7 +477,7 @@ fun SyncedLyricsOverlay(
                                 Box(
                                     modifier = Modifier
                                         .defaultMinSize(minHeight = 32.dp)
-                                        .aurisGlassPanel(
+                                        .cinencciGlassPanel(
                                             shape = RoundedCornerShape(8.dp),
                                             tintColor = palette.interactiveSurface,
                                             tintAlpha = if (palette.isDark) 0.68f else 0.76f
@@ -493,7 +493,7 @@ fun SyncedLyricsOverlay(
                                 Box(
                                     modifier = Modifier
                                         .defaultMinSize(minHeight = 32.dp)
-                                        .aurisGlassPanel(
+                                        .cinencciGlassPanel(
                                             shape = RoundedCornerShape(8.dp),
                                             tintColor = palette.secondarySurface,
                                             tintAlpha = if (palette.isDark) 0.62f else 0.72f,
@@ -517,7 +517,7 @@ fun SyncedLyricsOverlay(
                                 Box(
                                     modifier = Modifier
                                         .defaultMinSize(minHeight = 32.dp)
-                                        .aurisGlassPanel(
+                                        .cinencciGlassPanel(
                                             shape = RoundedCornerShape(8.dp),
                                             tintColor = palette.interactiveSurface,
                                             tintAlpha = if (palette.isDark) 0.68f else 0.76f

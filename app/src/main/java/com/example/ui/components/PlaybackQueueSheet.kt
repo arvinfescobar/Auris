@@ -65,7 +65,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.audio.engine.PlaybackRepeatMode
 import com.example.data.model.Track
-import com.example.ui.theme.AurisColors
+import com.example.ui.theme.CinencciColors
 import com.example.ui.theme.PlusJakartaSans
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -84,7 +84,7 @@ fun PlaybackQueueSheet(
     onClearQueue: () -> Unit,
     onDismiss: () -> Unit
 ) {
-    val palette = AurisColors
+    val palette = CinencciColors
     val listState = rememberLazyListState()
 
     var playAsTargetIndex by remember { mutableStateOf<Int?>(null) }
@@ -298,7 +298,7 @@ fun PlaybackQueueSheet(
                                             .border(0.5.dp, palette.glassBorder, RoundedCornerShape(20.dp)),
                                         contentAlignment = Alignment.Center
                                     ) {
-                                        com.example.data.art.AurisArtworkImage(
+                                        com.example.data.art.CinencciArtworkImage(
                                             artworkUri = track.artworkUri,
                                             artworkDrawable = track.artworkDrawable,
                                             track = track,

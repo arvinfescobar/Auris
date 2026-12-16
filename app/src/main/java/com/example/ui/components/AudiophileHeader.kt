@@ -41,9 +41,9 @@ import androidx.compose.ui.unit.sp
 import com.example.audio.engine.PlaybackBadgeTone
 import com.example.audio.engine.PlaybackStatusPresentation
 import com.example.audio.engine.SignalPathInfo
-import com.example.ui.theme.AurisColors
+import com.example.ui.theme.CinencciColors
 import com.example.ui.theme.PlusJakartaSans
-import com.example.ui.theme.materialyou.AurisMaterialYou
+import com.example.ui.theme.materialyou.CinencciMaterialYou
 import com.example.ui.theme.materialyou.MaterialYouButtonStyle
 import com.example.ui.theme.materialyou.TypographyRole
 import com.example.ui.theme.materialyou.ensureContrastForeground
@@ -62,8 +62,8 @@ fun AudiophileHeader(
     isCompact: Boolean = false,
     modifier: Modifier = Modifier
 ) {
-    val palette = AurisColors
-    val my = AurisMaterialYou
+    val palette = CinencciColors
+    val my = CinencciMaterialYou
     val badgeText = statusPresentation?.badgeText ?: signalPath.transportBadge
     val isExclusive = if (statusPresentation != null) {
         statusPresentation.tone == PlaybackBadgeTone.BIT_PERFECT
@@ -121,7 +121,7 @@ fun AudiophileHeader(
         Box(
             modifier = Modifier
                 .align(Alignment.CenterVertically)
-                .aurisGlassPanel(
+                .cinencciGlassPanel(
                     shape = RoundedCornerShape(100.dp),
                     tintColor = palette.elevatedSurface,
                     tintAlpha = if (palette.isDark) 0.72f else 0.74f,
@@ -179,7 +179,7 @@ fun AudiophileHeader(
                                     } else x
                                 }
                         } else {
-                            m.aurisGlassPanel(
+                            m.cinencciGlassPanel(
                                 shape = RoundedCornerShape(16.dp),
                                 tintColor = palette.elevatedSurface,
                                 tintAlpha = if (palette.isDark) 0.72f else 0.74f,
@@ -239,7 +239,7 @@ fun AudiophileHeader(
                                 .background(if (queueCount > 0) scheme.primaryContainer else scheme.surfaceContainerHigh)
                                 .border(0.75.dp, scheme.outlineVariant, qShape)
                         } else {
-                            m.aurisGlassPanel(
+                            m.cinencciGlassPanel(
                                 shape = RoundedCornerShape(12.dp),
                                 tintColor = palette.elevatedSurface,
                                 tintAlpha = if (palette.isDark) 0.72f else 0.74f,

@@ -32,7 +32,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.example.ui.theme.materialyou.AurisMaterialYou
+import com.example.ui.theme.materialyou.CinencciMaterialYou
 import com.example.ui.theme.materialyou.CuratedMaterialPresets
 import com.example.ui.theme.materialyou.MaterialYouColorConfig
 import com.example.ui.theme.materialyou.MaterialYouColorSource
@@ -59,7 +59,7 @@ fun StudioColorsSection(
     onChange: (MaterialYouColorConfig) -> Unit
 ) {
     val scheme = MaterialTheme.colorScheme
-    val my = AurisMaterialYou
+    val my = CinencciMaterialYou
     val supportsWallpaperDynamic = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
 
     StudioSectionCard(
@@ -207,7 +207,7 @@ fun StudioTypographySection(
     onChange: (MaterialYouTypographyConfig) -> Unit
 ) {
     val scheme = MaterialTheme.colorScheme
-    val my = AurisMaterialYou
+    val my = CinencciMaterialYou
     var target by remember { mutableStateOf(TypeEditTarget.GLOBAL) }
 
     val currentSpec = when (target) {
@@ -278,7 +278,7 @@ fun StudioTypographySection(
         ) {
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text(
-                    text = "Auris Studio Reference • 24-bit/192kHz",
+                    text = "Cinencci Studio Reference • 24-bit/192kHz",
                     style = my.roleStyle(previewRole, baseSizeSp = 18f)
                 )
                 Text(

@@ -64,7 +64,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.data.model.Track
 import com.example.ui.theme.materialyou.AppIconVariant
-import com.example.ui.theme.materialyou.AurisMaterialYou
+import com.example.ui.theme.materialyou.CinencciMaterialYou
 import com.example.ui.theme.materialyou.MaterialYouConfig
 import com.example.ui.theme.materialyou.MaterialYouProfile
 import com.example.ui.theme.materialyou.ProfileImportResult
@@ -107,7 +107,7 @@ fun MaterialYouStudioSheet(
     BackHandler(onBack = onDismiss)
 
     val scheme = MaterialTheme.colorScheme
-    val my = AurisMaterialYou
+    val my = CinencciMaterialYou
 
     val sessionSnapshot = remember { activeConfig }
     var draftConfig by remember { mutableStateOf(activeConfig) }

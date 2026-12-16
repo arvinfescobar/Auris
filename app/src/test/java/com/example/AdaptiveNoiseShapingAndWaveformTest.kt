@@ -29,7 +29,7 @@ import com.example.audio.engine.OutputEngineType
 import com.example.data.model.Track
 import com.example.ui.components.FrostedWaveformSeekBar
 import com.example.ui.screens.SettingsScreen
-import com.example.ui.theme.AurisTheme
+import com.example.ui.theme.CinencciTheme
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertArrayEquals
@@ -211,7 +211,7 @@ class AdaptiveNoiseShapingAndWaveformTest {
     fun `settings screen shows adaptive noise shaping modes and warning card and updates selection`() {
         var currentSettings by mutableStateOf(AudiophileSettings())
         composeTestRule.setContent {
-            AurisTheme {
+            CinencciTheme {
                 SettingsScreen(
                     settings = currentSettings,
                     onOutputEngineChange = { currentSettings = currentSettings.copy(outputEngine = it) },
@@ -285,7 +285,7 @@ class AdaptiveNoiseShapingAndWaveformTest {
                 uri = "demo://wave55",
                 filePath = "demo://wave55",
                 title = "Reference Tone",
-                artist = "Auris",
+                artist = "Cinencci",
                 album = "Suite",
                 durationMs = 180_000L,
                 sampleRate = 96000,
@@ -311,7 +311,7 @@ class AdaptiveNoiseShapingAndWaveformTest {
         var lastJumpMs: Long? = null
 
         composeTestRule.setContent {
-            AurisTheme {
+            CinencciTheme {
                 Column {
                     FrostedWaveformSeekBar(
                         waveformBars = bars,

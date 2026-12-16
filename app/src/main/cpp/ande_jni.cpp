@@ -1,13 +1,13 @@
-#include "AurisNativeDecoder.h"
-#include "AurisPcmSimd.h"
+#include "CinencciNativeDecoder.h"
+#include "CinencciPcmSimd.h"
 
 #include <algorithm>
 #include <jni.h>
 #include <vector>
 
 namespace {
-inline auris::AurisNativeDecoder* fromDecoderHandle(jlong handle) {
-    return reinterpret_cast<auris::AurisNativeDecoder*>(handle);
+inline cinencci::CinencciNativeDecoder* fromDecoderHandle(jlong handle) {
+    return reinterpret_cast<cinencci::CinencciNativeDecoder*>(handle);
 }
 } // namespace
 
@@ -20,7 +20,7 @@ Java_com_example_audio_nativeengine_NativeDecodeEngine_nativeQueryCapabilities(
     jintArray outInts,
     jobjectArray outStrings
 ) {
-    const auto caps = auris::detectCpuSimdCapabilities();
+    const auto caps = cinencci::detectCpuSimdCapabilities();
     if (outInts && env->GetArrayLength(outInts) >= 3) {
         jint ints[3] = {
             caps.isArm64 ? 1 : 0,
@@ -42,7 +42,7 @@ Java_com_example_audio_nativeengine_NativeDecodeEngine_nativeCreateDecoder(
     JNIEnv* /*env*/,
     jobject /*thiz*/
 ) {
-    auto* dec = new auris::AurisNativeDecoder();
+    auto* dec = new cinencci::CinencciNativeDecoder();
     return reinterpret_cast<jlong>(dec);
 }
 
@@ -131,7 +131,7 @@ Java_com_example_audio_nativeengine_NativeDecodeEngine_nativeConfigureDsdOutput(
     auto* dec = fromDecoderHandle(handle);
     if (!dec) return JNI_FALSE;
     int32_t outSr = 176400;
-    int32_t outEnc = auris::kAndroidPcm32Bit;
+    int32_t outEnc = cinencci::kAndroidPcm32Bit;
     const bool ok = dec->configureDsdOutput(
         dsdOutputMode,
         targetPcmSampleRateHz,
@@ -211,7 +211,7 @@ Java_com_example_audio_nativeengine_NativeDecodeEngine_nativeReadPacket(
     int64_t ptsUs = 0;
     int32_t sampleRate = 48000;
     int32_t channelCount = 2;
-    int32_t androidEncoding = auris::kAndroidPcm16Bit;
+    int32_t androidEncoding = cinencci::kAndroidPcm16Bit;
 
     const int32_t res = dec->readPacket(
         reinterpret_cast<uint8_t*>(dstPtr),
@@ -295,7 +295,7 @@ Java_com_example_audio_nativeengine_NativeDecodeEngine_nativeRunSimdBenchmark(
     if (!outDoubles || !outLongs) return JNI_FALSE;
     if (env->GetArrayLength(outDoubles) < 6 || env->GetArrayLength(outLongs) < 4) return JNI_FALSE;
 
-    const auto r = auris::benchmarkSimdKernels(iterations, sampleCount);
+    const auto r = cinencci::benchmarkSimdKernels(iterations, sampleCount);
     jdouble doubles[6] = {
         r.simdWallMs,
         r.simdCpuMs,
@@ -329,7 +329,7 @@ Java_com_example_audio_nativeengine_NativeDecodeEngine_nativeRunWavReaderBenchma
     if (!outDoubles || !outLongs) return JNI_FALSE;
     if (env->GetArrayLength(outDoubles) < 3 || env->GetArrayLength(outLongs) < 3) return JNI_FALSE;
 
-    const auto r = auris::AurisNativeDecoder::benchmarkDirectWavReader(bytesPerSample, sampleCount, iterations);
+    const auto r = cinencci::CinencciNativeDecoder::benchmarkDirectWavReader(bytesPerSample, sampleCount, iterations);
     jdouble doubles[3] = {
         r.directWallMs,
         r.directCpuMs,

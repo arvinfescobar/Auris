@@ -14,7 +14,7 @@ import kotlinx.coroutines.withContext
 import java.io.File
 
 /**
- * Orchestrates Auris' 4-Stage High-Performance Hybrid Music Library Scanner:
+ * Orchestrates Cinencci's 4-Stage High-Performance Hybrid Music Library Scanner:
  *   Stage A — MediaStore-first + complementary filesystem/SAF discovery (zero file tag I/O)
  *   Stage B — Chunked bulk Room indexing (library immediately usable)
  *   Stage C — Bounded concurrent metadata tag extraction

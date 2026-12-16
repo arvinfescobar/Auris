@@ -1,5 +1,5 @@
-#ifndef AURIS_SAF_LAPACKE_H
-#define AURIS_SAF_LAPACKE_H
+#ifndef CINENCCI_SAF_LAPACKE_H
+#define CINENCCI_SAF_LAPACKE_H
 
 #include <stdint.h>
 
@@ -10,12 +10,12 @@ extern "C" {
 typedef int lapack_int;
 typedef int lapack_logical;
 
-typedef struct _auris_lapack_complex_float {
+typedef struct _cinencci_lapack_complex_float {
     float real;
     float imag;
 } lapack_complex_float;
 
-typedef struct _auris_lapack_complex_double {
+typedef struct _cinencci_lapack_complex_double {
     double real;
     double imag;
 } lapack_complex_double;
@@ -172,4 +172,4 @@ lapack_int LAPACKE_zggev_work(
 }
 #endif
 
-#endif // AURIS_SAF_LAPACKE_H
+#endif // CINENCCI_SAF_LAPACKE_H

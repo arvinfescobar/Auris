@@ -30,7 +30,7 @@ import com.example.data.model.LyricLine
 import com.example.data.model.Track
 import com.example.ui.components.SyncedLyricsOverlay
 import com.example.ui.screens.SettingsScreen
-import com.example.ui.theme.AurisTheme
+import com.example.ui.theme.CinencciTheme
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -204,7 +204,7 @@ class FlacAndDsdEngineTest {
         var seekMs = -1L
 
         composeTestRule.setContent {
-            AurisTheme(darkTheme = true, isMaterialYou = false) {
+            CinencciTheme(darkTheme = true, isMaterialYou = false) {
                 val listState = rememberLazyListState()
                 SyncedLyricsOverlay(
                     visible = true,
@@ -258,7 +258,7 @@ class FlacAndDsdEngineTest {
     fun `settings screen renders DSD playback options and forbids chip or third-party decoder names`() {
         var selectedMode: DsdPlaybackMode? = null
         composeTestRule.setContent {
-            AurisTheme(darkTheme = true) {
+            CinencciTheme(darkTheme = true) {
                 Box(modifier = Modifier.size(width = 412.dp, height = 892.dp)) {
                     SettingsScreen(
                         settings = AudiophileSettings(themeMode = AppThemeMode.DARK, dsdPlaybackMode = DsdPlaybackMode.AUTO),
@@ -289,7 +289,7 @@ class FlacAndDsdEngineTest {
 
     private fun sampleTrack(format: String, sampleRate: Int, bitDepth: Int, path: String) = Track(
         id = 101L,
-        uri = "content://auris/track/101",
+        uri = "content://cinencci/track/101",
         filePath = path,
         title = "Reference Master",
         artist = "Session Trio",

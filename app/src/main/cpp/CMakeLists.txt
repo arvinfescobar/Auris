@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.22.1)
-project(auris_aaudio LANGUAGES C CXX)
+project(cinencci_aaudio LANGUAGES C CXX)
 
 set(CMAKE_C_STANDARD 11)
 set(CMAKE_C_STANDARD_REQUIRED ON)
@@ -66,24 +66,24 @@ set(SAF_SOURCES
     ${SAF_DIR}/framework/resources/zlib/trees.c
     ${SAF_DIR}/framework/resources/zlib/uncompr.c
     ${SAF_DIR}/framework/resources/zlib/zutil.c
-    ${SAF_BLAS_DIR}/auris_blas_lapacke.cpp
+    ${SAF_BLAS_DIR}/cinencci_blas_lapacke.cpp
 )
 
-add_library(auris_saf_core STATIC ${SAF_SOURCES})
+add_library(cinencci_saf_core STATIC ${SAF_SOURCES})
 
-target_include_directories(auris_saf_core PUBLIC
+target_include_directories(cinencci_saf_core PUBLIC
     ${SAF_DIR}/framework/include
     ${SAF_BLAS_DIR}/include
     ${EIGEN_DIR}
 )
 
-target_compile_definitions(auris_saf_core PUBLIC
+target_compile_definitions(cinencci_saf_core PUBLIC
     SAF_USE_OPEN_BLAS_AND_LAPACKE
     SAF_ENABLE_SOFA_READER_MODULE
     _GNU_SOURCE
 )
 
-target_compile_options(auris_saf_core PRIVATE
+target_compile_options(cinencci_saf_core PRIVATE
     -O3
     -w
 )
@@ -131,25 +131,25 @@ target_link_libraries(usb1.0
     ${log-lib}
 )
 
-add_library(auris_aaudio SHARED
+add_library(cinencci_aaudio SHARED
     aaudio_jni.cpp
     ande_jni.cpp
-    AurisAAudioEngine.cpp
-    AurisAiffPcmReader.cpp
-    AurisAlacDecoder.cpp
-    AurisDsdDecoder.cpp
-    AurisFirConvolver.cpp
-    AurisFlacDecoder.cpp
-    AurisNativeDecoder.cpp
-    AurisPcmSimd.cpp
-    AurisSofaReader.cpp
-    AurisSpatialEngine.cpp
-    AurisUsbDacEngine.cpp
-    AurisWavPcmReader.cpp
+    CinencciAAudioEngine.cpp
+    CinencciAiffPcmReader.cpp
+    CinencciAlacDecoder.cpp
+    CinencciDsdDecoder.cpp
+    CinencciFirConvolver.cpp
+    CinencciFlacDecoder.cpp
+    CinencciNativeDecoder.cpp
+    CinencciPcmSimd.cpp
+    CinencciSofaReader.cpp
+    CinencciSpatialEngine.cpp
+    CinencciUsbDacEngine.cpp
+    CinencciWavPcmReader.cpp
     SpectralAnalyzer.cpp
 )
 
-target_include_directories(auris_aaudio PRIVATE
+target_include_directories(cinencci_aaudio PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}
     ${SAF_DIR}/framework/resources/kissFFT
     ${SAF_DIR}/framework/resources/speex_resampler
@@ -157,15 +157,15 @@ target_include_directories(auris_aaudio PRIVATE
     ${LIBUSB_DIR}/libusb
 )
 
-target_compile_options(auris_aaudio PRIVATE
+target_compile_options(cinencci_aaudio PRIVATE
     -O3
     -Wall
     -Wextra
     -Wno-unused-parameter
 )
 
-target_link_libraries(auris_aaudio
-    auris_saf_core
+target_link_libraries(cinencci_aaudio
+    cinencci_saf_core
     usb1.0
     ${aaudio-lib}
     ${mediandk-lib}
