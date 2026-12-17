@@ -49,7 +49,7 @@ Copyright (c) 2026 **Arvin Escobar**
 This project is licensed under the **PolyForm Noncommercial License 1.0.0**.
 
 - **Allowed:** You are free to view, copy, modify, and redistribute Cinencci and its source code for personal, educational, or other non-commercial purposes.
-- **Strictly Prohibited:** You may **never** sell Auris, sell modified versions of it, or attach any monetization (such as paid app listings, subscriptions, in-app purchases, or ads) to this software or any derivative of it.
+- **Strictly Prohibited:** You may **never** sell Cinencci, sell modified versions of it, or attach any monetization (such as paid app listings, subscriptions, in-app purchases, or ads) to this software or any derivative of it.
 
 See the [LICENSE](./LICENSE) file in the root of this repository for the full legal terms.
 
