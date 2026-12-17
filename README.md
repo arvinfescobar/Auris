@@ -4,7 +4,7 @@ Cinencci is an offline-first Android music player built with Kotlin, Jetpack Com
 
 ## Key Capabilities
 
-- **Audio Transport & Output Inspection**: Native AAudio (MMAP Exclusive & Shared), AudioTrack Direct/Offload, Android 14+ `AudioMixerAttributes` USB Bit-Perfect negotiation, and negotiated Bluetooth A2DP codec telemetry.
+- **Audio Transport & Output Inspection**: Native AAudio (MMAP Exclusive & Shared), AudioTrack Direct/Offload, Android 14+ `AudioMixerAttributes` USB Bit-Perfect negotiation, USB Bit-Perfect via libusb and negotiated Bluetooth A2DP codec telemetry.
 - **64-bit Studio DSP & Spatial Audio**: Double-precision Parametric EQ, Crossfeed, Pultec-style EQ, Tube Harmonics, Stereo Width, partitioned FFT FIR convolution (custom `.wav` IR import), 4-stem Acoustic Isolation, and native C++ Spatial Audio Framework (SAF) Binaural/Ambisonics/SOFA HRTF rendering with 3-DOF head tracking.
 - **Audio Signal Diagnostics**: Honest audio signal-path reporting, true-peak anti-clipping protection, real-time 64-band FFT spectrum visualization, and accurate Dynamic Range (DR) detection from embedded tags or offline PCM signal analysis.
 - **Library & Playback Experience**: Storage Access Framework / MediaStore hybrid scanning, synced `.lrc` & embedded lyrics, cue/bookmark loop regions, home screen playback widgets, and adaptive layouts for phones, foldables, tablets, and DAPs.
@@ -38,8 +38,7 @@ Cinencci is an offline-first Android music player built with Kotlin, Jetpack Com
    ```
    ## About & Transparency
 
-**Cinencci** is a personal project conceptualized, designed, and directed by **Arvin Escobar**. The codebase was generated and built through iterative prompting using **Google AI Studio**. 
-
+**Cinencci** is a personal project conceptualized, designed, and directed by **Arvin Escobar**.
 Because this project was brought to life with AI assistance from my own product ideas and audio design vision, I am sharing both the app and its source code completely for free so others can enjoy, learn from, and build upon it.
 
 ## License
