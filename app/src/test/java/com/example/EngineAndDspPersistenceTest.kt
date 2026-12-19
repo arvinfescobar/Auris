@@ -579,7 +579,7 @@ class EngineAndDspPersistenceTest {
             }
         }
 
-        composeTestRule.onNodeWithTag("engine_truth_audit_card").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("engine_truth_audit_card").performScrollTo().assertIsDisplayed()
         composeTestRule.onAllNodesWithText("Oboe", substring = true, ignoreCase = true)
             .fetchSemanticsNodes().also { assertTrue("SettingsScreen must contain zero Oboe references", it.isEmpty()) }
 

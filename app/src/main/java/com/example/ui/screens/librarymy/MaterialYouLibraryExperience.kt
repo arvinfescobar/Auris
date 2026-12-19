@@ -119,6 +119,10 @@ fun MaterialYouLibraryExperience(
     onDeletePlaylist: (Long) -> Unit,
     onScanClick: () -> Unit,
     onOpenLibraryStudio: () -> Unit,
+    smartPlaylistRules: List<com.example.data.model.SmartPlaylistRule> = emptyList(),
+    onPlaySmartPlaylist: (com.example.data.model.SmartPlaylistRule, List<Track>) -> Unit = { _, _ -> },
+    onCreateSmartPlaylist: (com.example.data.model.SmartPlaylistRule) -> Unit = {},
+    onDeleteSmartPlaylist: (String) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val my = CinencciMaterialYou
@@ -443,7 +447,12 @@ fun MaterialYouLibraryExperience(
                             bottomPaddingDp = hasBottomMiniPlayerPadding,
                             onCreatePlaylistClick = onCreatePlaylistClick,
                             onOpenPlaylist = { onPushDetail(LibraryDetailScreen.PlaylistDetail(it)) },
-                            onDeletePlaylist = onDeletePlaylist
+                            onDeletePlaylist = onDeletePlaylist,
+                            smartPlaylistRules = smartPlaylistRules,
+                            allTracks = tracks,
+                            onPlaySmartPlaylist = onPlaySmartPlaylist,
+                            onCreateSmartPlaylist = onCreateSmartPlaylist,
+                            onDeleteSmartPlaylist = onDeleteSmartPlaylist
                         )
                         LibraryDestination.GENRES -> MyGenresCollectionView(
                             genres = genres,

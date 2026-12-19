@@ -41,6 +41,12 @@ interface PlaylistDao {
     @Query("SELECT t.* FROM tracks t INNER JOIN playlist_tracks pt ON t.id = pt.trackId WHERE pt.playlistId = :playlistId ORDER BY pt.position ASC, pt.addedAt ASC")
     fun getTracksForPlaylist(playlistId: Long): Flow<List<Track>>
 
+    @Query("SELECT * FROM playlists ORDER BY createdAt DESC")
+    suspend fun getAllPlaylistsOnce(): List<Playlist>
+
+    @Query("SELECT t.* FROM tracks t INNER JOIN playlist_tracks pt ON t.id = pt.trackId WHERE pt.playlistId = :playlistId ORDER BY pt.position ASC, pt.addedAt ASC")
+    suspend fun getTracksForPlaylistOnce(playlistId: Long): List<Track>
+
     @Query("SELECT COUNT(*) FROM playlists")
     suspend fun getPlaylistCount(): Int
 

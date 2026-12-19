@@ -474,6 +474,11 @@ fun MyPlaylistsCollectionView(
     onCreatePlaylistClick: () -> Unit,
     onOpenPlaylist: (PlaylistWithCount) -> Unit,
     onDeletePlaylist: (Long) -> Unit,
+    smartPlaylistRules: List<com.example.data.model.SmartPlaylistRule> = emptyList(),
+    allTracks: List<Track> = emptyList(),
+    onPlaySmartPlaylist: (com.example.data.model.SmartPlaylistRule, List<Track>) -> Unit = { _, _ -> },
+    onCreateSmartPlaylist: (com.example.data.model.SmartPlaylistRule) -> Unit = {},
+    onDeleteSmartPlaylist: (String) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val my = CinencciMaterialYou
@@ -485,6 +490,17 @@ fun MyPlaylistsCollectionView(
         contentPadding = PaddingValues(14.dp, 8.dp, 14.dp, bottomPaddingDp.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
+        if (smartPlaylistRules.isNotEmpty()) {
+            item(key = "smart_playlists_carousel") {
+                com.example.ui.components.SmartPlaylistsCarousel(
+                    rules = smartPlaylistRules,
+                    allTracks = allTracks,
+                    onPlaySmartPlaylist = onPlaySmartPlaylist,
+                    onCreateSmartPlaylist = onCreateSmartPlaylist,
+                    onDeleteSmartPlaylist = onDeleteSmartPlaylist
+                )
+            }
+        }
         item(key = "create_playlist_action") {
             Button(
                 onClick = onCreatePlaylistClick,

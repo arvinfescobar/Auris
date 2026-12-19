@@ -29,11 +29,14 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.QueueMusic
+import androidx.compose.material.icons.filled.CheckBox
+import androidx.compose.material.icons.filled.CheckBoxOutlineBlank
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Equalizer
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.MusicNote
+import androidx.compose.material.icons.filled.PlaylistAdd
 import androidx.compose.material.icons.filled.QueueMusic
 import androidx.compose.material.icons.filled.SwapVert
 import androidx.compose.material3.DropdownMenu
@@ -81,6 +84,11 @@ fun PlaybackQueueSheet(
     onPlayNext: (Track) -> Unit = {},
     onRemoveFromQueue: (Int) -> Unit,
     onMoveQueueItem: (fromIndex: Int, targetPosition1Based: Int) -> Unit = { _, _ -> },
+    onRemoveQueueIndices: (Set<Int>) -> Unit = { indices ->
+        indices.sortedDescending().forEach { onRemoveFromQueue(it) }
+    },
+    onMoveQueueIndicesNext: (Set<Int>) -> Unit = {},
+    onAddSelectedTracksToPlaylist: ((List<Track>) -> Unit)? = null,
     onClearQueue: () -> Unit,
     onDismiss: () -> Unit
 ) {
@@ -89,6 +97,13 @@ fun PlaybackQueueSheet(
 
     var playAsTargetIndex by remember { mutableStateOf<Int?>(null) }
     var playAsTargetTrack by remember { mutableStateOf<Track?>(null) }
+    var isSelectionMode by remember { mutableStateOf(false) }
+    var selectedIndices by remember { mutableStateOf<Set<Int>>(emptySet()) }
+
+    LaunchedEffect(queue.size) {
+        selectedIndices = selectedIndices.filter { it in queue.indices }.toSet()
+        if (queue.isEmpty()) isSelectionMode = false
+    }
 
     // Auto-scroll to currently playing track when opening
     LaunchedEffect(currentTrack, queue) {
@@ -168,6 +183,24 @@ fun PlaybackQueueSheet(
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     if (queue.size > 1) {
                         TextButton(
+                            onClick = {
+                                isSelectionMode = !isSelectionMode
+                                if (!isSelectionMode) selectedIndices = emptySet()
+                            },
+                            modifier = Modifier.testTag("queue_multi_select_toggle")
+                        ) {
+                            Text(
+                                text = if (isSelectionMode) "Done" else "Select",
+                                color = palette.electricCyan,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                fontFamily = PlusJakartaSans
+                            )
+                        }
+                    }
+
+                    if (!isSelectionMode && queue.size > 1) {
+                        TextButton(
                             onClick = onClearQueue,
                             modifier = Modifier.testTag("clear_queue_button")
                         ) {
@@ -191,6 +224,98 @@ fun PlaybackQueueSheet(
                             tint = palette.textSecondary,
                             modifier = Modifier.size(20.dp)
                         )
+                    }
+                }
+            }
+
+            if (isSelectionMode) {
+                Spacer(modifier = Modifier.height(8.dp))
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(palette.secondarySurface)
+                        .border(0.75.dp, palette.electricCyan.copy(alpha = 0.35f), RoundedCornerShape(12.dp))
+                        .padding(horizontal = 8.dp, vertical = 4.dp)
+                        .testTag("queue_bulk_action_bar"),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    TextButton(
+                        onClick = {
+                            selectedIndices = if (selectedIndices.size == queue.size) {
+                                emptySet()
+                            } else {
+                                queue.indices.toSet()
+                            }
+                        },
+                        modifier = Modifier.testTag("queue_select_all_button")
+                    ) {
+                        Text(
+                            text = if (selectedIndices.size == queue.size) "None (${selectedIndices.size})" else "All (${selectedIndices.size})",
+                            color = palette.electricCyan,
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.Bold,
+                            fontFamily = PlusJakartaSans
+                        )
+                    }
+
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        if (selectedIndices.any { it > 0 }) {
+                            TextButton(
+                                onClick = {
+                                    onMoveQueueIndicesNext(selectedIndices)
+                                    selectedIndices = emptySet()
+                                    isSelectionMode = false
+                                },
+                                modifier = Modifier.testTag("queue_bulk_play_next_btn")
+                            ) {
+                                Text(
+                                    text = "Play Next",
+                                    color = palette.textPrimary,
+                                    fontSize = 11.5.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    fontFamily = PlusJakartaSans
+                                )
+                            }
+                        }
+
+                        if (onAddSelectedTracksToPlaylist != null && selectedIndices.isNotEmpty()) {
+                            IconButton(
+                                onClick = {
+                                    val tracks = selectedIndices.sorted().mapNotNull { queue.getOrNull(it) }
+                                    onAddSelectedTracksToPlaylist(tracks)
+                                    selectedIndices = emptySet()
+                                    isSelectionMode = false
+                                },
+                                modifier = Modifier.testTag("queue_bulk_add_playlist_btn")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.PlaylistAdd,
+                                    contentDescription = "Add selected to playlist",
+                                    tint = palette.electricCyan,
+                                    modifier = Modifier.size(19.dp)
+                                )
+                            }
+                        }
+
+                        if (selectedIndices.isNotEmpty()) {
+                            IconButton(
+                                onClick = {
+                                    onRemoveQueueIndices(selectedIndices)
+                                    selectedIndices = emptySet()
+                                    isSelectionMode = false
+                                },
+                                modifier = Modifier.testTag("queue_bulk_remove_btn")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.DeleteOutline,
+                                    contentDescription = "Remove selected from queue",
+                                    tint = palette.errorRed,
+                                    modifier = Modifier.size(19.dp)
+                                )
+                            }
+                        }
                     }
                 }
             }
@@ -229,6 +354,7 @@ fun PlaybackQueueSheet(
                         val isPlayedDisabled = index > 0 &&
                             repeatMode != PlaybackRepeatMode.REPEAT_ALL &&
                             playedTrackIds.contains(track.id)
+                        val isSelected = selectedIndices.contains(index)
                         var showItemMenu by remember { mutableStateOf(false) }
 
                         Column(
@@ -240,9 +366,20 @@ fun PlaybackQueueSheet(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .clip(RoundedCornerShape(16.dp))
-                                    .clickable { onTrackClick(index, track) }
+                                    .clickable {
+                                        if (isSelectionMode) {
+                                            selectedIndices = if (isSelected) {
+                                                selectedIndices - index
+                                            } else {
+                                                selectedIndices + index
+                                            }
+                                        } else {
+                                            onTrackClick(index, track)
+                                        }
+                                    }
                                     .background(
                                         when {
+                                            isSelectionMode && isSelected -> palette.electricCyan.copy(alpha = 0.16f)
                                             isCurrent -> palette.electricCyan.copy(alpha = 0.12f)
                                             isPlayedDisabled -> palette.secondarySurface.copy(alpha = 0.45f)
                                             else -> Color.Transparent
@@ -250,7 +387,11 @@ fun PlaybackQueueSheet(
                                     )
                                     .border(
                                         width = 1.dp,
-                                        color = if (isCurrent) palette.electricCyan.copy(alpha = 0.25f) else Color.Transparent,
+                                        color = when {
+                                            isSelectionMode && isSelected -> palette.electricCyan.copy(alpha = 0.45f)
+                                            isCurrent -> palette.electricCyan.copy(alpha = 0.25f)
+                                            else -> Color.Transparent
+                                        },
                                         shape = RoundedCornerShape(16.dp)
                                     )
                                     .padding(horizontal = 10.dp, vertical = 10.dp),
@@ -264,6 +405,14 @@ fun PlaybackQueueSheet(
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                                 ) {
+                                    if (isSelectionMode) {
+                                        Icon(
+                                            imageVector = if (isSelected) Icons.Default.CheckBox else Icons.Default.CheckBoxOutlineBlank,
+                                            contentDescription = if (isSelected) "Selected" else "Not selected",
+                                            tint = if (isSelected) palette.electricCyan else palette.textTertiary,
+                                            modifier = Modifier.size(22.dp)
+                                        )
+                                    }
                                     // 1-based Queue Position (1 = Currently Playing, 2 = Next, 3+ = Upcoming)
                                     Box(
                                         modifier = Modifier

@@ -3,6 +3,7 @@ package com.example
 import android.app.Application
 import android.content.Context
 import android.media.AudioFormat
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
@@ -268,10 +269,11 @@ class CinencciThreeUpdatesTest {
         composeTestRule.onNodeWithTag("auto_scan_startup_switch").performScrollTo().assertIsOff().performClick()
         assertTrue(autoScanToggled)
 
-        composeTestRule.onNodeWithTag("engine_usb_generic_libusb").performScrollTo()
-        composeTestRule.onNodeWithText(
-            "5. Generic USB Driver via libusb if your device doesn't support Native USB Bit-Perfect."
-        ).assertExists()
+        composeTestRule.onNodeWithTag("engine_usb_generic_libusb").performScrollTo().assertIsDisplayed()
+        composeTestRule.onNodeWithText("Generic Driver (libusb Bit-Perfect)").assertIsDisplayed()
+        val transportEntry = com.example.ui.components.AudioEngineeringGlossaryCatalog.entries
+            .first { it.id == "audio_transport_transfer_engine" }
+        assertTrue(transportEntry.technicalExplanation.contains("libusb", ignoreCase = true))
     }
 
     @Test

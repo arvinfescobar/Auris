@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -25,32 +26,19 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.union
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.Help
-import androidx.compose.material.icons.automirrored.filled.OpenInNew
-import androidx.compose.material.icons.filled.ChevronRight
-import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.Code
-import androidx.compose.material.icons.filled.Description
-import androidx.compose.material.icons.filled.Info
-import androidx.compose.material.icons.filled.Lock
-import androidx.compose.material.icons.filled.MenuBook
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -59,8 +47,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -122,16 +108,18 @@ fun InformationAndSupportSection(
     modifier: Modifier = Modifier
 ) {
     val palette = CinencciColors
+    val metrics = rememberEngineTypeMetrics()
     var activeSheet by remember { mutableStateOf<InfoSheetType?>(null) }
 
     Column(modifier = modifier.fillMaxWidth()) {
         Text(
             text = "INFORMATION & SUPPORT",
             color = palette.electricCyan,
-            fontSize = 12.sp,
+            fontSize = metrics.sectionTitleSize,
+            lineHeight = metrics.sectionTitleLineHeight,
             fontWeight = FontWeight.Bold,
             fontFamily = PlusJakartaSans,
-            letterSpacing = 1.sp,
+            letterSpacing = 0.9.sp,
             modifier = Modifier.padding(start = 4.dp, bottom = 8.dp)
         )
 
@@ -143,60 +131,60 @@ fun InformationAndSupportSection(
         ) {
             Column {
                 InfoItemRow(
-                    icon = Icons.Default.Info,
                     title = "About Cinencci",
-                    subtitle = "App identity, version, USB DAC, ASCA & hybrid scanner architecture",
+                    subtitle = "App identity, version & audio architecture",
                     onClick = { activeSheet = InfoSheetType.About },
+                    metrics = metrics,
                     testTag = "info_about_row"
                 )
 
                 HorizontalDivider(color = palette.glassBorder)
 
                 InfoItemRow(
-                    icon = Icons.Default.MenuBook,
                     title = "Audio Engineering Glossary",
-                    subtitle = "Searchable A–E reference for Cinencci audio engine, ASCA & DSP terms",
+                    subtitle = "A–E technical reference for Engine, ASCA & DSP",
                     onClick = { activeSheet = InfoSheetType.Glossary },
+                    metrics = metrics,
                     testTag = "info_glossary_row"
                 )
 
                 HorizontalDivider(color = palette.glassBorder)
 
                 InfoItemRow(
-                    icon = Icons.Default.Lock,
                     title = "Privacy Policy",
-                    subtitle = "Zero telemetry, local storage, UAC inspection & radio directory requests",
+                    subtitle = "Zero telemetry & local-first storage",
                     onClick = { activeSheet = InfoSheetType.Privacy },
+                    metrics = metrics,
                     testTag = "info_privacy_row"
                 )
 
                 HorizontalDivider(color = palette.glassBorder)
 
                 InfoItemRow(
-                    icon = Icons.Default.Code,
                     title = "Open-Source Licenses",
-                    subtitle = "AndroidX, Compose, Room, SAF v1.3.4, Eigen, libmysofa & KissFFT",
+                    subtitle = "AndroidX, Compose, Room, SAF, Eigen & KissFFT",
                     onClick = { activeSheet = InfoSheetType.Licenses },
+                    metrics = metrics,
                     testTag = "info_licenses_row"
                 )
 
                 HorizontalDivider(color = palette.glassBorder)
 
                 InfoItemRow(
-                    icon = Icons.Default.Description,
                     title = "References & Documentations",
-                    subtitle = "Android NDK, AAudio, USB Audio / UAC, SAF Spatial Audio, Room & Compose",
+                    subtitle = "NDK, AAudio, USB Audio, SAF & Jetpack docs",
                     onClick = { activeSheet = InfoSheetType.Documentation },
+                    metrics = metrics,
                     testTag = "info_documentation_row"
                 )
 
                 HorizontalDivider(color = palette.glassBorder)
 
                 InfoItemRow(
-                    icon = Icons.AutoMirrored.Filled.Help,
                     title = "Contact Developer",
-                    subtitle = "Direct Support and Bug Reporting",
+                    subtitle = "Direct support & bug reporting",
                     onClick = { activeSheet = InfoSheetType.ContactSupport },
+                    metrics = metrics,
                     testTag = "info_contact_row"
                 )
             }
@@ -219,56 +207,47 @@ fun InformationAndSupportSection(
 
 @Composable
 private fun InfoItemRow(
-    icon: ImageVector,
     title: String,
     subtitle: String,
     onClick: () -> Unit,
+    metrics: EngineTypeMetrics,
     testTag: String? = null
 ) {
     val palette = CinencciColors
     Row(
         modifier = Modifier
             .fillMaxWidth()
+            .heightIn(min = 52.dp)
             .clickable { onClick() }
-            .padding(horizontal = 14.dp, vertical = 12.dp)
+            .padding(horizontal = metrics.cardPaddingHorizontal, vertical = metrics.rowVerticalPadding + 2.dp)
             .let { if (testTag != null) it.testTag(testTag) else it },
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-            modifier = Modifier.weight(1f)
-        ) {
-            Icon(
-                imageVector = icon,
-                contentDescription = null,
-                tint = palette.electricCyan,
-                modifier = Modifier.size(20.dp)
+        Column(modifier = Modifier.weight(1f).padding(end = 10.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(
+                text = title,
+                color = palette.textPrimary,
+                fontSize = metrics.rowTitleSize,
+                lineHeight = metrics.rowTitleLineHeight,
+                fontWeight = FontWeight.SemiBold,
+                fontFamily = PlusJakartaSans
             )
-
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = title,
-                    color = palette.textPrimary,
-                    fontSize = 13.5.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    fontFamily = PlusJakartaSans
-                )
-                Text(
-                    text = subtitle,
-                    color = palette.textSecondary,
-                    fontSize = 11.sp,
-                    fontFamily = PlusJakartaSans
-                )
-            }
+            Text(
+                text = subtitle,
+                color = palette.textSecondary,
+                fontSize = metrics.metaSize,
+                lineHeight = metrics.metaLineHeight,
+                fontFamily = PlusJakartaSans
+            )
         }
 
-        Icon(
-            imageVector = Icons.Default.ChevronRight,
-            contentDescription = null,
-            tint = palette.textTertiary,
-            modifier = Modifier.size(18.dp)
+        Text(
+            text = "›",
+            color = palette.textTertiary,
+            fontSize = metrics.cardTitleSize,
+            fontWeight = FontWeight.Medium,
+            fontFamily = PlusJakartaSans
         )
     }
 }
@@ -322,8 +301,17 @@ private fun InfoDetailBottomSheet(
                     modifier = Modifier.weight(1f).padding(end = 8.dp)
                 )
 
-                IconButton(onClick = onDismiss) {
-                    Icon(Icons.Default.Close, contentDescription = "Close", tint = palette.textSecondary)
+                TextButton(
+                    onClick = onDismiss,
+                    modifier = Modifier.defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+                ) {
+                    Text(
+                        text = "Close",
+                        color = palette.electricCyan,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        fontFamily = PlusJakartaSans
+                    )
                 }
             }
 
@@ -713,15 +701,8 @@ private fun InfoDetailBottomSheet(
                             .heightIn(min = 48.dp)
                             .testTag("contact_developer_github_btn")
                     ) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Filled.OpenInNew,
-                            contentDescription = null,
-                            tint = palette.accentOnPrimary,
-                            modifier = Modifier.size(16.dp)
-                        )
-                        Spacer(modifier = Modifier.width(8.dp))
                         Text(
-                            text = "Open Developer GitHub",
+                            text = "Open Developer GitHub ↗",
                             color = palette.accentOnPrimary,
                             fontSize = 13.sp,
                             fontWeight = FontWeight.Bold,
@@ -865,11 +846,12 @@ private fun ClickableReferenceCard(
                     fontFamily = PlusJakartaSans,
                     modifier = Modifier.weight(1f)
                 )
-                Icon(
-                    imageVector = Icons.AutoMirrored.Filled.OpenInNew,
-                    contentDescription = "Open link",
-                    tint = palette.electricCyan,
-                    modifier = Modifier.size(13.dp)
+                Text(
+                    text = "↗",
+                    color = palette.electricCyan,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Bold,
+                    fontFamily = PlusJakartaSans
                 )
             }
         }

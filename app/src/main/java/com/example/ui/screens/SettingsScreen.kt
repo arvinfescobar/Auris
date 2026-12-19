@@ -2,6 +2,7 @@ package com.example.ui.screens
 
 import android.content.Intent
 import android.provider.Settings
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -30,38 +31,16 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.outlined.VolumeUp
-import androidx.compose.material.icons.filled.Check
-import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.outlined.AllInclusive
-import androidx.compose.material.icons.outlined.AltRoute
-import androidx.compose.material.icons.outlined.Brightness6
-import androidx.compose.material.icons.outlined.DeveloperBoard
-import androidx.compose.material.icons.outlined.GraphicEq
-import androidx.compose.material.icons.outlined.HighQuality
-import androidx.compose.material.icons.outlined.Layers
-import androidx.compose.material.icons.outlined.Lock
-import androidx.compose.material.icons.outlined.Memory
-import androidx.compose.material.icons.outlined.NotificationsOff
-import androidx.compose.material.icons.outlined.Palette
-import androidx.compose.material.icons.outlined.Refresh
-import androidx.compose.material.icons.outlined.Route
-import androidx.compose.material.icons.outlined.RuleFolder
-import androidx.compose.material.icons.outlined.Security
-import androidx.compose.material.icons.outlined.Shuffle
-import androidx.compose.material.icons.outlined.Speed
-import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Switch
@@ -80,19 +59,20 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.foundation.layout.defaultMinSize
 import com.example.audio.decoder.AndeBenchmarkEngine
 import com.example.audio.decoder.AndeBenchmarkReport
 import com.example.audio.engine.AdaptiveNoiseShapingMode
 import com.example.audio.engine.AppThemeMode
+import com.example.audio.engine.ArtworkVisibilityMode
 import com.example.audio.engine.AudioEngineDiagnostics
 import com.example.audio.engine.AudioRoutingPreference
 import com.example.audio.engine.AudiophileSettings
@@ -107,7 +87,12 @@ import com.example.audio.engine.TransferEngineMode
 import com.example.audio.usb.GenericDriverConnectionStatus
 import com.example.audio.usb.GenericDriverDiagnostics
 import com.example.data.art.RawArtworkCapabilityReport
+import com.example.data.model.Track
+import com.example.ui.components.ArtworkOverlaySettingsBlock
+import com.example.ui.components.AudioEngineeringGlossarySheet
+import com.example.ui.components.EngineTypeMetrics
 import com.example.ui.components.cinencciGlassPanel
+import com.example.ui.components.rememberEngineTypeMetrics
 import com.example.ui.theme.CinencciColors
 import com.example.ui.theme.PlusJakartaSans
 import com.example.ui.theme.materialyou.CinencciMaterialYou
@@ -117,7 +102,11 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@OptIn(
+    ExperimentalMaterial3Api::class,
+    ExperimentalLayoutApi::class,
+    ExperimentalFoundationApi::class
+)
 @Composable
 fun SettingsScreen(
     settings: AudiophileSettings,
@@ -170,18 +159,33 @@ fun SettingsScreen(
     onResetAllEngineSettings: () -> Unit = {},
     onRerunFirBenchmark: (() -> Unit)? = null,
     onOpenMaterialYouStudio: () -> Unit = {},
+    onToggleSimpleMode: (Boolean) -> Unit = {},
+    onToggleArtworkDim: (Boolean) -> Unit = {},
+    previewTrack: Track? = null,
+    onArtworkVisibilityModeChange: (ArtworkVisibilityMode) -> Unit = {},
+    onArtworkDarknessLevelChange: (Float) -> Unit = {},
+    onToggleShowArtwork: (Boolean) -> Unit = {},
+    onStartApplicationTour: () -> Unit = {},
+    backupStatusMessage: String? = null,
+    isBackupBusy: Boolean = false,
+    isBackupError: Boolean = false,
+    onExportBackupUri: (android.net.Uri) -> Unit = {},
+    onImportBackupUri: (android.net.Uri) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val palette = CinencciColors
     val my = CinencciMaterialYou
     val scheme = MaterialTheme.colorScheme
+    val typeMetrics = rememberEngineTypeMetrics()
     val context = LocalContext.current
     val coroutineScope = rememberCoroutineScope()
+    val artworkOverlayBringIntoView = remember { BringIntoViewRequester() }
     var showLatencyProfileDialog by remember { mutableStateOf(false) }
     var showResetAllEngineDialog by remember { mutableStateOf(false) }
     var showAndeBenchmarkSheet by remember { mutableStateOf(false) }
     var isAndeBenchRunning by remember { mutableStateOf(false) }
     var andeBenchmarkReport by remember { mutableStateOf<AndeBenchmarkReport?>(null) }
+    var activeGlossaryEntryId by remember { mutableStateOf<String?>(null) }
 
     val triggerAndeBenchmark: () -> Unit = {
         showAndeBenchmarkSheet = true
@@ -273,26 +277,30 @@ fun SettingsScreen(
                         Text(
                             text = "DMA HARDWARE LATENCY PROFILE",
                             color = palette.textPrimary,
-                            fontSize = 14.sp,
+                            fontSize = typeMetrics.cardTitleSize,
+                            lineHeight = typeMetrics.cardTitleLineHeight,
                             fontWeight = FontWeight.Bold,
                             fontFamily = PlusJakartaSans,
-                            letterSpacing = 1.sp
+                            letterSpacing = 0.8.sp
                         )
                         Text(
-                            text = "Select DMA ring buffer size (64f – 32,768f)",
+                            text = "64f – 32,768f DMA ring buffer",
                             color = palette.textTertiary,
-                            fontSize = 11.sp,
+                            fontSize = typeMetrics.metaSize,
+                            lineHeight = typeMetrics.metaLineHeight,
                             fontFamily = PlusJakartaSans
                         )
                     }
-                    IconButton(
+                    TextButton(
                         onClick = { showLatencyProfileDialog = false },
-                        modifier = Modifier.size(48.dp)
+                        modifier = Modifier.defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
                     ) {
-                        Icon(
-                            imageVector = Icons.Default.Close,
-                            contentDescription = "Close Latency Profiles",
-                            tint = palette.textSecondary
+                        Text(
+                            text = "Close",
+                            color = palette.electricCyan,
+                            fontSize = typeMetrics.actionLabelSize,
+                            fontWeight = FontWeight.SemiBold,
+                            fontFamily = PlusJakartaSans
                         )
                     }
                 }
@@ -301,9 +309,10 @@ fun SettingsScreen(
 
                 if (settings.isAdaptiveDmaBufferEnabled && adaptiveDmaPlanSummary.isNotBlank()) {
                     Text(
-                        text = "Adaptive DMA Active: $adaptiveDmaPlanSummary (selected profile sets minimum floor)",
+                        text = "Adaptive floor: $adaptiveDmaPlanSummary",
                         color = palette.bitPerfectEmerald,
-                        fontSize = 11.sp,
+                        fontSize = typeMetrics.metaSize,
+                        lineHeight = typeMetrics.metaLineHeight,
                         fontWeight = FontWeight.Medium,
                         fontFamily = PlusJakartaSans
                     )
@@ -348,66 +357,60 @@ fun SettingsScreen(
             .fillMaxSize()
             .background(Color.Transparent)
             .verticalScroll(rememberScrollState())
-            .padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp)
+            .padding(horizontal = typeMetrics.cardPaddingHorizontal, vertical = 14.dp),
+        verticalArrangement = Arrangement.spacedBy(typeMetrics.sectionSpacing)
     ) {
         // Section: Appearance & Engine Theme Selector (Obsidian Dark / Misty White / Material You / Follow System)
         val isMySelected = settings.themeMode == AppThemeMode.MATERIAL_YOU
-        SettingsSection(title = "APPEARANCE & ENGINE THEME") {
+        SettingsSection(
+            title = "APPEARANCE & ENGINE THEME",
+            metrics = typeMetrics
+        ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                Row(
-                    modifier = Modifier.weight(1f),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Outlined.Brightness6,
-                        contentDescription = null,
-                        tint = palette.electricCyan,
-                        modifier = Modifier.size(20.dp)
-                    )
-                    Text(
-                        text = "Select canvas theme across Cinencci & Splash",
-                        color = palette.textSecondary,
-                        fontSize = 11.5.sp,
-                        fontFamily = PlusJakartaSans
-                    )
-                }
+                Text(
+                    text = "Canvas theme",
+                    color = palette.textSecondary,
+                    fontSize = typeMetrics.bodySize,
+                    lineHeight = typeMetrics.bodyLineHeight,
+                    fontFamily = PlusJakartaSans,
+                    modifier = Modifier.weight(1f).padding(end = 8.dp)
+                )
                 if (!isMySelected) {
                     Text(
                         text = "Studio ›",
                         color = palette.electricCyan,
-                        fontSize = 11.sp,
+                        fontSize = typeMetrics.actionLabelSize,
                         fontWeight = FontWeight.Bold,
                         fontFamily = PlusJakartaSans,
                         modifier = Modifier
+                            .defaultMinSize(minHeight = 48.dp)
                             .clip(RoundedCornerShape(8.dp))
                             .clickable {
                                 onThemeModeChange(AppThemeMode.MATERIAL_YOU)
                                 onOpenMaterialYouStudio()
                             }
-                            .padding(horizontal = 6.dp, vertical = 2.dp)
+                            .padding(horizontal = 8.dp, vertical = 12.dp)
                             .testTag("open_material_you_studio_quick")
                     )
                 }
             }
-            val fontScale = LocalDensity.current.fontScale
             BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
-                val singleCol = maxWidth < 260.dp || fontScale >= 1.55f
+                val singleCol = maxWidth < 260.dp || typeMetrics.minChipsPerRow == 1
                 FlowRow(
                     modifier = Modifier.fillMaxWidth(),
                     maxItemsInEachRow = if (singleCol) 1 else 2,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                    horizontalArrangement = Arrangement.spacedBy(typeMetrics.itemSpacing),
+                    verticalArrangement = Arrangement.spacedBy(typeMetrics.itemSpacing)
                 ) {
                     AppThemeMode.entries.forEach { mode ->
                         ThemeModeChip(
                             mode = mode,
                             selected = settings.themeMode == mode,
+                            metrics = typeMetrics,
                             onClick = { onThemeModeChange(mode) },
                             modifier = Modifier.weight(1f)
                         )
@@ -420,7 +423,7 @@ fun SettingsScreen(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .heightIn(min = 54.dp)
+                        .heightIn(min = 52.dp)
                         .let { m ->
                             if (my.isActive) {
                                 m.clip(RoundedCornerShape(16.dp))
@@ -437,36 +440,29 @@ fun SettingsScreen(
                         }
                         .testTag("open_material_you_studio_button")
                         .clickable { onOpenMaterialYouStudio() }
-                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                        .padding(horizontal = typeMetrics.cardPaddingHorizontal, vertical = typeMetrics.rowVerticalPadding),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Row(
+                    Column(
                         modifier = Modifier.weight(1f).padding(end = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        verticalArrangement = Arrangement.spacedBy(2.dp)
                     ) {
-                        Icon(
-                            imageVector = Icons.Outlined.Palette,
-                            contentDescription = "Open Material You Studio",
-                            tint = if (my.isActive) scheme.onPrimaryContainer else palette.electricCyan,
-                            modifier = Modifier.size(22.dp)
+                        Text(
+                            text = "Material You Studio",
+                            color = if (my.isActive) scheme.onPrimaryContainer else palette.textPrimary,
+                            fontSize = typeMetrics.rowTitleSize,
+                            lineHeight = typeMetrics.rowTitleLineHeight,
+                            fontWeight = FontWeight.Bold,
+                            fontFamily = my.fontFamilyFor(TypographyRole.HEADINGS)
                         )
-                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                            Text(
-                                text = "Material You Studio",
-                                color = if (my.isActive) scheme.onPrimaryContainer else palette.textPrimary,
-                                fontSize = 13.5.sp,
-                                fontWeight = FontWeight.Bold,
-                                fontFamily = my.fontFamilyFor(TypographyRole.HEADINGS)
-                            )
-                            Text(
-                                text = "Customize dynamic colors, Google Sans Flex, artwork, controls, app icon, splash & widgets",
-                                color = if (my.isActive) scheme.onPrimaryContainer.copy(alpha = 0.82f) else palette.textSecondary,
-                                fontSize = 11.sp,
-                                fontFamily = my.fontFamilyFor(TypographyRole.METADATA)
-                            )
-                        }
+                        Text(
+                            text = "Colors, typography, controls & widgets",
+                            color = if (my.isActive) scheme.onPrimaryContainer.copy(alpha = 0.82f) else palette.textSecondary,
+                            fontSize = typeMetrics.metaSize,
+                            lineHeight = typeMetrics.metaLineHeight,
+                            fontFamily = my.fontFamilyFor(TypographyRole.METADATA)
+                        )
                     }
                     Box(
                         modifier = Modifier
@@ -475,9 +471,10 @@ fun SettingsScreen(
                             .padding(horizontal = 10.dp, vertical = 5.dp)
                     ) {
                         Text(
-                            text = "STUDIO",
+                            text = "OPEN",
                             color = if (my.isActive) scheme.onPrimary else palette.electricCyan,
-                            fontSize = 9.5.sp,
+                            fontSize = typeMetrics.badgeSize,
+                            lineHeight = typeMetrics.badgeLineHeight,
                             fontWeight = FontWeight.Bold,
                             fontFamily = my.fontFamilyFor(TypographyRole.CONTROLS)
                         )
@@ -487,7 +484,37 @@ fun SettingsScreen(
 
             HorizontalDivider(color = palette.glassBorder)
 
-            // Hardware-evaluated Raw Cover Art Mode (compact row + status badge; concise capability note only when unsupported)
+            SettingToggleRow(
+                title = "Simple Listening Mode",
+                checked = settings.isSimpleModeEnabled,
+                onCheckedChange = onToggleSimpleMode,
+                testTag = "settings_simple_mode_switch",
+                metrics = typeMetrics,
+                glossaryLabel = "Guide",
+                glossaryTestTag = "glossary_link_simple_listening_mode",
+                onOpenGlossary = { activeGlossaryEntryId = "simple_listening_mode" }
+            )
+
+            HorizontalDivider(color = palette.glassBorder)
+
+            Box(modifier = Modifier.bringIntoViewRequester(artworkOverlayBringIntoView)) {
+                ArtworkOverlaySettingsBlock(
+                    visibilityMode = settings.artworkVisibilityMode,
+                    darknessLevel = settings.artworkDarknessLevel,
+                    isImproveVisibilityEnabled = settings.isNowPlayingArtworkDimEnabled,
+                    previewTrack = previewTrack,
+                    rawArtworkEnabled = settings.isRawCoverArtEnabled,
+                    metrics = typeMetrics,
+                    onToggleShowArtwork = onToggleShowArtwork,
+                    onDarknessLevelChange = onArtworkDarknessLevelChange,
+                    onToggleImproveVisibility = onToggleArtworkDim,
+                    onSelectVisibilityMode = onArtworkVisibilityModeChange
+                )
+            }
+
+            HorizontalDivider(color = palette.glassBorder)
+
+            // Hardware-evaluated Raw Cover Art Mode (clean icon-free row + tier pill + Glossary link)
             val rawSupported = rawCoverArtReport?.isSupported ?: false
             val rawChecked = settings.isRawCoverArtEnabled && rawSupported
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -495,21 +522,14 @@ fun SettingsScreen(
                     modifier = Modifier
                         .fillMaxWidth()
                         .heightIn(min = 48.dp)
-                        .alpha(if (rawSupported) 1f else 0.62f),
+                        .alpha(if (rawSupported) 1f else 0.68f),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Row(
+                    Column(
                         modifier = Modifier.weight(1f).padding(end = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
-                        Icon(
-                            imageVector = Icons.Outlined.HighQuality,
-                            contentDescription = null,
-                            tint = if (rawChecked) palette.electricCyan else palette.textTertiary,
-                            modifier = Modifier.size(20.dp)
-                        )
                         FlowRow(
                             verticalArrangement = Arrangement.spacedBy(4.dp),
                             horizontalArrangement = Arrangement.spacedBy(6.dp)
@@ -517,7 +537,8 @@ fun SettingsScreen(
                             Text(
                                 text = "Raw Cover Art Mode",
                                 color = palette.textPrimary,
-                                fontSize = 13.5.sp,
+                                fontSize = typeMetrics.rowTitleSize,
+                                lineHeight = typeMetrics.rowTitleLineHeight,
                                 fontWeight = FontWeight.SemiBold,
                                 fontFamily = PlusJakartaSans
                             )
@@ -534,13 +555,20 @@ fun SettingsScreen(
                                     .padding(horizontal = 7.dp, vertical = 2.dp)
                             ) {
                                 Text(
-                                    text = rawCoverArtReport?.tierLabel ?: "Checking Hardware",
+                                    text = rawCoverArtReport?.tierLabel ?: "Checking",
                                     color = if (rawSupported) palette.bitPerfectEmerald else palette.tubeAmber,
-                                    fontSize = 9.sp,
+                                    fontSize = typeMetrics.badgeSize,
+                                    lineHeight = typeMetrics.badgeLineHeight,
                                     fontWeight = FontWeight.Bold,
                                     fontFamily = PlusJakartaSans
                                 )
                             }
+                            GlossaryInlineLink(
+                                label = "Guide",
+                                testTag = "glossary_link_raw_cover_art_mode",
+                                metrics = typeMetrics,
+                                onClick = { activeGlossaryEntryId = "raw_cover_art_mode" }
+                            )
                         }
                     }
                     Switch(
@@ -557,6 +585,7 @@ fun SettingsScreen(
                         ),
                         modifier = Modifier
                             .minimumInteractiveComponentSize()
+                            .scale(typeMetrics.toggleScale)
                             .testTag("toggle_raw_cover_art")
                     )
                 }
@@ -564,78 +593,88 @@ fun SettingsScreen(
                     Text(
                         text = rawCoverArtReport!!.reason,
                         color = palette.textTertiary,
-                        fontSize = 10.5.sp,
-                        fontFamily = PlusJakartaSans,
-                        modifier = Modifier.padding(start = 32.dp)
+                        fontSize = typeMetrics.metaSize,
+                        lineHeight = typeMetrics.metaLineHeight,
+                        fontFamily = PlusJakartaSans
                     )
                 }
             }
         }
 
         // Section: Saved Preference vs Requested vs Actual Runtime Truth
-        SettingsSection(title = "ENGINE CONFIGURATION & RUNTIME TRUTH") {
+        SettingsSection(
+            title = "ENGINE CONFIGURATION & RUNTIME TRUTH",
+            metrics = typeMetrics
+        ) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
                     .testTag("engine_truth_audit_card"),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
+                verticalArrangement = Arrangement.spacedBy(typeMetrics.itemSpacing)
             ) {
                 EngineTruthRow(
                     label = "User-Selected Config (Saved)",
                     value = "${settings.outputEngine.title} • Transfer: ${if (settings.isTransferEngineEnabled) settings.transferEngineMode.title else "Bypassed"} • Route: ${settings.routingPreference.title} • Buffer: ${settings.latencyProfile.frames}f",
-                    accent = palette.electricCyan
+                    accent = palette.electricCyan,
+                    metrics = typeMetrics
                 )
                 HorizontalDivider(color = palette.glassBorder)
                 EngineTruthRow(
                     label = "Requested HAL & Bypass",
                     value = "Sharing: ${diagnostics.requestedSharingMode} • RAW PCM: ${if (settings.isRawPcmEnabled) "Requested" else "Off"} • Direct PCM: ${if (settings.isBitPerfectEnabled) "Requested" else "Off"} • Effects Bypass: ${if (settings.bypassDeviceDsp) "Requested" else "Off"} • Vol Bypass: ${if (settings.bypassAndroidVolume) "Requested" else "Off"}",
-                    accent = palette.tubeAmber
+                    accent = palette.tubeAmber,
+                    metrics = typeMetrics
                 )
                 HorizontalDivider(color = palette.glassBorder)
                 EngineTruthRow(
-                    label = "Successfully Applied / Actual Runtime",
+                    label = "Actual Runtime",
                     value = "${diagnostics.audioApi} (${diagnostics.actualSharingMode}) • ${diagnostics.actualOutputDevice} • ${diagnostics.pcmFormat} @ ${diagnostics.sampleRate}",
-                    accent = palette.bitPerfectEmerald
+                    accent = palette.bitPerfectEmerald,
+                    metrics = typeMetrics
                 )
                 HorizontalDivider(color = palette.glassBorder)
                 EngineTruthRow(
-                    label = "Cinencci Native Decode Engine (ANDE)",
+                    label = "ANDE Decode Engine",
                     value = "${diagnostics.decoderEngine} • ${diagnostics.neonSimdStatus}",
-                    accent = palette.electricCyan
+                    accent = palette.electricCyan,
+                    metrics = typeMetrics
                 )
                 if (signalPath != null || statusPresentation != null) {
                     val lifecycleSummary = statusPresentation?.let {
-                        "Stream Lifecycle: ${it.lifecycleLabel} • Badge: ${it.badgeText} • "
+                        "${it.lifecycleLabel} • ${it.badgeText} • "
                     } ?: ""
                     Text(
-                        text = "${lifecycleSummary}MMAP Audit: ${diagnostics.mmapStatus} • RAW PCM: ${diagnostics.rawPcmStatus}",
+                        text = "${lifecycleSummary}MMAP: ${diagnostics.mmapStatus} • RAW: ${diagnostics.rawPcmStatus}",
                         color = palette.textTertiary,
-                        fontSize = 10.5.sp,
+                        fontSize = typeMetrics.metaSize,
+                        lineHeight = typeMetrics.metaLineHeight,
                         fontFamily = PlusJakartaSans
                     )
                 }
-                Row(
+                FlowRow(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
                     Text(
-                        text = "Unsupported hardware requests never overwrite your saved user preferences.",
+                        text = "Runtime fallbacks never alter saved preferences.",
                         color = palette.textTertiary,
-                        fontSize = 10.5.sp,
+                        fontSize = typeMetrics.metaSize,
+                        lineHeight = typeMetrics.metaLineHeight,
                         fontFamily = PlusJakartaSans,
-                        modifier = Modifier.weight(1f).padding(end = 8.dp)
+                        modifier = Modifier.padding(end = 8.dp)
                     )
                     Text(
                         text = "ANDE Benchmark",
                         color = palette.electricCyan,
-                        fontSize = 11.sp,
+                        fontSize = typeMetrics.actionLabelSize,
                         fontWeight = FontWeight.Bold,
                         fontFamily = PlusJakartaSans,
                         modifier = Modifier
+                            .defaultMinSize(minHeight = 48.dp)
                             .clip(RoundedCornerShape(10.dp))
                             .clickable { triggerAndeBenchmark() }
-                            .padding(horizontal = 8.dp, vertical = 6.dp)
+                            .padding(horizontal = 8.dp, vertical = 12.dp)
                             .testTag("open_ande_benchmark_button")
                     )
                 }
@@ -643,7 +682,12 @@ fun SettingsScreen(
         }
 
         // Section: Library & Cold-Boot Startup Scanner
-        SettingsSection(title = "LIBRARY & STARTUP SCANNER") {
+        SettingsSection(
+            title = "LIBRARY & STARTUP SCANNER",
+            metrics = typeMetrics,
+            glossaryTestTag = "glossary_link_library_startup_scanner",
+            onGlossaryClick = { activeGlossaryEntryId = "library_startup_scanner" }
+        ) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -655,35 +699,17 @@ fun SettingsScreen(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Row(
+                Text(
+                    text = com.example.data.scanner.ColdBootAutoScanPlanner.AUTO_SCAN_SETTING_LABEL,
+                    color = palette.textPrimary,
+                    fontSize = typeMetrics.rowTitleSize,
+                    lineHeight = typeMetrics.rowTitleLineHeight,
+                    fontWeight = FontWeight.SemiBold,
+                    fontFamily = PlusJakartaSans,
                     modifier = Modifier
                         .weight(1f)
-                        .padding(end = 12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Outlined.RuleFolder,
-                        contentDescription = null,
-                        tint = if (autoScanSelectedFoldersOnStartup) palette.electricCyan else palette.textTertiary,
-                        modifier = Modifier.size(20.dp)
-                    )
-                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                        Text(
-                            text = com.example.data.scanner.ColdBootAutoScanPlanner.AUTO_SCAN_SETTING_LABEL,
-                            color = palette.textPrimary,
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            fontFamily = PlusJakartaSans
-                        )
-                        Text(
-                            text = "Scans checked folders once on cold launch, excluding Internal Storage Downloads.",
-                            color = palette.textTertiary,
-                            fontSize = 10.5.sp,
-                            fontFamily = PlusJakartaSans
-                        )
-                    }
-                }
+                        .padding(end = 12.dp)
+                )
                 Switch(
                     checked = autoScanSelectedFoldersOnStartup,
                     onCheckedChange = onToggleAutoScanSelectedFoldersOnStartup,
@@ -695,6 +721,7 @@ fun SettingsScreen(
                     ),
                     modifier = Modifier
                         .minimumInteractiveComponentSize()
+                        .scale(typeMetrics.toggleScale)
                         .testTag("auto_scan_startup_switch")
                 )
             }
@@ -703,15 +730,63 @@ fun SettingsScreen(
         // Section: 5 Audio Transports & Transfer Engine
         SettingsSection(
             title = "AUDIO TRANSPORT & TRANSFER ENGINE",
-            resetLabel = "Reset Transfer",
+            resetLabel = "Reset",
             resetTestTag = "reset_transfer_engine_button",
-            onResetClick = onResetTransferEngineConfiguration
+            onResetClick = onResetTransferEngineConfiguration,
+            metrics = typeMetrics,
+            glossaryTestTag = "glossary_link_audio_transport_transfer_engine",
+            onGlossaryClick = { activeGlossaryEntryId = "audio_transport_transfer_engine" }
         ) {
+            // Compact presentation shortcut opening existing Album Artwork Overlay settings (no duplicate UI or DSP impact)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 48.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .clickable {
+                        coroutineScope.launch {
+                            artworkOverlayBringIntoView.bringIntoView()
+                        }
+                    }
+                    .padding(horizontal = 4.dp, vertical = 6.dp)
+                    .testTag("engine_artwork_overlay_shortcut"),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f).padding(end = 10.dp)) {
+                    Text(
+                        text = "Album Artwork Overlay",
+                        color = palette.textPrimary,
+                        fontSize = typeMetrics.rowTitleSize,
+                        lineHeight = typeMetrics.rowTitleLineHeight,
+                        fontWeight = FontWeight.SemiBold,
+                        fontFamily = PlusJakartaSans
+                    )
+                    Text(
+                        text = "Presentation only • ${settings.artworkVisibilityMode.title}",
+                        color = palette.textSecondary,
+                        fontSize = typeMetrics.metaSize,
+                        lineHeight = typeMetrics.metaLineHeight,
+                        fontFamily = PlusJakartaSans
+                    )
+                }
+                Text(
+                    text = "ADJUST ›",
+                    color = palette.electricCyan,
+                    fontSize = typeMetrics.badgeSize,
+                    lineHeight = typeMetrics.badgeLineHeight,
+                    fontWeight = FontWeight.Bold,
+                    fontFamily = PlusJakartaSans
+                )
+            }
+
+            HorizontalDivider(color = palette.glassBorder)
+
             OutputEngineOption(
                 title = "AAudio MMAP Exclusive",
-                description = "1. Direct hardware DMA ring buffer. Completely bypasses Android AudioFlinger and mixer threads.",
                 isSelected = settings.outputEngine == OutputEngineType.AAUDIO_MMAP_EXCLUSIVE,
                 badge = "RECOMMENDED",
+                metrics = typeMetrics,
                 onClick = { onOutputEngineChange(OutputEngineType.AAUDIO_MMAP_EXCLUSIVE) },
                 testTag = "engine_aaudio_mmap"
             )
@@ -720,9 +795,9 @@ fun SettingsScreen(
 
             OutputEngineOption(
                 title = "AudioTrack Direct Offload",
-                description = "2. Native hardware offload with kernel power savings and sample rate switching.",
                 isSelected = settings.outputEngine == OutputEngineType.AUDIOTRACK_DIRECT,
                 badge = "OFFLOAD",
+                metrics = typeMetrics,
                 onClick = { onOutputEngineChange(OutputEngineType.AUDIOTRACK_DIRECT) },
                 testTag = "engine_audiotrack"
             )
@@ -731,13 +806,10 @@ fun SettingsScreen(
 
             OutputEngineOption(
                 title = "Bluetooth Connection",
-                description = if (isBluetoothActive) {
-                    "3. Active Bluetooth A2DP sink (${bluetoothDeviceName ?: "Connected"}). Tap to inspect negotiated codec (LDAC, aptX, AAC, SBC)."
-                } else {
-                    "3. Wireless Bluetooth A2DP transport, negotiated codec inspection, and auto-reconnect."
-                },
+                detail = if (isBluetoothActive) bluetoothDeviceName ?: "Connected" else null,
                 isSelected = settings.outputEngine == OutputEngineType.BLUETOOTH_A2DP || isBluetoothActive,
-                badge = if (isBluetoothActive) "BLUETOOTH" else "WIRELESS",
+                badge = if (isBluetoothActive) "ACTIVE" else "WIRELESS",
+                metrics = typeMetrics,
                 onClick = {
                     onOutputEngineChange(OutputEngineType.BLUETOOTH_A2DP)
                     onOpenBluetoothSheet()
@@ -749,13 +821,12 @@ fun SettingsScreen(
 
             OutputEngineOption(
                 title = "USB DAC Audio (Android 14+ Native)",
-                description = if (isUsbAudioConnected && settings.outputEngine != OutputEngineType.USB_GENERIC_LIBUSB) {
-                    "4. First-priority Android 14+ AudioMixerAttributes BIT_PERFECT on ${usbDeviceName ?: "External DAC"} ($usbBitPerfectStatusLabel). Tap to inspect."
-                } else {
-                    "4. First-priority Android 14+ native AudioMixerAttributes BIT_PERFECT transport for supported USB-C DACs. Tap to inspect."
-                },
+                detail = if (isUsbAudioConnected && settings.outputEngine != OutputEngineType.USB_GENERIC_LIBUSB) {
+                    usbDeviceName ?: "External DAC"
+                } else null,
                 isSelected = settings.outputEngine == OutputEngineType.USB_DAC_NATIVE,
                 badge = usbBitPerfectStatusLabel,
+                metrics = typeMetrics,
                 onClick = {
                     onOutputEngineChange(OutputEngineType.USB_DAC_NATIVE)
                     onOpenUsbAudioSheet()
@@ -775,13 +846,11 @@ fun SettingsScreen(
                 genericDriverDiagnostics.isUsbDacAttached -> genericDriverDiagnostics.uacVersionLabel
                 else -> "LIBUSB"
             }
-            val genericDescription =
-                "5. Generic USB Driver via libusb if your device doesn't support Native USB Bit-Perfect."
             OutputEngineOption(
                 title = "Generic Driver (libusb Bit-Perfect)",
-                description = genericDescription,
                 isSelected = isGenericSelected,
                 badge = genericBadge,
+                metrics = typeMetrics,
                 onClick = { onOutputEngineChange(OutputEngineType.USB_GENERIC_LIBUSB) },
                 testTag = "engine_usb_generic_libusb"
             )
@@ -890,11 +959,11 @@ fun SettingsScreen(
                         if (isGenericSelected) {
                             HorizontalDivider(color = palette.glassBorder)
                             SettingToggleRow(
-                                icon = Icons.AutoMirrored.Outlined.VolumeUp,
                                 title = "USB Feature Unit Hardware Volume",
                                 checked = settings.isGenericUsbHardwareVolumeEnabled,
                                 onCheckedChange = onToggleGenericUsbHardwareVolume,
-                                testTag = "toggle_generic_usb_hw_volume"
+                                testTag = "toggle_generic_usb_hw_volume",
+                                metrics = typeMetrics
                             )
                         }
                     }
@@ -904,21 +973,21 @@ fun SettingsScreen(
             HorizontalDivider(color = palette.glassBorder)
 
             SettingToggleRow(
-                icon = Icons.Outlined.Memory,
                 title = "Transfer Engine",
                 checked = settings.isTransferEngineEnabled,
                 onCheckedChange = onTransferEngineToggle,
-                testTag = "toggle_transfer_engine"
+                testTag = "toggle_transfer_engine",
+                metrics = typeMetrics
             )
 
-            val fontScale = LocalDensity.current.fontScale
             BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
-                val useCompactChips = maxWidth < 340.dp || fontScale >= 1.3f
+                val useCompactChips = maxWidth < 340.dp || typeMetrics.useStackedRows
                 if (useCompactChips) {
                     FlowRow(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                        maxItemsInEachRow = if (typeMetrics.minChipsPerRow == 1) 1 else 2,
+                        horizontalArrangement = Arrangement.spacedBy(typeMetrics.itemSpacing),
+                        verticalArrangement = Arrangement.spacedBy(typeMetrics.itemSpacing)
                     ) {
                         TransferEngineMode.entries.forEach { mode ->
                             val selected = settings.transferEngineMode == mode
@@ -926,7 +995,7 @@ fun SettingsScreen(
                                 modifier = Modifier
                                     .weight(1f)
                                     .widthIn(min = 96.dp)
-                                    .heightIn(min = 44.dp)
+                                    .heightIn(min = 48.dp)
                                     .cinencciGlassPanel(
                                         shape = RoundedCornerShape(12.dp),
                                         tintColor = if (selected) palette.electricCyan else palette.secondarySurface,
@@ -935,14 +1004,15 @@ fun SettingsScreen(
                                         borderColor = if (selected) palette.electricCyan else palette.glassBorder
                                     )
                                     .clickable(enabled = settings.isTransferEngineEnabled) { onTransferEngineModeChange(mode) }
-                                    .padding(vertical = 10.dp, horizontal = 8.dp)
+                                    .padding(vertical = 8.dp, horizontal = 8.dp)
                                     .testTag("transfer_mode_${mode.name.lowercase()}"),
                                 contentAlignment = Alignment.Center
                             ) {
                                 Text(
                                     text = mode.title,
                                     color = if (selected) palette.electricCyan else if (settings.isTransferEngineEnabled) palette.textSecondary else palette.textTertiary,
-                                    fontSize = 11.sp,
+                                    fontSize = typeMetrics.metaSize,
+                                    lineHeight = typeMetrics.metaLineHeight,
                                     fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
                                     fontFamily = PlusJakartaSans,
                                     textAlign = TextAlign.Center
@@ -953,14 +1023,14 @@ fun SettingsScreen(
                 } else {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        horizontalArrangement = Arrangement.spacedBy(typeMetrics.itemSpacing)
                     ) {
                         TransferEngineMode.entries.forEach { mode ->
                             val selected = settings.transferEngineMode == mode
                             Box(
                                 modifier = Modifier
                                     .weight(1f)
-                                    .heightIn(min = 44.dp)
+                                    .heightIn(min = 48.dp)
                                     .cinencciGlassPanel(
                                         shape = RoundedCornerShape(12.dp),
                                         tintColor = if (selected) palette.electricCyan else palette.secondarySurface,
@@ -969,14 +1039,15 @@ fun SettingsScreen(
                                         borderColor = if (selected) palette.electricCyan else palette.glassBorder
                                     )
                                     .clickable(enabled = settings.isTransferEngineEnabled) { onTransferEngineModeChange(mode) }
-                                    .padding(vertical = 10.dp, horizontal = 6.dp)
+                                    .padding(vertical = 8.dp, horizontal = 6.dp)
                                     .testTag("transfer_mode_${mode.name.lowercase()}"),
                                 contentAlignment = Alignment.Center
                             ) {
                                 Text(
                                     text = mode.title,
                                     color = if (selected) palette.electricCyan else if (settings.isTransferEngineEnabled) palette.textSecondary else palette.textTertiary,
-                                    fontSize = 11.sp,
+                                    fontSize = typeMetrics.metaSize,
+                                    lineHeight = typeMetrics.metaLineHeight,
                                     fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
                                     fontFamily = PlusJakartaSans,
                                     textAlign = TextAlign.Center
@@ -989,29 +1060,34 @@ fun SettingsScreen(
         }
 
         // Section: Cinencci Stream Lockdown (Priority DND & Playback Protection)
-        SettingsSection(title = "CINENCCI STREAM LOCKDOWN") {
+        SettingsSection(
+            title = "CINENCCI STREAM LOCKDOWN",
+            metrics = typeMetrics,
+            glossaryTestTag = "glossary_link_stream_lockdown",
+            onGlossaryClick = { activeGlossaryEntryId = "stream_lockdown" }
+        ) {
             SettingToggleRow(
-                icon = Icons.Outlined.Lock,
                 title = "Stream Lockdown",
                 checked = settings.isStreamLockdownEnabled,
                 onCheckedChange = { checked ->
                     onToggleStreamLockdown(checked)
                     onRefreshStreamLockdownPermission()
                 },
-                testTag = "toggle_stream_lockdown"
+                testTag = "toggle_stream_lockdown",
+                metrics = typeMetrics
             )
 
             HorizontalDivider(color = palette.glassBorder)
 
             SettingToggleRow(
-                icon = Icons.Outlined.NotificationsOff,
                 title = "Silence Alarms in Lockdown",
                 checked = settings.isLockdownMuteAlarms,
                 onCheckedChange = { muteAlarms ->
                     onToggleStreamLockdownMuteAlarms(muteAlarms)
                     onRefreshStreamLockdownPermission()
                 },
-                testTag = "toggle_lockdown_mute_alarms"
+                testTag = "toggle_lockdown_mute_alarms",
+                metrics = typeMetrics
             )
 
             val lockdownTint = when {
@@ -1034,24 +1110,14 @@ fun SettingsScreen(
                     .padding(horizontal = 12.dp, vertical = 8.dp)
                     .testTag("stream_lockdown_status_banner")
             ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Outlined.Security,
-                        contentDescription = null,
-                        tint = lockdownTint,
-                        modifier = Modifier.size(16.dp)
-                    )
-                    Text(
-                        text = streamLockdownStatus.reason,
-                        color = lockdownTint,
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        fontFamily = PlusJakartaSans
-                    )
-                }
+                Text(
+                    text = streamLockdownStatus.reason,
+                    color = lockdownTint,
+                    fontSize = typeMetrics.metaSize,
+                    lineHeight = typeMetrics.metaLineHeight,
+                    fontWeight = FontWeight.SemiBold,
+                    fontFamily = PlusJakartaSans
+                )
             }
 
             if (!streamLockdownStatus.hasPolicyPermission) {
@@ -1078,59 +1144,65 @@ fun SettingsScreen(
                     shape = RoundedCornerShape(12.dp),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .heightIn(min = 44.dp)
+                        .heightIn(min = 48.dp)
                         .testTag("grant_dnd_access_button")
                 ) {
                     Text(
                         text = "Grant Do Not Disturb Access",
-                        fontSize = 12.sp,
+                        fontSize = typeMetrics.actionLabelSize,
                         fontWeight = FontWeight.Bold,
-                        fontFamily = PlusJakartaSans
+                        fontFamily = PlusJakartaSans,
+                        textAlign = TextAlign.Center
                     )
                 }
             }
         }
 
         // Section: Motion & Playback Gestures (Shake to Shuffle)
-        SettingsSection(title = "MOTION & PLAYBACK GESTURES") {
+        SettingsSection(
+            title = "MOTION & PLAYBACK GESTURES",
+            metrics = typeMetrics
+        ) {
             SettingToggleRow(
-                icon = Icons.Outlined.Shuffle,
                 title = "Shake to Shuffle Playlist",
                 checked = settings.isShakeToShuffleEnabled,
                 onCheckedChange = onToggleShakeToShuffle,
-                testTag = "toggle_shake_to_shuffle"
+                testTag = "toggle_shake_to_shuffle",
+                metrics = typeMetrics
             )
             if (!isAccelerometerAvailable) {
                 Text(
-                    text = "Hardware accelerometer not detected on this device.",
+                    text = "Hardware accelerometer not detected.",
                     color = palette.tubeAmber,
-                    fontSize = 10.5.sp,
-                    fontFamily = PlusJakartaSans,
-                    modifier = Modifier.padding(start = 32.dp)
+                    fontSize = typeMetrics.metaSize,
+                    lineHeight = typeMetrics.metaLineHeight,
+                    fontFamily = PlusJakartaSans
                 )
             }
 
             if (settings.isShakeToShuffleEnabled) {
                 HorizontalDivider(color = palette.glassBorder)
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column(verticalArrangement = Arrangement.spacedBy(typeMetrics.itemSpacing)) {
                     Text(
                         text = "SHAKE SENSITIVITY",
                         color = palette.textTertiary,
-                        fontSize = 10.5.sp,
+                        fontSize = typeMetrics.badgeSize,
                         fontWeight = FontWeight.Bold,
                         fontFamily = PlusJakartaSans,
                         letterSpacing = 0.8.sp
                     )
-                    Row(
+                    FlowRow(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        maxItemsInEachRow = if (typeMetrics.useStackedRows) 2 else 3,
+                        horizontalArrangement = Arrangement.spacedBy(typeMetrics.itemSpacing),
+                        verticalArrangement = Arrangement.spacedBy(typeMetrics.itemSpacing)
                     ) {
                         ShakeSensitivity.entries.forEach { level ->
                             val selected = settings.shakeSensitivity == level
                             Box(
                                 modifier = Modifier
                                     .weight(1f)
-                                    .heightIn(min = 44.dp)
+                                    .heightIn(min = 48.dp)
                                     .cinencciGlassPanel(
                                         shape = RoundedCornerShape(12.dp),
                                         tintColor = if (selected) palette.electricCyan else palette.secondarySurface,
@@ -1146,7 +1218,7 @@ fun SettingsScreen(
                                 Text(
                                     text = level.title,
                                     color = if (selected) palette.electricCyan else palette.textSecondary,
-                                    fontSize = 11.5.sp,
+                                    fontSize = typeMetrics.bodySize,
                                     fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
                                     fontFamily = PlusJakartaSans,
                                     textAlign = TextAlign.Center
@@ -1161,181 +1233,123 @@ fun SettingsScreen(
         // Section: Audio Routing Preferences
         SettingsSection(
             title = "AUDIO ROUTING PREFERENCES",
-            resetLabel = "Reset Routing",
+            resetLabel = "Reset",
             resetTestTag = "reset_routing_button",
-            onResetClick = onResetAudioRoutingPreferences
+            onResetClick = onResetAudioRoutingPreferences,
+            metrics = typeMetrics,
+            glossaryTestTag = "glossary_link_audio_routing_preferences",
+            onGlossaryClick = { activeGlossaryEntryId = "audio_routing_preferences" }
         ) {
             AudioRoutingPreference.entries.forEachIndexed { idx, pref ->
                 if (idx > 0) HorizontalDivider(color = palette.glassBorder)
                 val selected = settings.routingPreference == pref
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(12.dp))
-                        .clickable { onRoutingPreferenceChange(pref) }
-                        .background(if (selected) palette.electricCyan.copy(alpha = 0.12f) else Color.Transparent)
-                        .border(1.dp, if (selected) palette.electricCyan.copy(alpha = 0.35f) else Color.Transparent, RoundedCornerShape(12.dp))
-                        .padding(10.dp)
-                        .testTag("routing_pref_${pref.name.lowercase()}"),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Row(
-                        modifier = Modifier.weight(1f),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Outlined.Route,
-                            contentDescription = null,
-                            tint = if (selected) palette.electricCyan else palette.textTertiary,
-                            modifier = Modifier.size(20.dp)
-                        )
-                        Column {
-                            Text(
-                                text = pref.title,
-                                color = if (selected) palette.electricCyan else palette.textPrimary,
-                                fontSize = 13.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                fontFamily = PlusJakartaSans
-                            )
-                            Text(
-                                text = pref.subtitle,
-                                color = palette.textSecondary,
-                                fontSize = 11.sp,
-                                fontFamily = PlusJakartaSans
-                            )
-                        }
-                    }
-                    if (selected) {
-                        Icon(Icons.Default.Check, contentDescription = "Selected", tint = palette.electricCyan, modifier = Modifier.size(18.dp))
-                    }
-                }
+                EngineChoiceRow(
+                    title = pref.title,
+                    isSelected = selected,
+                    metrics = typeMetrics,
+                    onClick = { onRoutingPreferenceChange(pref) },
+                    testTag = "routing_pref_${pref.name.lowercase()}"
+                )
             }
         }
 
         // Section: Direct Audio Toggles (Direct PCM + RAW PCM Coexistence)
         SettingsSection(
             title = "DIRECT AUDIO PURITY & DSP BYPASS",
-            resetLabel = "Reset Bypass",
+            resetLabel = "Reset",
             resetTestTag = "reset_bypass_requests_button",
-            onResetClick = onResetAndroidBypassRequests
+            onResetClick = onResetAndroidBypassRequests,
+            metrics = typeMetrics,
+            glossaryTestTag = "glossary_link_bit_perfect",
+            onGlossaryClick = { activeGlossaryEntryId = "bit_perfect" }
         ) {
             SettingToggleRow(
-                icon = Icons.Outlined.Tune,
                 title = "Direct PCM Mode",
                 checked = settings.isBitPerfectEnabled,
                 onCheckedChange = onToggleBitPerfect,
-                testTag = "toggle_bit_perfect"
+                testTag = "toggle_bit_perfect",
+                metrics = typeMetrics
             )
 
             HorizontalDivider(color = palette.glassBorder)
 
             SettingToggleRow(
-                icon = Icons.Outlined.GraphicEq,
                 title = "RAW PCM",
                 checked = settings.isRawPcmEnabled,
                 onCheckedChange = onToggleRawPcm,
-                testTag = "toggle_raw_pcm"
+                testTag = "toggle_raw_pcm",
+                metrics = typeMetrics
             )
 
             HorizontalDivider(color = palette.glassBorder)
 
             SettingToggleRow(
-                icon = Icons.Outlined.DeveloperBoard,
                 title = "AAudio MMAP Exclusive Stream",
                 checked = settings.isMmapExclusiveEnabled,
                 onCheckedChange = onToggleMmapExclusive,
-                testTag = "toggle_mmap"
+                testTag = "toggle_mmap",
+                metrics = typeMetrics
             )
 
             HorizontalDivider(color = palette.glassBorder)
 
             SettingToggleRow(
-                icon = Icons.Outlined.AltRoute,
                 title = "Bypass Android Mixer & Effects",
                 checked = settings.bypassDeviceDsp,
                 onCheckedChange = onToggleBypassDsp,
-                testTag = "toggle_bypass_dsp"
+                testTag = "toggle_bypass_dsp",
+                metrics = typeMetrics
             )
 
             HorizontalDivider(color = palette.glassBorder)
 
             SettingToggleRow(
-                icon = Icons.Outlined.AllInclusive,
                 title = "Gapless Playback",
                 checked = settings.isGaplessEnabled,
                 onCheckedChange = onToggleGapless,
-                testTag = "toggle_gapless"
+                testTag = "toggle_gapless",
+                metrics = typeMetrics
             )
 
             HorizontalDivider(color = palette.glassBorder)
 
             SettingToggleRow(
-                icon = Icons.AutoMirrored.Outlined.VolumeUp,
                 title = "Bypass Android Digital Volume",
                 checked = settings.bypassAndroidVolume,
                 onCheckedChange = onToggleBypassVolume,
-                testTag = "toggle_bypass_volume"
+                testTag = "toggle_bypass_volume",
+                metrics = typeMetrics
             )
         }
 
         // Section: Native DSD Playback Engine (.dsf / .dff)
-        SettingsSection(title = "DSD PLAYBACK ENGINE (DSF / DFF)") {
+        SettingsSection(
+            title = "DSD PLAYBACK ENGINE (DSF / DFF)",
+            metrics = typeMetrics,
+            glossaryTestTag = "glossary_link_dsd_playback_engine",
+            onGlossaryClick = { activeGlossaryEntryId = "dsd_playback_engine" }
+        ) {
             DsdPlaybackMode.entries.forEachIndexed { idx, mode ->
                 if (idx > 0) HorizontalDivider(color = palette.glassBorder)
-                val selected = settings.dsdPlaybackMode == mode
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .minimumInteractiveComponentSize()
-                        .clip(RoundedCornerShape(12.dp))
-                        .clickable { onDsdPlaybackModeChange(mode) }
-                        .background(if (selected) palette.electricCyan.copy(alpha = 0.12f) else Color.Transparent)
-                        .border(1.dp, if (selected) palette.electricCyan.copy(alpha = 0.35f) else Color.Transparent, RoundedCornerShape(12.dp))
-                        .padding(10.dp)
-                        .testTag("dsd_mode_option_${mode.name.lowercase()}"),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Row(
-                        modifier = Modifier.weight(1f),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Outlined.HighQuality,
-                            contentDescription = null,
-                            tint = if (selected) palette.electricCyan else palette.textTertiary,
-                            modifier = Modifier.size(20.dp)
-                        )
-                        Column {
-                            Text(
-                                text = mode.title,
-                                color = if (selected) palette.electricCyan else palette.textPrimary,
-                                fontSize = 13.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                fontFamily = PlusJakartaSans
-                            )
-                            Text(
-                                text = mode.subtitle,
-                                color = palette.textSecondary,
-                                fontSize = 11.sp,
-                                fontFamily = PlusJakartaSans
-                            )
-                        }
-                    }
-                    if (selected) {
-                        Icon(Icons.Default.Check, contentDescription = "Selected", tint = palette.electricCyan, modifier = Modifier.size(18.dp))
-                    }
-                }
+                EngineChoiceRow(
+                    title = mode.title,
+                    isSelected = settings.dsdPlaybackMode == mode,
+                    metrics = typeMetrics,
+                    onClick = { onDsdPlaybackModeChange(mode) },
+                    testTag = "dsd_mode_option_${mode.name.lowercase()}"
+                )
             }
         }
 
         // Section: Adaptive Noise Shaping (DSD-to-PCM & Final Quantization)
-        SettingsSection(title = "ADAPTIVE NOISE SHAPING") {
+        SettingsSection(
+            title = "ADAPTIVE NOISE SHAPING",
+            metrics = typeMetrics,
+            glossaryTestTag = "glossary_link_adaptive_noise_shaping",
+            onGlossaryClick = { activeGlossaryEntryId = "adaptive_noise_shaping" }
+        ) {
             val activeShapingLabel = signalPath?.noiseShapingStatus ?: "Idle (${settings.adaptiveNoiseShapingMode.title})"
-            Row(
+            FlowRow(
                 modifier = Modifier
                     .fillMaxWidth()
                     .cinencciGlassPanel(
@@ -1346,79 +1360,39 @@ fun SettingsScreen(
                     )
                     .padding(horizontal = 10.dp, vertical = 8.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
+                verticalArrangement = Arrangement.spacedBy(2.dp)
             ) {
                 Text(
                     text = "Active Stage",
                     color = palette.textSecondary,
-                    fontSize = 11.sp,
+                    fontSize = typeMetrics.metaSize,
                     fontWeight = FontWeight.Medium,
-                    fontFamily = PlusJakartaSans
+                    fontFamily = PlusJakartaSans,
+                    modifier = Modifier.padding(end = 8.dp)
                 )
                 Text(
                     text = activeShapingLabel,
                     color = palette.electricCyan,
-                    fontSize = 11.sp,
+                    fontSize = typeMetrics.metaSize,
                     fontWeight = FontWeight.SemiBold,
-                    fontFamily = PlusJakartaSans,
-                    textAlign = TextAlign.End
+                    fontFamily = PlusJakartaSans
                 )
             }
 
-            Spacer(modifier = Modifier.height(4.dp))
-
             AdaptiveNoiseShapingMode.entries.forEachIndexed { idx, mode ->
                 if (idx > 0) HorizontalDivider(color = palette.glassBorder)
-                val selected = settings.adaptiveNoiseShapingMode == mode
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .minimumInteractiveComponentSize()
-                        .clip(RoundedCornerShape(12.dp))
-                        .clickable { onAdaptiveNoiseShapingModeChange(mode) }
-                        .background(if (selected) palette.electricCyan.copy(alpha = 0.12f) else Color.Transparent)
-                        .border(1.dp, if (selected) palette.electricCyan.copy(alpha = 0.35f) else Color.Transparent, RoundedCornerShape(12.dp))
-                        .padding(10.dp)
-                        .testTag("noise_shaping_option_${mode.name.lowercase()}"),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Row(
-                        modifier = Modifier.weight(1f),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Outlined.GraphicEq,
-                            contentDescription = null,
-                            tint = if (selected) palette.electricCyan else palette.textTertiary,
-                            modifier = Modifier.size(20.dp)
-                        )
-                        Column {
-                            Text(
-                                text = mode.title,
-                                color = if (selected) palette.electricCyan else palette.textPrimary,
-                                fontSize = 13.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                fontFamily = PlusJakartaSans
-                            )
-                            Text(
-                                text = mode.subtitle,
-                                color = palette.textSecondary,
-                                fontSize = 11.sp,
-                                fontFamily = PlusJakartaSans
-                            )
-                        }
-                    }
-                    if (selected) {
-                        Icon(Icons.Default.Check, contentDescription = "Selected", tint = palette.electricCyan, modifier = Modifier.size(18.dp))
-                    }
-                }
+                EngineChoiceRow(
+                    title = mode.title,
+                    isSelected = settings.adaptiveNoiseShapingMode == mode,
+                    metrics = typeMetrics,
+                    onClick = { onAdaptiveNoiseShapingModeChange(mode) },
+                    testTag = "noise_shaping_option_${mode.name.lowercase()}"
+                )
             }
 
             HorizontalDivider(color = palette.glassBorder)
 
-            Column(
+            Box(
                 modifier = Modifier
                     .fillMaxWidth()
                     .cinencciGlassPanel(
@@ -1427,31 +1401,29 @@ fun SettingsScreen(
                         tintAlpha = if (palette.isDark) 0.10f else 0.08f,
                         borderColor = palette.tubeAmber.copy(alpha = 0.32f)
                     )
-                    .padding(10.dp)
-                    .testTag("noise_shaping_warning_card"),
-                verticalArrangement = Arrangement.spacedBy(4.dp)
+                    .padding(horizontal = 10.dp, vertical = 8.dp)
+                    .testTag("noise_shaping_warning_card")
             ) {
                 Text(
-                    text = "Audiophile Guidance • Native PCM & Native DSD Stay Untouched",
+                    text = "Native PCM & DSD / DoP stay untouched.",
                     color = palette.tubeAmber,
-                    fontSize = 11.sp,
+                    fontSize = typeMetrics.metaSize,
+                    lineHeight = typeMetrics.metaLineHeight,
                     fontWeight = FontWeight.SemiBold,
-                    fontFamily = PlusJakartaSans
-                )
-                Text(
-                    text = "Bypassed on bit-exact Native PCM and Native DSD / DoP. High sample rates (>= 88.2 kHz) bound ultrasonic noise energy.",
-                    color = palette.textSecondary,
-                    fontSize = 11.sp,
                     fontFamily = PlusJakartaSans
                 )
             }
         }
 
         // Section: Device Audio Capabilities & Output Configuration Inspector
-        SettingsSection(title = "DEVICE AUDIO CAPABILITIES & INSPECTOR") {
+        SettingsSection(
+            title = "DEVICE AUDIO CAPABILITIES & INSPECTOR",
+            metrics = typeMetrics
+        ) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .heightIn(min = 52.dp)
                     .cinencciGlassPanel(
                         shape = RoundedCornerShape(14.dp),
                         tintColor = palette.electricCyan,
@@ -1460,37 +1432,30 @@ fun SettingsScreen(
                         borderColor = palette.electricCyan.copy(alpha = 0.42f)
                     )
                     .clickable { onOpenDeviceCapabilities() }
-                    .padding(12.dp)
+                    .padding(horizontal = typeMetrics.cardPaddingHorizontal, vertical = typeMetrics.rowVerticalPadding)
                     .testTag("open_device_capabilities_button"),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Row(
+                Column(
                     modifier = Modifier.weight(1f).padding(end = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    verticalArrangement = Arrangement.spacedBy(2.dp)
                 ) {
-                    Icon(
-                        imageVector = Icons.Outlined.Memory,
-                        contentDescription = "Inspect Device Audio Capabilities",
-                        tint = palette.electricCyan,
-                        modifier = Modifier.size(20.dp)
+                    Text(
+                        text = "Device Audio Capabilities Inspector",
+                        color = palette.textPrimary,
+                        fontSize = typeMetrics.rowTitleSize,
+                        lineHeight = typeMetrics.rowTitleLineHeight,
+                        fontWeight = FontWeight.SemiBold,
+                        fontFamily = PlusJakartaSans
                     )
-                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                        Text(
-                            text = "Device Audio Capabilities Inspector",
-                            color = palette.textPrimary,
-                            fontSize = 14.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            fontFamily = PlusJakartaSans
-                        )
-                        Text(
-                            text = activeRouteSummary,
-                            color = palette.textSecondary,
-                            fontSize = 11.sp,
-                            fontFamily = PlusJakartaSans
-                        )
-                    }
+                    Text(
+                        text = activeRouteSummary,
+                        color = palette.textSecondary,
+                        fontSize = typeMetrics.metaSize,
+                        lineHeight = typeMetrics.metaLineHeight,
+                        fontFamily = PlusJakartaSans
+                    )
                 }
                 Box(
                     modifier = Modifier
@@ -1505,7 +1470,8 @@ fun SettingsScreen(
                     Text(
                         text = "INSPECT",
                         color = palette.accentOnPrimary,
-                        fontSize = 9.sp,
+                        fontSize = typeMetrics.badgeSize,
+                        lineHeight = typeMetrics.badgeLineHeight,
                         fontWeight = FontWeight.Bold,
                         fontFamily = PlusJakartaSans
                     )
@@ -1519,55 +1485,64 @@ fun SettingsScreen(
             title = "FIR CONVOLUTION ENGINE STATUS",
             resetLabel = if (onRerunFirBenchmark != null) "Re-Evaluate" else null,
             resetTestTag = if (onRerunFirBenchmark != null) "settings_fir_rebenchmark_button" else null,
-            onResetClick = onRerunFirBenchmark
+            onResetClick = onRerunFirBenchmark,
+            metrics = typeMetrics
         ) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
                     .testTag("settings_fir_engine_section"),
-                verticalArrangement = Arrangement.spacedBy(6.dp)
+                verticalArrangement = Arrangement.spacedBy(typeMetrics.itemSpacing)
             ) {
                 EngineTruthRow(
                     label = "Convolution Engine",
                     value = firDiag.convolutionEngine,
-                    accent = palette.electricCyan
+                    accent = palette.electricCyan,
+                    metrics = typeMetrics
                 )
                 EngineTruthRow(
-                    label = "Device Benchmark Status",
-                    value = "${firDiag.benchmarkStatus} (${firDiag.cpuArchitecture.ifBlank { "Native" }}, ${firDiag.cpuCores} cores, ${firDiag.availableMemoryMb} MB free)",
-                    accent = palette.bitPerfectEmerald
+                    label = "Benchmark Status",
+                    value = "${firDiag.benchmarkStatus} (${firDiag.cpuArchitecture.ifBlank { "Native" }}, ${firDiag.cpuCores}c, ${firDiag.availableMemoryMb} MB free)",
+                    accent = palette.bitPerfectEmerald,
+                    metrics = typeMetrics
                 )
                 EngineTruthRow(
                     label = "Max Verified Built-in FIR Taps",
-                    value = if (firDiag.maxVerifiedBuiltInTaps > 0) "${firDiag.maxVerifiedBuiltInTaps} taps" else "Pending calibration",
-                    accent = palette.electricCyan
+                    value = if (firDiag.maxVerifiedBuiltInTaps > 0) "${firDiag.maxVerifiedBuiltInTaps} taps" else "Pending",
+                    accent = palette.electricCyan,
+                    metrics = typeMetrics
                 )
                 EngineTruthRow(
                     label = "Active FIR Taps",
                     value = "${firDiag.activeFirTaps} taps",
-                    accent = palette.textPrimary
+                    accent = palette.textPrimary,
+                    metrics = typeMetrics
                 )
                 if (firDiag.importedIrOriginalSampleCount != null) {
                     EngineTruthRow(
-                        label = "Imported IR Original Metadata",
-                        value = "${firDiag.importedIrOriginalSampleCount} samples @ ${firDiag.importedIrSampleRateHz ?: 48000} Hz (${firDiag.importedIrChannelCount ?: 2}ch) — Unfiltered 20Hz–22.5kHz",
-                        accent = palette.bitPerfectEmerald
+                        label = "Imported IR Metadata",
+                        value = "${firDiag.importedIrOriginalSampleCount} samples @ ${firDiag.importedIrSampleRateHz ?: 48000} Hz (${firDiag.importedIrChannelCount ?: 2}ch)",
+                        accent = palette.bitPerfectEmerald,
+                        metrics = typeMetrics
                     )
                 }
                 EngineTruthRow(
-                    label = "Active Output Sample Rate & Partitioning",
+                    label = "Sample Rate & Partitioning",
                     value = "${firDiag.activeOutputSampleRateHz} Hz • ${firDiag.partitionConfiguration}",
-                    accent = palette.electricCyan
+                    accent = palette.electricCyan,
+                    metrics = typeMetrics
                 )
                 EngineTruthRow(
-                    label = "Processing Load / Memory Usage",
-                    value = "${"%.1f".format(firDiag.processingLoadPercent)}% CPU Budget • ${"%.2f".format(firDiag.memoryUsageMb)} MB",
-                    accent = if (firDiag.processingLoadPercent > 65f) palette.tubeAmber else palette.bitPerfectEmerald
+                    label = "Load / Memory",
+                    value = "${"%.1f".format(firDiag.processingLoadPercent)}% CPU • ${"%.2f".format(firDiag.memoryUsageMb)} MB",
+                    accent = if (firDiag.processingLoadPercent > 65f) palette.tubeAmber else palette.bitPerfectEmerald,
+                    metrics = typeMetrics
                 )
                 EngineTruthRow(
-                    label = "Audio Underruns & Processing Stability",
+                    label = "Underruns & Stability",
                     value = "${firDiag.audioUnderrunCount} underruns • ${firDiag.processingStability}",
-                    accent = if (firDiag.audioUnderrunCount > 0) palette.tubeAmber else palette.bitPerfectEmerald
+                    accent = if (firDiag.audioUnderrunCount > 0) palette.tubeAmber else palette.bitPerfectEmerald,
+                    metrics = typeMetrics
                 )
             }
         }
@@ -1575,64 +1550,59 @@ fun SettingsScreen(
         // Section: Hardware Latency Profile
         SettingsSection(
             title = "DMA HARDWARE LATENCY PROFILE",
-            resetLabel = "Reset Buffer",
+            resetLabel = "Reset",
             resetTestTag = "reset_buffer_config_button",
-            onResetClick = onResetBufferConfiguration
+            onResetClick = onResetBufferConfiguration,
+            metrics = typeMetrics,
+            glossaryTestTag = "glossary_link_adaptive_dma",
+            onGlossaryClick = { activeGlossaryEntryId = "adaptive_dma" }
         ) {
             SettingToggleRow(
-                icon = Icons.Outlined.Layers,
                 title = "Adaptive DMA Buffer Size",
                 checked = settings.isAdaptiveDmaBufferEnabled,
                 onCheckedChange = onToggleAdaptiveDmaBuffer,
-                testTag = "toggle_adaptive_dma_buffer"
+                testTag = "toggle_adaptive_dma_buffer",
+                metrics = typeMetrics
             )
             HorizontalDivider(color = palette.glassBorder)
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .heightIn(min = 52.dp)
                     .cinencciGlassPanel(
                         shape = RoundedCornerShape(14.dp),
                         tintColor = palette.secondarySurface,
                         tintAlpha = if (palette.isDark) 0.58f else 0.68f
                     )
                     .clickable { showLatencyProfileDialog = true }
-                    .padding(12.dp)
+                    .padding(horizontal = typeMetrics.cardPaddingHorizontal, vertical = typeMetrics.rowVerticalPadding)
                     .testTag("open_latency_profile_button"),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Row(
+                Column(
                     modifier = Modifier.weight(1f).padding(end = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    verticalArrangement = Arrangement.spacedBy(2.dp)
                 ) {
-                    Icon(
-                        imageVector = Icons.Outlined.Speed,
-                        contentDescription = "DMA Hardware Latency Profile",
-                        tint = palette.electricCyan,
-                        modifier = Modifier.size(20.dp)
+                    Text(
+                        text = "${settings.latencyProfile.title} (${settings.latencyProfile.frames}f / ~${settings.latencyProfile.latencyMsApprox} ms)",
+                        color = palette.textPrimary,
+                        fontSize = typeMetrics.rowTitleSize,
+                        lineHeight = typeMetrics.rowTitleLineHeight,
+                        fontWeight = FontWeight.SemiBold,
+                        fontFamily = PlusJakartaSans
                     )
-                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                        Text(
-                            text = "${settings.latencyProfile.title} (${settings.latencyProfile.frames}f / ~${settings.latencyProfile.latencyMsApprox} ms)",
-                            color = palette.textPrimary,
-                            fontSize = 13.5.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            fontFamily = PlusJakartaSans
-                        )
-                        Text(
-                            text = if (settings.isAdaptiveDmaBufferEnabled && adaptiveDmaPlanSummary.isNotBlank()) {
-                                adaptiveDmaPlanSummary
-                            } else if (settings.isAdaptiveDmaBufferEnabled) {
-                                "Adaptive DMA floor (64f – 32,768f)"
-                            } else {
-                                "Tap to choose DMA ring buffer (64f – 32,768f)"
-                            },
-                            color = palette.textSecondary,
-                            fontSize = 11.sp,
-                            fontFamily = PlusJakartaSans
-                        )
-                    }
+                    Text(
+                        text = if (settings.isAdaptiveDmaBufferEnabled && adaptiveDmaPlanSummary.isNotBlank()) {
+                            adaptiveDmaPlanSummary
+                        } else {
+                            "64f – 32,768f ring buffer"
+                        },
+                        color = palette.textSecondary,
+                        fontSize = typeMetrics.metaSize,
+                        lineHeight = typeMetrics.metaLineHeight,
+                        fontFamily = PlusJakartaSans
+                    )
                 }
                 Box(
                     modifier = Modifier
@@ -1645,9 +1615,10 @@ fun SettingsScreen(
                         .padding(horizontal = 9.dp, vertical = 4.dp)
                 ) {
                     Text(
-                        text = "CONFIGURE",
+                        text = "CHANGE",
                         color = palette.electricCyan,
-                        fontSize = 9.sp,
+                        fontSize = typeMetrics.badgeSize,
+                        lineHeight = typeMetrics.badgeLineHeight,
                         fontWeight = FontWeight.Bold,
                         fontFamily = PlusJakartaSans
                     )
@@ -1655,14 +1626,27 @@ fun SettingsScreen(
             }
         }
 
-        // Section: Global Engine Reset
-        SettingsSection(title = "ENGINE RESET & MAINTENANCE") {
-            Text(
-                text = "Restore all Engine preferences to factory defaults without altering Studio DSP presets.",
-                color = palette.textSecondary,
-                fontSize = 11.5.sp,
-                fontFamily = PlusJakartaSans
+        // Section: Local JSON Backup & Restore
+        SettingsSection(
+            title = "BACKUP & RESTORE",
+            metrics = typeMetrics,
+            glossaryTestTag = "glossary_link_local_backup_restore",
+            onGlossaryClick = { activeGlossaryEntryId = "local_backup_restore" }
+        ) {
+            com.example.ui.components.BackupAndRestoreCard(
+                statusMessage = backupStatusMessage,
+                isBusy = isBackupBusy,
+                isError = isBackupError,
+                onExportToUri = onExportBackupUri,
+                onImportFromUri = onImportBackupUri
             )
+        }
+
+        // Section: Global Engine Reset
+        SettingsSection(
+            title = "ENGINE RESET & MAINTENANCE",
+            metrics = typeMetrics
+        ) {
             Button(
                 onClick = { showResetAllEngineDialog = true },
                 colors = ButtonDefaults.buttonColors(
@@ -1675,14 +1659,56 @@ fun SettingsScreen(
                     .heightIn(min = 48.dp)
                     .testTag("reset_engine_all_button")
             ) {
-                Icon(Icons.Outlined.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
-                Spacer(modifier = Modifier.width(8.dp))
                 Text(
                     text = "Reset Engine Settings to Default",
-                    fontSize = 13.sp,
+                    fontSize = typeMetrics.rowTitleSize,
                     fontWeight = FontWeight.Bold,
                     fontFamily = PlusJakartaSans,
                     textAlign = TextAlign.Center
+                )
+            }
+        }
+
+        // Section: Help & Guidance (manual Application Tour replay without resetting settings or playback)
+        SettingsSection(
+            title = "HELP & GUIDANCE",
+            metrics = typeMetrics
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 52.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .clickable { onStartApplicationTour() }
+                    .padding(horizontal = 4.dp, vertical = 6.dp)
+                    .testTag("settings_application_tour_row"),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f).padding(end = 10.dp)) {
+                    Text(
+                        text = "Application Tour",
+                        color = palette.textPrimary,
+                        fontSize = typeMetrics.rowTitleSize,
+                        lineHeight = typeMetrics.rowTitleLineHeight,
+                        fontWeight = FontWeight.SemiBold,
+                        fontFamily = PlusJakartaSans
+                    )
+                    Text(
+                        text = "Replay the guided navigation tour without changing settings",
+                        color = palette.textSecondary,
+                        fontSize = typeMetrics.metaSize,
+                        lineHeight = typeMetrics.metaLineHeight,
+                        fontFamily = PlusJakartaSans
+                    )
+                }
+                Text(
+                    text = "START ›",
+                    color = palette.electricCyan,
+                    fontSize = typeMetrics.badgeSize,
+                    lineHeight = typeMetrics.badgeLineHeight,
+                    fontWeight = FontWeight.Bold,
+                    fontFamily = PlusJakartaSans
                 )
             }
         }
@@ -1699,12 +1725,20 @@ fun SettingsScreen(
             onDismiss = { showAndeBenchmarkSheet = false }
         )
     }
+
+    activeGlossaryEntryId?.let { entryId ->
+        AudioEngineeringGlossarySheet(
+            initialEntryId = entryId,
+            onDismiss = { activeGlossaryEntryId = null }
+        )
+    }
 }
 
 @Composable
 private fun ThemeModeChip(
     mode: AppThemeMode,
     selected: Boolean,
+    metrics: EngineTypeMetrics,
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -1745,7 +1779,8 @@ private fun ThemeModeChip(
             } else {
                 if (selected) palette.electricCyan else palette.textSecondary
             },
-            fontSize = 11.5.sp,
+            fontSize = metrics.bodySize,
+            lineHeight = metrics.bodyLineHeight,
             fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
             fontFamily = my.fontFamilyFor(TypographyRole.CONTROLS),
             textAlign = TextAlign.Center
@@ -1757,76 +1792,195 @@ private fun ThemeModeChip(
 private fun EngineTruthRow(
     label: String,
     value: String,
-    accent: Color
+    accent: Color,
+    metrics: EngineTypeMetrics
 ) {
     val palette = CinencciColors
     Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
         Text(
             text = label,
             color = accent,
-            fontSize = 11.sp,
+            fontSize = metrics.metaSize,
+            lineHeight = metrics.metaLineHeight,
             fontWeight = FontWeight.Bold,
             fontFamily = PlusJakartaSans
         )
         Text(
             text = value,
             color = palette.textSecondary,
-            fontSize = 11.5.sp,
+            fontSize = metrics.bodySize,
+            lineHeight = metrics.bodyLineHeight,
             fontFamily = PlusJakartaSans
         )
     }
 }
 
 @Composable
+private fun GlossaryInlineLink(
+    label: String = "Guide",
+    testTag: String,
+    metrics: EngineTypeMetrics,
+    onClick: () -> Unit
+) {
+    val palette = CinencciColors
+    Box(
+        modifier = Modifier
+            .minimumInteractiveComponentSize()
+            .clip(RoundedCornerShape(8.dp))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 6.dp, vertical = 2.dp)
+            .testTag(testTag),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(
+            text = label,
+            color = palette.electricCyan,
+            fontSize = metrics.actionLabelSize,
+            fontWeight = FontWeight.SemiBold,
+            fontFamily = PlusJakartaSans
+        )
+    }
+}
+
+@Composable
+private fun SelectionPill(
+    isSelected: Boolean,
+    metrics: EngineTypeMetrics,
+    label: String = "ACTIVE"
+) {
+    if (!isSelected) return
+    val palette = CinencciColors
+    Box(
+        modifier = Modifier
+            .clip(RoundedCornerShape(100.dp))
+            .background(palette.electricCyan.copy(alpha = if (palette.isDark) 0.22f else 0.16f))
+            .border(0.75.dp, palette.electricCyan.copy(alpha = 0.55f), RoundedCornerShape(100.dp))
+            .padding(horizontal = 8.dp, vertical = 3.dp)
+    ) {
+        Text(
+            text = label,
+            color = palette.electricCyan,
+            fontSize = metrics.badgeSize,
+            lineHeight = metrics.badgeLineHeight,
+            fontWeight = FontWeight.Bold,
+            fontFamily = PlusJakartaSans
+        )
+    }
+}
+
+@Composable
+private fun EngineChoiceRow(
+    title: String,
+    isSelected: Boolean,
+    metrics: EngineTypeMetrics,
+    onClick: () -> Unit,
+    testTag: String
+) {
+    val palette = CinencciColors
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 48.dp)
+            .clip(RoundedCornerShape(12.dp))
+            .clickable(onClick = onClick)
+            .background(if (isSelected) palette.electricCyan.copy(alpha = 0.12f) else Color.Transparent)
+            .border(
+                1.dp,
+                if (isSelected) palette.electricCyan.copy(alpha = 0.35f) else Color.Transparent,
+                RoundedCornerShape(12.dp)
+            )
+            .padding(horizontal = 12.dp, vertical = metrics.rowVerticalPadding)
+            .testTag(testTag),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            text = title,
+            color = if (isSelected) palette.electricCyan else palette.textPrimary,
+            fontSize = metrics.rowTitleSize,
+            lineHeight = metrics.rowTitleLineHeight,
+            fontWeight = FontWeight.SemiBold,
+            fontFamily = PlusJakartaSans,
+            modifier = Modifier.weight(1f).padding(end = 8.dp)
+        )
+        SelectionPill(isSelected = isSelected, metrics = metrics)
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
 private fun SettingsSection(
     title: String,
     resetLabel: String? = null,
     resetTestTag: String? = null,
     onResetClick: (() -> Unit)? = null,
+    metrics: EngineTypeMetrics,
+    glossaryLabel: String = "Guide",
+    glossaryTestTag: String? = null,
+    onGlossaryClick: (() -> Unit)? = null,
     content: @Composable () -> Unit
 ) {
     val palette = CinencciColors
     val my = CinencciMaterialYou
     val scheme = MaterialTheme.colorScheme
     Column {
-        Row(
+        FlowRow(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(start = 4.dp, bottom = 6.dp),
             horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
+            verticalArrangement = Arrangement.spacedBy(2.dp)
         ) {
             Text(
                 text = title,
                 color = if (my.isActive) scheme.primary else palette.electricCyan,
-                fontSize = 12.sp,
+                fontSize = metrics.sectionTitleSize,
+                lineHeight = metrics.sectionTitleLineHeight,
                 fontWeight = FontWeight.Bold,
                 fontFamily = my.fontFamilyFor(TypographyRole.HEADINGS),
-                letterSpacing = 1.sp,
-                modifier = Modifier.weight(1f).padding(end = 8.dp)
+                letterSpacing = 0.9.sp,
+                modifier = Modifier.padding(end = 8.dp, top = 6.dp, bottom = 6.dp)
             )
-            if (resetLabel != null && onResetClick != null) {
-                Text(
-                    text = resetLabel,
-                    color = palette.tubeAmber,
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    fontFamily = my.fontFamilyFor(TypographyRole.CONTROLS),
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(8.dp))
-                        .clickable { onResetClick() }
-                        .padding(horizontal = 8.dp, vertical = 4.dp)
-                        .let { if (resetTestTag != null) it.testTag(resetTestTag) else it }
-                )
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                if (onGlossaryClick != null) {
+                    GlossaryInlineLink(
+                        label = glossaryLabel,
+                        testTag = glossaryTestTag ?: "glossary_link_${title.lowercase().replace(" ", "_")}",
+                        metrics = metrics,
+                        onClick = onGlossaryClick
+                    )
+                }
+                if (resetLabel != null && onResetClick != null) {
+                    Box(
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .clip(RoundedCornerShape(8.dp))
+                            .clickable { onResetClick() }
+                            .padding(horizontal = 8.dp, vertical = 4.dp)
+                            .let { if (resetTestTag != null) it.testTag(resetTestTag) else it },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = resetLabel,
+                            color = palette.tubeAmber,
+                            fontSize = metrics.actionLabelSize,
+                            fontWeight = FontWeight.SemiBold,
+                            fontFamily = my.fontFamilyFor(TypographyRole.CONTROLS)
+                        )
+                    }
+                }
             }
         }
         Box(
             modifier = Modifier
                 .fillMaxWidth()
                 .cinencciGlassPanel(shape = RoundedCornerShape(18.dp))
-                .padding(14.dp)
+                .padding(horizontal = metrics.cardPaddingHorizontal, vertical = metrics.cardPaddingVertical)
         ) {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(metrics.itemSpacing)) {
                 content()
             }
         }
@@ -1837,9 +1991,10 @@ private fun SettingsSection(
 @Composable
 private fun OutputEngineOption(
     title: String,
-    description: String,
+    detail: String? = null,
     isSelected: Boolean,
     badge: String,
+    metrics: EngineTypeMetrics,
     onClick: () -> Unit,
     testTag: String
 ) {
@@ -1847,6 +2002,7 @@ private fun OutputEngineOption(
     Row(
         modifier = Modifier
             .fillMaxWidth()
+            .heightIn(min = 48.dp)
             .clip(RoundedCornerShape(14.dp))
             .clickable { onClick() }
             .background(if (isSelected) palette.electricCyan.copy(alpha = 0.12f) else Color.Transparent)
@@ -1855,20 +2011,21 @@ private fun OutputEngineOption(
                 if (isSelected) palette.electricCyan.copy(alpha = 0.4f) else Color.Transparent,
                 RoundedCornerShape(14.dp)
             )
-            .padding(10.dp)
+            .padding(horizontal = 10.dp, vertical = metrics.rowVerticalPadding)
             .testTag(testTag),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+        Column(modifier = Modifier.weight(1f).padding(end = 8.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
             FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
                 verticalArrangement = Arrangement.spacedBy(4.dp)
             ) {
                 Text(
                     text = title,
                     color = if (isSelected) palette.electricCyan else palette.textPrimary,
-                    fontSize = 14.sp,
+                    fontSize = metrics.rowTitleSize,
+                    lineHeight = metrics.rowTitleLineHeight,
                     fontWeight = FontWeight.SemiBold,
                     fontFamily = PlusJakartaSans
                 )
@@ -1886,39 +2043,38 @@ private fun OutputEngineOption(
                     Text(
                         text = badge,
                         color = if (isSelected) palette.accentOnPrimary else palette.textSecondary,
-                        fontSize = 8.5.sp,
+                        fontSize = metrics.badgeSize,
+                        lineHeight = metrics.badgeLineHeight,
                         fontWeight = FontWeight.Bold,
                         fontFamily = PlusJakartaSans
                     )
                 }
             }
-            Text(
-                text = description,
-                color = palette.textSecondary,
-                fontSize = 11.5.sp,
-                fontFamily = PlusJakartaSans,
-                modifier = Modifier.padding(top = 2.dp)
-            )
+            if (!detail.isNullOrBlank()) {
+                Text(
+                    text = detail,
+                    color = palette.textSecondary,
+                    fontSize = metrics.metaSize,
+                    lineHeight = metrics.metaLineHeight,
+                    fontFamily = PlusJakartaSans
+                )
+            }
         }
 
-        if (isSelected) {
-            Icon(
-                imageVector = Icons.Default.Check,
-                contentDescription = "Selected",
-                tint = palette.electricCyan,
-                modifier = Modifier.size(20.dp)
-            )
-        }
+        SelectionPill(isSelected = isSelected, metrics = metrics, label = "ON")
     }
 }
 
 @Composable
 private fun SettingToggleRow(
-    icon: ImageVector,
     title: String,
     checked: Boolean,
     onCheckedChange: (Boolean) -> Unit,
-    testTag: String
+    testTag: String,
+    metrics: EngineTypeMetrics,
+    glossaryLabel: String? = null,
+    glossaryTestTag: String? = null,
+    onOpenGlossary: (() -> Unit)? = null
 ) {
     val palette = CinencciColors
     val my = CinencciMaterialYou
@@ -1931,33 +2087,36 @@ private fun SettingToggleRow(
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Row(
+        Column(
             modifier = Modifier
                 .weight(1f)
-                .padding(end = 12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                .padding(end = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(1.dp)
         ) {
-            Icon(
-                imageVector = icon,
-                contentDescription = null,
-                tint = if (checked) (if (my.isActive) scheme.primary else palette.electricCyan) else palette.textTertiary,
-                modifier = Modifier.size(20.dp)
-            )
             Text(
                 text = title,
                 color = if (my.isActive) scheme.onSurface else palette.textPrimary,
-                fontSize = 13.5.sp,
+                fontSize = metrics.rowTitleSize,
+                lineHeight = metrics.rowTitleLineHeight,
                 fontWeight = FontWeight.SemiBold,
-                fontFamily = my.fontFamilyFor(TypographyRole.CONTROLS),
-                lineHeight = 18.sp
+                fontFamily = my.fontFamilyFor(TypographyRole.CONTROLS)
             )
+            if (glossaryLabel != null && onOpenGlossary != null) {
+                GlossaryInlineLink(
+                    label = glossaryLabel,
+                    testTag = glossaryTestTag ?: "glossary_link_${testTag}",
+                    metrics = metrics,
+                    onClick = onOpenGlossary
+                )
+            }
         }
 
         MaterialYouSwitch(
             checked = checked,
             onCheckedChange = onCheckedChange,
-            modifier = Modifier.testTag(testTag)
+            modifier = Modifier
+                .scale(metrics.toggleScale)
+                .testTag(testTag)
         )
     }
 }
@@ -1971,9 +2130,11 @@ private fun LatencyProfileOption(
     testTag: String? = null
 ) {
     val palette = CinencciColors
+    val metrics = rememberEngineTypeMetrics()
     Row(
         modifier = Modifier
             .fillMaxWidth()
+            .heightIn(min = 48.dp)
             .clip(RoundedCornerShape(12.dp))
             .clickable { onClick() }
             .background(if (isSelected) palette.electricCyan.copy(alpha = 0.12f) else Color.Transparent)
@@ -1982,35 +2143,30 @@ private fun LatencyProfileOption(
                 if (isSelected) palette.electricCyan.copy(alpha = 0.35f) else Color.Transparent,
                 RoundedCornerShape(12.dp)
             )
-            .padding(10.dp)
+            .padding(horizontal = 10.dp, vertical = metrics.rowVerticalPadding)
             .let { if (testTag != null) it.testTag(testTag) else it },
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Column(modifier = Modifier.weight(1f)) {
+        Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
             Text(
                 text = title,
                 color = if (isSelected) palette.electricCyan else palette.textPrimary,
-                fontSize = 13.5.sp,
+                fontSize = metrics.rowTitleSize,
+                lineHeight = metrics.rowTitleLineHeight,
                 fontWeight = FontWeight.SemiBold,
                 fontFamily = PlusJakartaSans
             )
             Text(
                 text = subtitle,
                 color = palette.textSecondary,
-                fontSize = 11.sp,
+                fontSize = metrics.metaSize,
+                lineHeight = metrics.metaLineHeight,
                 fontFamily = PlusJakartaSans
             )
         }
 
-        if (isSelected) {
-            Icon(
-                imageVector = Icons.Default.Check,
-                contentDescription = "Selected",
-                tint = palette.electricCyan,
-                modifier = Modifier.size(18.dp)
-            )
-        }
+        SelectionPill(isSelected = isSelected, metrics = metrics)
     }
 }
 
@@ -2023,6 +2179,7 @@ private fun AndeBenchmarkModalSheet(
     onDismiss: () -> Unit
 ) {
     val palette = CinencciColors
+    val metrics = rememberEngineTypeMetrics()
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
@@ -2039,7 +2196,7 @@ private fun AndeBenchmarkModalSheet(
                 .fillMaxWidth()
                 .navigationBarsPadding()
                 .verticalScroll(rememberScrollState())
-                .padding(20.dp),
+                .padding(horizontal = metrics.cardPaddingHorizontal, vertical = 18.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             Row(
@@ -2051,20 +2208,31 @@ private fun AndeBenchmarkModalSheet(
                     Text(
                         text = "ANDE PERFORMANCE VERIFICATION",
                         color = palette.electricCyan,
-                        fontSize = 13.sp,
+                        fontSize = metrics.sectionTitleSize,
+                        lineHeight = metrics.sectionTitleLineHeight,
                         fontWeight = FontWeight.Bold,
                         fontFamily = PlusJakartaSans,
-                        letterSpacing = 1.sp
+                        letterSpacing = 0.9.sp
                     )
                     Text(
-                        text = "Live on-device CPU, SIMD NEON, Direct WAV/PCM, MediaCodec & DSP headroom benchmark",
+                        text = "On-device CPU, NEON, WAV/PCM & DSP headroom",
                         color = palette.textTertiary,
-                        fontSize = 11.sp,
+                        fontSize = metrics.metaSize,
+                        lineHeight = metrics.metaLineHeight,
                         fontFamily = PlusJakartaSans
                     )
                 }
-                IconButton(onClick = onDismiss, modifier = Modifier.size(48.dp)) {
-                    Icon(Icons.Default.Close, contentDescription = "Close Benchmark", tint = palette.textSecondary)
+                TextButton(
+                    onClick = onDismiss,
+                    modifier = Modifier.defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+                ) {
+                    Text(
+                        text = "Close",
+                        color = palette.electricCyan,
+                        fontSize = metrics.actionLabelSize,
+                        fontWeight = FontWeight.SemiBold,
+                        fontFamily = PlusJakartaSans
+                    )
                 }
             }
 
@@ -2087,7 +2255,7 @@ private fun AndeBenchmarkModalSheet(
                     Text(
                         text = "Running live native & DSP benchmarks...",
                         color = palette.textSecondary,
-                        fontSize = 12.5.sp,
+                        fontSize = metrics.bodySize,
                         fontFamily = PlusJakartaSans
                     )
                 }
@@ -2095,13 +2263,15 @@ private fun AndeBenchmarkModalSheet(
                 EngineTruthRow(
                     label = "Hardware & Native Bridge",
                     value = "Arch: ${report.capabilities.architecture} • Cores: ${report.capabilities.cpuCores} • NEON: ${report.capabilities.hasNeon} • Native .so: ${report.capabilities.isNativeLoaded}",
-                    accent = palette.electricCyan
+                    accent = palette.electricCyan,
+                    metrics = metrics
                 )
                 HorizontalDivider(color = palette.glassBorder)
                 EngineTruthRow(
                     label = "PCM Kernel (${report.simdModeLabel})",
                     value = "SIMD: ${"%.2f".format(report.simdWallMs)} ms (${"%.1f".format(report.simdCpuMs)} ms CPU, ${"%.1f".format(report.simdThroughputMbPerSec)} MB/s)\nScalar Baseline: ${"%.2f".format(report.scalarWallMs)} ms (${"%.1f".format(report.scalarCpuMs)} ms CPU, ${"%.1f".format(report.scalarThroughputMbPerSec)} MB/s)",
-                    accent = palette.bitPerfectEmerald
+                    accent = palette.bitPerfectEmerald,
+                    metrics = metrics
                 )
                 HorizontalDivider(color = palette.glassBorder)
                 val codecNote = if (report.mediaCodecAvailable && report.mediaCodecWallMs != null) {
@@ -2112,24 +2282,28 @@ private fun AndeBenchmarkModalSheet(
                 EngineTruthRow(
                     label = "Direct WAV/PCM Reader (${report.directWavModeLabel})",
                     value = "Direct Read: ${"%.2f".format(report.directWavWallMs)} ms (${"%.1f".format(report.directWavCpuMs)} ms CPU, ${"%.1f".format(report.directWavThroughputMbPerSec)} MB/s)$codecNote",
-                    accent = palette.electricCyan
+                    accent = palette.electricCyan,
+                    metrics = metrics
                 )
                 HorizontalDivider(color = palette.glassBorder)
                 EngineTruthRow(
                     label = "Simultaneous 96 kHz 64-Bit Studio DSP Load",
                     value = "Wall: ${"%.2f".format(report.dspLoadWallMs)} ms • CPU: ${"%.1f".format(report.dspLoadCpuMs)} ms • Speed: ${"%.1f".format(report.dspRealtimeRatio)}x realtime • Underruns: ${report.dspBufferUnderruns}",
-                    accent = if (report.dspBufferUnderruns == 0) palette.bitPerfectEmerald else palette.tubeAmber
+                    accent = if (report.dspBufferUnderruns == 0) palette.bitPerfectEmerald else palette.tubeAmber,
+                    metrics = metrics
                 )
                 HorizontalDivider(color = palette.glassBorder)
                 EngineTruthRow(
                     label = "Memory & Buffer Footprint",
                     value = "Peak Working Buffer: ${report.peakAllocatedBufferBytes / 1024L} KB • Heap Delta: ${report.heapDeltaKb} KB",
-                    accent = palette.textPrimary
+                    accent = palette.textPrimary,
+                    metrics = metrics
                 )
                 Text(
                     text = report.summaryNote,
                     color = palette.textTertiary,
-                    fontSize = 11.sp,
+                    fontSize = metrics.metaSize,
+                    lineHeight = metrics.metaLineHeight,
                     fontFamily = PlusJakartaSans
                 )
 
@@ -2147,7 +2321,7 @@ private fun AndeBenchmarkModalSheet(
                 ) {
                     Text(
                         text = "Re-Run Benchmark",
-                        fontSize = 13.sp,
+                        fontSize = metrics.rowTitleSize,
                         fontWeight = FontWeight.Bold,
                         fontFamily = PlusJakartaSans
                     )

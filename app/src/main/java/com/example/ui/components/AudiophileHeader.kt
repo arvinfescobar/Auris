@@ -60,6 +60,7 @@ fun AudiophileHeader(
     onSignalPathClick: () -> Unit,
     statusPresentation: PlaybackStatusPresentation? = null,
     isCompact: Boolean = false,
+    isSimpleMode: Boolean = false,
     modifier: Modifier = Modifier
 ) {
     val palette = CinencciColors
@@ -115,45 +116,47 @@ fun AudiophileHeader(
                 horizontal = if (isCompact) 10.dp else 16.dp,
                 vertical = if (isCompact) 4.dp else 8.dp
             ),
-        horizontalArrangement = Arrangement.SpaceBetween,
+        horizontalArrangement = if (isSimpleMode) Arrangement.End else Arrangement.SpaceBetween,
         verticalArrangement = Arrangement.spacedBy(if (isCompact) 4.dp else 8.dp)
     ) {
-        Box(
-            modifier = Modifier
-                .align(Alignment.CenterVertically)
-                .cinencciGlassPanel(
-                    shape = RoundedCornerShape(100.dp),
-                    tintColor = palette.elevatedSurface,
-                    tintAlpha = if (palette.isDark) 0.72f else 0.74f,
-                    accentColor = badgeColor,
-                    accentGlowAlpha = 0.10f,
-                    borderColor = if (isExclusive) palette.bitPerfectEmerald.copy(alpha = 0.55f) else palette.glassBorder,
-                    borderWidth = 0.75.dp
-                )
-                .clickable { onSignalPathClick() }
-                .padding(horizontal = if (isCompact) 7.dp else 10.dp, vertical = 4.dp)
-                .testTag("signal_path_pill")
-        ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(5.dp)
+        if (!isSimpleMode) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.CenterVertically)
+                    .cinencciGlassPanel(
+                        shape = RoundedCornerShape(100.dp),
+                        tintColor = palette.elevatedSurface,
+                        tintAlpha = if (palette.isDark) 0.72f else 0.74f,
+                        accentColor = badgeColor,
+                        accentGlowAlpha = 0.10f,
+                        borderColor = if (isExclusive) palette.bitPerfectEmerald.copy(alpha = 0.55f) else palette.glassBorder,
+                        borderWidth = 0.75.dp
+                    )
+                    .clickable { onSignalPathClick() }
+                    .padding(horizontal = if (isCompact) 7.dp else 10.dp, vertical = 4.dp)
+                    .testTag("signal_path_pill")
             ) {
-                Box(
-                    modifier = Modifier
-                        .size(6.dp)
-                        .clip(CircleShape)
-                        .background(badgeColor)
-                )
-                Text(
-                    text = badgeText,
-                    color = badgeColor,
-                    fontSize = if (isCompact) 8.5.sp else 9.sp,
-                    fontWeight = FontWeight.Bold,
-                    fontFamily = if (my.isActive) my.fontFamilyFor(TypographyRole.METADATA) else PlusJakartaSans,
-                    letterSpacing = 0.5.sp,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(6.dp)
+                            .clip(CircleShape)
+                            .background(badgeColor)
+                    )
+                    Text(
+                        text = badgeText,
+                        color = badgeColor,
+                        fontSize = if (isCompact) 8.5.sp else 9.sp,
+                        fontWeight = FontWeight.Bold,
+                        fontFamily = if (my.isActive) my.fontFamilyFor(TypographyRole.METADATA) else PlusJakartaSans,
+                        letterSpacing = 0.5.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
             }
         }
 

@@ -465,6 +465,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun addToQueue(track: Track) = audioEngine.addToQueue(track)
     fun removeFromQueue(index: Int) = audioEngine.removeFromQueue(index)
+    fun removeQueueIndices(indices: Set<Int>) = audioEngine.removeQueueIndices(indices)
+    fun moveQueueIndicesNext(indices: Set<Int>) = audioEngine.moveQueueIndicesNext(indices)
     fun clearQueue() = audioEngine.clearQueue()
     fun cycleRepeatMode() = audioEngine.cycleRepeatMode()
     fun toggleShuffle() = audioEngine.toggleShuffle()
@@ -478,6 +480,76 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun setSleepTimerEndOfTrack() = audioEngine.setSleepTimerEndOfTrack()
     fun setAnalogVolume(fraction: Float) = audioEngine.setAnalogVolume(fraction)
     fun toggleVolumeAntiClippingGuard(enabled: Boolean) = audioEngine.toggleVolumeAntiClippingGuard(enabled)
+    fun toggleSimpleMode(enabled: Boolean) = audioEngine.toggleSimpleMode(enabled)
+
+    // Local JSON Backup & Restore
+    private val backupManager by lazy {
+        com.example.data.backup.CinencciBackupManager(
+            context = getApplication(),
+            prefsStore = com.example.audio.engine.EnginePreferencesStore(getApplication()),
+            dspPresetDao = database.dspPresetDao(),
+            playlistDao = database.playlistDao(),
+            trackDao = database.trackDao(),
+            radioCacheStore = com.example.audio.radio.RadioCacheStore(getApplication())
+        )
+    }
+
+    private val _backupStatusMessage = MutableStateFlow<String?>(null)
+    val backupStatusMessage: StateFlow<String?> = _backupStatusMessage.asStateFlow()
+
+    private val _isBackupBusy = MutableStateFlow(false)
+    val isBackupBusy: StateFlow<Boolean> = _isBackupBusy.asStateFlow()
+
+    private val _isBackupError = MutableStateFlow(false)
+    val isBackupError: StateFlow<Boolean> = _isBackupError.asStateFlow()
+
+    fun exportBackupToUri(uri: android.net.Uri) {
+        if (_isBackupBusy.value) return
+        viewModelScope.launch(Dispatchers.IO) {
+            _isBackupBusy.value = true
+            _isBackupError.value = false
+            _backupStatusMessage.value = null
+            when (val res = backupManager.exportToUri(uri, audioEngine.settings.value)) {
+                is com.example.data.backup.BackupOperationResult.Success -> {
+                    val s = res.data
+                    _backupStatusMessage.value =
+                        "Backup saved: settings, ${s.customPresetsCount} preset(s), ${s.playlistsCount} playlist(s), ${s.radioFavoritesCount} radio favorite(s)."
+                }
+                is com.example.data.backup.BackupOperationResult.Error -> {
+                    _isBackupError.value = true
+                    _backupStatusMessage.value = res.message
+                }
+            }
+            _isBackupBusy.value = false
+        }
+    }
+
+    fun importBackupFromUri(uri: android.net.Uri) {
+        if (_isBackupBusy.value) return
+        viewModelScope.launch(Dispatchers.IO) {
+            _isBackupBusy.value = true
+            _isBackupError.value = false
+            _backupStatusMessage.value = null
+            when (
+                val res = backupManager.importFromUri(uri) { restored ->
+                    audioEngine.updateSettings(restored)
+                }
+            ) {
+                is com.example.data.backup.BackupOperationResult.Success -> {
+                    val r = res.data
+                    audioEngine.radioPlaybackManager.refreshFavoritesFromCache()
+                    val missingNote = if (r.playlistTracksMissing > 0) " (${r.playlistTracksMissing} missing locally)" else ""
+                    _backupStatusMessage.value =
+                        "Restored: settings, ${r.presetsAdded} preset(s), ${r.playlistsRestored} playlist(s) (${r.playlistTracksMatched} tracks matched$missingNote), ${r.radioFavoritesAdded} radio favorite(s)."
+                }
+                is com.example.data.backup.BackupOperationResult.Error -> {
+                    _isBackupError.value = true
+                    _backupStatusMessage.value = res.message
+                }
+            }
+            _isBackupBusy.value = false
+        }
+    }
 
     // DSP mutations
     fun updateDspSettings(settings: DspSettings) {
@@ -757,22 +829,151 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    // Bluetooth Connection Engine State
+    // Bluetooth Audio Device Manager & Connection Analyzer State
     val bluetoothManager = audioEngine.bluetoothManager
     val connectedBluetoothDevice = bluetoothManager.connectedDevice
+    val pairedBluetoothDevices = bluetoothManager.pairedDevices
+    val unclassifiedPairedBluetoothDevices = bluetoothManager.unclassifiedPairedDevices
+    val excludedNonAudioBluetoothCount = bluetoothManager.excludedNonAudioCount
+    val nearbyBluetoothDevices = bluetoothManager.nearbyDevices
+    val bluetoothDiscoveryStatus = bluetoothManager.discoveryStatus
+    val bluetoothDiscoveryError = bluetoothManager.discoveryError
+    val bondingBluetoothAddresses: StateFlow<Set<String>> = bluetoothManager.bondingAddresses
+    val bluetoothActionNotice: StateFlow<String?> = bluetoothManager.actionNotice
+    val bluetoothPermissionState = bluetoothManager.permissionState
+    val preferredBluetoothDeviceState = bluetoothManager.preferredDeviceState
+    val isPreferredBtMonitoringEnabled: StateFlow<Boolean> = bluetoothManager.isPreferredDeviceMonitoringEnabled
+    val isBtAutoPauseOnInterruptionEnabled: StateFlow<Boolean> = bluetoothManager.isAutoPauseOnInterruptionEnabled
+    val lastBtInterruptionNote: StateFlow<String?> = bluetoothManager.lastInterruptionNote
     val isBluetoothActive: StateFlow<Boolean> = bluetoothManager.connectedDevice.map { it?.isA2dpActive == true }.stateIn(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(5000),
         initialValue = false
     )
-    val isAutoReconnect: StateFlow<Boolean> = bluetoothManager.isAutoReconnectEnabled
-    fun setAutoReconnect(enabled: Boolean) = bluetoothManager.setAutoReconnect(enabled)
+    fun setPreferredBtMonitoringEnabled(enabled: Boolean) = bluetoothManager.setPreferredDeviceMonitoringEnabled(enabled)
+    fun dismissLegacyBtReconnectNotice() = bluetoothManager.dismissLegacyMigrationNotice()
+    fun selectPreferredBluetoothDevice(device: com.example.audio.bluetooth.PairedBluetoothAudioDevice) =
+        bluetoothManager.selectPreferredDevice(device)
+    fun clearPreferredBluetoothDevice() = bluetoothManager.clearPreferredDevice()
+    fun setBtAutoPauseOnInterruptionEnabled(enabled: Boolean) = bluetoothManager.setAutoPauseOnInterruptionEnabled(enabled)
+    fun onBtConnectPermissionResult(granted: Boolean) = bluetoothManager.onConnectPermissionResult(granted)
+    fun onBtScanPermissionResult(granted: Boolean) = bluetoothManager.onScanPermissionResult(granted)
+    fun startNearbyBluetoothScan() = bluetoothManager.startNearbyDiscovery()
+    fun stopNearbyBluetoothScan() = bluetoothManager.stopNearbyDiscovery()
+    fun refreshNearbyBluetoothScan() = bluetoothManager.refreshNearbyDiscovery()
+    fun pairNearbyBluetoothDevice(address: String) = bluetoothManager.pairNearbyDevice(address)
+    fun clearBluetoothActionNotice() = bluetoothManager.clearActionNotice()
+    fun openSystemBluetoothSettings(context: android.content.Context) =
+        bluetoothManager.openSystemBluetoothSettings(context)
+    fun onBluetoothSheetClosed() = bluetoothManager.onManagerScreenClosed()
     fun refreshBluetooth() = bluetoothManager.refreshBluetoothState()
 
     // USB DAC Bit-Perfect Engine State (Android 14+ AudioMixerAttributes)
     val usbAudioManager = audioEngine.usbAudioManager
     val usbAudioDeviceState: StateFlow<UsbAudioDeviceInfo> = usbAudioManager.usbDeviceState
     fun refreshUsbAudio() = usbAudioManager.refreshUsbState()
+
+    // Per-Device Audio & EQ Profiles (auto-switches preset with a quiet notice when output changes)
+    private val deviceEqProfileStore = com.example.audio.dsp.DeviceEqProfileStore(application)
+    private val _deviceEqProfiles = MutableStateFlow(deviceEqProfileStore.loadProfiles())
+    val deviceEqProfiles: StateFlow<List<com.example.audio.dsp.DeviceEqProfile>> = _deviceEqProfiles.asStateFlow()
+    private val _isDeviceEqAutoSwitchEnabled = MutableStateFlow(deviceEqProfileStore.isAutoSwitchEnabled())
+    val isDeviceEqAutoSwitchEnabled: StateFlow<Boolean> = _isDeviceEqAutoSwitchEnabled.asStateFlow()
+    private val _deviceProfileNotice = MutableStateFlow<String?>(null)
+    val deviceProfileNotice: StateFlow<String?> = _deviceProfileNotice.asStateFlow()
+    private var lastAutoSwitchedDeviceKey: String? = null
+
+    val activeAudioOutputDevice: StateFlow<com.example.audio.dsp.DeviceOutputIdentity> = combine(
+        connectedBluetoothDevice,
+        usbAudioDeviceState,
+        signalPath
+    ) { bt, usb, path ->
+        com.example.audio.dsp.DeviceEqProfileStore.resolveActiveDeviceIdentity(
+            btConnected = bt?.isConnected == true,
+            btAddress = bt?.address,
+            btName = bt?.name,
+            usbConnected = usb.isConnected,
+            usbVendorId = usb.usbVendorId,
+            usbProductId = usb.usbProductId,
+            usbName = usb.productName,
+            routeLabel = path.outputTarget
+        )
+    }.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.Eagerly,
+        initialValue = com.example.audio.dsp.DeviceOutputIdentity(
+            key = "internal_speaker",
+            displayName = "Internal Speaker",
+            category = com.example.audio.dsp.AudioOutputCategory.SPEAKER
+        )
+    )
+
+    fun clearDeviceProfileNotice() {
+        _deviceProfileNotice.value = null
+    }
+
+    fun toggleDeviceEqAutoSwitch(enabled: Boolean) {
+        deviceEqProfileStore.setAutoSwitchEnabled(enabled)
+        _isDeviceEqAutoSwitchEnabled.value = enabled
+        _deviceProfileNotice.value = if (enabled) {
+            "Per-device EQ auto-switch enabled"
+        } else {
+            "Per-device EQ auto-switch paused"
+        }
+    }
+
+    fun assignPresetToDevice(
+        device: com.example.audio.dsp.DeviceOutputIdentity,
+        preset: DspPresetEntity
+    ) {
+        val profile = com.example.audio.dsp.DeviceEqProfile(
+            deviceKey = device.key,
+            displayName = device.displayName,
+            category = device.category,
+            presetId = preset.id,
+            presetName = preset.name,
+            autoApply = true
+        )
+        _deviceEqProfiles.value = deviceEqProfileStore.saveProfile(profile)
+        applyDspPreset(preset)
+        _deviceProfileNotice.value = "${device.displayName} linked to \"${preset.name}\""
+    }
+
+    fun assignCurrentPresetToActiveDevice() {
+        val device = activeAudioOutputDevice.value
+        val cur = dspSettings.value
+        val profile = com.example.audio.dsp.DeviceEqProfile(
+            deviceKey = device.key,
+            displayName = device.displayName,
+            category = device.category,
+            presetId = cur.activePresetId,
+            presetName = cur.activePresetName.ifBlank { "Studio Reference" },
+            autoApply = true
+        )
+        _deviceEqProfiles.value = deviceEqProfileStore.saveProfile(profile)
+        _deviceProfileNotice.value = "Saved \"${profile.presetName}\" for ${device.displayName}"
+    }
+
+    fun toggleDeviceProfileAutoApply(deviceKey: String, autoApply: Boolean) {
+        _deviceEqProfiles.value = deviceEqProfileStore.setProfileAutoApply(deviceKey, autoApply)
+    }
+
+    fun removeDeviceEqProfile(deviceKey: String) {
+        _deviceEqProfiles.value = deviceEqProfileStore.removeProfile(deviceKey)
+    }
+
+    fun applyDeviceEqProfile(profile: com.example.audio.dsp.DeviceEqProfile) {
+        val match = dspPresets.value.firstOrNull {
+            (profile.presetId != 0L && it.id == profile.presetId) ||
+                it.name.equals(profile.presetName, ignoreCase = true)
+        }
+        if (match != null) {
+            applyDspPreset(match)
+            _deviceProfileNotice.value = "EQ: ${match.name} (${profile.displayName})"
+        } else {
+            _deviceProfileNotice.value = "Preset \"${profile.presetName}\" not found"
+        }
+    }
     fun restoreUnityVolume() = audioEngine.setUnityVolume()
 
     val adaptiveVolumeLabel: StateFlow<String> = audioEngine.adaptiveVolumeLabel
@@ -782,6 +983,27 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     init {
         com.example.audio.service.AudioEngineHolder.instance = audioEngine
+        viewModelScope.launch {
+            activeAudioOutputDevice.collect { device ->
+                val prevKey = lastAutoSwitchedDeviceKey
+                lastAutoSwitchedDeviceKey = device.key
+                if (prevKey != null && prevKey != device.key && _isDeviceEqAutoSwitchEnabled.value) {
+                    val profile = _deviceEqProfiles.value.firstOrNull {
+                        it.autoApply && it.deviceKey.equals(device.key, ignoreCase = true)
+                    }
+                    if (profile != null) {
+                        val match = dspPresets.value.firstOrNull {
+                            (profile.presetId != 0L && it.id == profile.presetId) ||
+                                it.name.equals(profile.presetName, ignoreCase = true)
+                        }
+                        if (match != null) {
+                            applyDspPreset(match)
+                            _deviceProfileNotice.value = "Switched EQ to \"${match.name}\" for ${device.displayName}"
+                        }
+                    }
+                }
+            }
+        }
 
         audioEngine.onGhostTrackDetected = { ghostTrack ->
             _scanBannerText.value = "Skipped '${ghostTrack.title}' (temporarily unreadable or storage unmounted; library record kept)"
@@ -1607,9 +1829,19 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         audioEngine.setAdaptiveNoiseShapingMode(mode)
     fun isBitPerfectHardwareVolumeRockerActive(): Boolean = audioEngine.isBitPerfectHardwareVolumeRockerActive()
     fun adjustBitPerfectVolumeStep(direction: Int) = audioEngine.adjustBitPerfectVolumeStep(direction)
-    fun adjustLyricsManualOffsetMs(deltaMs: Long) = audioEngine.adjustLyricsManualOffsetMs(deltaMs)
-    fun resetLyricsManualOffset() = audioEngine.resetLyricsManualOffset()
+    fun adjustLyricsManualOffsetMs(deltaMs: Long, trackId: Long? = null) =
+        audioEngine.adjustLyricsManualOffsetMs(deltaMs, trackId)
+    fun setLyricsManualOffsetMs(offsetMs: Long, trackId: Long? = null) =
+        audioEngine.setLyricsManualOffsetMs(offsetMs, trackId)
+    fun resetLyricsManualOffset(trackId: Long? = null) =
+        audioEngine.resetLyricsManualOffset(trackId)
+    fun toggleLyricsTrackOffsetScope(trackId: Long, useTrackScope: Boolean) =
+        audioEngine.toggleLyricsTrackOffsetScope(trackId, useTrackScope)
     fun adjustLyricsFontSizeSp(deltaSp: Float) = audioEngine.adjustLyricsFontSizeSp(deltaSp)
+    fun setLyricsFontSizeSp(sizeSp: Float) = audioEngine.setLyricsFontSizeSp(sizeSp)
+    fun setLyricsFontWeight(weight: Int) = audioEngine.setLyricsFontWeight(weight)
+    fun setLyricsTextAlign(align: String) = audioEngine.setLyricsTextAlign(align)
+    fun setLyricsLineSpacing(spacing: Float) = audioEngine.setLyricsLineSpacing(spacing)
     fun resetLyricsFontSizeSp() = audioEngine.resetLyricsFontSizeSp()
     fun toggleNowPlayingSpectrum(enabled: Boolean) = audioEngine.toggleNowPlayingSpectrum(enabled)
     fun setSpectrumVisualizerStyle(style: com.example.audio.engine.SpectrumVisualizerStyle) =
@@ -1618,6 +1850,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         audioEngine.setSpectrumVisualizerDamping(damping)
     fun toggleSpectrumVisualizerShowPeaks(show: Boolean) = audioEngine.toggleSpectrumVisualizerShowPeaks(show)
     fun toggleSpectrumColor(enabled: Boolean) = audioEngine.toggleSpectrumColor(enabled)
+    fun setSpectrumPresentationMode(mode: com.example.audio.engine.SpectrumPresentationMode) =
+        audioEngine.setSpectrumPresentationMode(mode)
+    fun toggleNowPlayingArtworkDim(enabled: Boolean) = audioEngine.toggleNowPlayingArtworkDim(enabled)
+    fun setArtworkVisibilityMode(mode: com.example.audio.engine.ArtworkVisibilityMode) =
+        audioEngine.setArtworkVisibilityMode(mode)
+    fun setArtworkDarknessLevel(level: Float) = audioEngine.setArtworkDarknessLevel(level)
+    fun toggleShowNowPlayingArtwork(show: Boolean) = audioEngine.toggleShowNowPlayingArtwork(show)
     fun toggleCinencciSound(enabled: Boolean) = audioEngine.toggleCinencciSound(enabled)
 
     fun resetBufferConfiguration() = audioEngine.resetBufferConfiguration()

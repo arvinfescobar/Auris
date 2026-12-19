@@ -246,6 +246,21 @@ fun LibraryScreen(
     var showFormatFilterSheet by remember { mutableStateOf(false) }
     var showSortMenu by remember { mutableStateOf(false) }
     var newPlaylistName by remember { mutableStateOf("") }
+    val smartContext = androidx.compose.ui.platform.LocalContext.current
+    val smartPlaylistStore = remember(smartContext) { com.example.data.model.SmartPlaylistStore(smartContext) }
+    var customSmartRules by remember(smartPlaylistStore) { mutableStateOf(smartPlaylistStore.loadCustomRules()) }
+    val smartPlaylistRules = remember(customSmartRules) {
+        com.example.data.model.SmartPlaylistsDefaults.builtInRules() + customSmartRules
+    }
+    val onPlaySmartPlaylist: (com.example.data.model.SmartPlaylistRule, List<Track>) -> Unit = { _, matched ->
+        if (matched.isNotEmpty()) onPlayTrackList(matched, 0)
+    }
+    val onCreateSmartPlaylist: (com.example.data.model.SmartPlaylistRule) -> Unit = { rule ->
+        customSmartRules = smartPlaylistStore.saveCustomRule(rule)
+    }
+    val onDeleteSmartPlaylist: (String) -> Unit = { id ->
+        customSmartRules = smartPlaylistStore.deleteCustomRule(id)
+    }
 
     val fallbackListState = rememberLazyListState()
     val fallbackGridState = rememberLazyGridState()
@@ -741,6 +756,10 @@ fun LibraryScreen(
             onDeletePlaylist = onDeletePlaylist,
             onScanClick = onScanClick,
             onOpenLibraryStudio = onOpenLibraryStudio,
+            smartPlaylistRules = smartPlaylistRules,
+            onPlaySmartPlaylist = onPlaySmartPlaylist,
+            onCreateSmartPlaylist = onCreateSmartPlaylist,
+            onDeleteSmartPlaylist = onDeleteSmartPlaylist,
             modifier = modifier
         )
         return
@@ -1483,6 +1502,14 @@ fun LibraryScreen(
                     if (isSortAscending) sorted else sorted.reversed()
                 }
                 Column(modifier = Modifier.fillMaxSize()) {
+                    com.example.ui.components.SmartPlaylistsCarousel(
+                        rules = smartPlaylistRules,
+                        allTracks = tracks,
+                        onPlaySmartPlaylist = onPlaySmartPlaylist,
+                        onCreateSmartPlaylist = onCreateSmartPlaylist,
+                        onDeleteSmartPlaylist = onDeleteSmartPlaylist,
+                        modifier = Modifier.padding(bottom = 12.dp)
+                    )
                     // Create Playlist Button Card
                     Row(
                         modifier = Modifier

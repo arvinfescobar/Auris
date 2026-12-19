@@ -15,6 +15,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.util.Log
 import com.example.BuildConfig
 import com.example.audio.analysis.SpectralObservatoryEngine
@@ -377,6 +378,9 @@ class AudioEngine(private val context: Context) {
     private var usbHotplugReceiver: BroadcastReceiver? = null
     private var audioDeviceCallback: AudioDeviceCallback? = null
 
+    @Volatile
+    private var lastRouteRefreshMs: Long = 0L
+
     val spatialPresetStore = SpatialPresetStore(context)
     private val headTrackingManager = HeadTrackingSensorManager(context) { euler ->
         dspProcessor.updateHeadOrientation(euler.yawDeg, euler.pitchDeg, euler.rollDeg)
@@ -674,22 +678,43 @@ class AudioEngine(private val context: Context) {
             try {
                 val callback = object : AudioDeviceCallback() {
                     override fun onAudioDevicesAdded(addedDevices: Array<out AudioDeviceInfo>?) {
-                        refreshAudioRouteVolumeLabel()
-                        refreshExternalAudioOutputAndSyncCinencciSound()
-                        updateSignalPath()
-                        val rate = lastTelemetry?.actualSampleRate?.takeIf { it > 0 } ?: 48000
-                        val buf = lastTelemetry?.bufferSizeInFrames?.takeIf { it > 0 } ?: _settings.value.latencyProfile.frames
-                        triggerAdaptiveFirEvaluation(rate, buf, resolveActiveRouteLabel(), force = true)
-                        schedulePrewarmOutputStream(delayMs = 80L)
+                        val addedBt = addedDevices?.firstOrNull { dev ->
+                            dev.type == AudioDeviceInfo.TYPE_BLUETOOTH_A2DP ||
+                                dev.type == AudioDeviceInfo.TYPE_BLE_HEADSET ||
+                                dev.type == AudioDeviceInfo.TYPE_BLE_SPEAKER ||
+                                dev.type == AudioDeviceInfo.TYPE_HEARING_AID
+                        }
+                        if (addedBt != null) {
+                            bluetoothManager.onActiveAudioRouteChanged()
+                            if (!_isPlaying.value && bluetoothManager.lastInterruptionNote.value != null) {
+                                bluetoothManager.recordRouteRestored(addedBt.productName?.toString())
+                            }
+                        }
+                        val nowMs = SystemClock.elapsedRealtime()
+                        if (lastRouteRefreshMs == 0L || nowMs - lastRouteRefreshMs >= ROUTE_REFRESH_DEBOUNCE_MS) {
+                            lastRouteRefreshMs = nowMs
+                            refreshAudioRouteVolumeLabel()
+                            refreshExternalAudioOutputAndSyncCinencciSound()
+                            updateSignalPath()
+                            val rate = lastTelemetry?.actualSampleRate?.takeIf { it > 0 } ?: 48000
+                            val buf = lastTelemetry?.bufferSizeInFrames?.takeIf { it > 0 } ?: _settings.value.latencyProfile.frames
+                            triggerAdaptiveFirEvaluation(rate, buf, resolveActiveRouteLabel(), force = true)
+                            schedulePrewarmOutputStream(delayMs = 120L)
+                        }
                     }
 
                     override fun onAudioDevicesRemoved(removedDevices: Array<out AudioDeviceInfo>?) {
-                        val removedNonUsbExternal = removedDevices?.any { dev ->
+                        val removedBt = removedDevices?.any { dev ->
+                            dev.type == AudioDeviceInfo.TYPE_BLUETOOTH_A2DP ||
+                                dev.type == AudioDeviceInfo.TYPE_BLE_HEADSET ||
+                                dev.type == AudioDeviceInfo.TYPE_BLE_SPEAKER ||
+                                dev.type == AudioDeviceInfo.TYPE_HEARING_AID
+                        } == true
+                        val removedWired = removedDevices?.any { dev ->
                             dev.type == AudioDeviceInfo.TYPE_WIRED_HEADPHONES ||
                                 dev.type == AudioDeviceInfo.TYPE_WIRED_HEADSET ||
                                 dev.type == AudioDeviceInfo.TYPE_LINE_ANALOG ||
-                                dev.type == AudioDeviceInfo.TYPE_AUX_LINE ||
-                                dev.type == AudioDeviceInfo.TYPE_BLUETOOTH_A2DP
+                                dev.type == AudioDeviceInfo.TYPE_AUX_LINE
                         } == true
                         val removedUsb = removedDevices?.any { dev ->
                             dev.type == AudioDeviceInfo.TYPE_USB_DEVICE ||
@@ -698,21 +723,39 @@ class AudioEngine(private val context: Context) {
                         } == true
                         val isGenericMode = _settings.value.outputEngine == OutputEngineType.USB_GENERIC_LIBUSB
                         val usbStillAttachedOnBus = isGenericMode && usbGenericDriverManager.findAudioUsbDevice() != null
-                        val removedExternal = removedNonUsbExternal || (removedUsb && !usbStillAttachedOnBus)
-                        if (removedExternal && _isPlaying.value) {
+                        val shouldPauseForBt = removedBt && bluetoothManager.isAutoPauseOnInterruptionEnabled.value
+                        val removedExternal = removedWired || removedBt || (removedUsb && !usbStillAttachedOnBus)
+                        val shouldPause = removedWired || (removedUsb && !usbStillAttachedOnBus) || shouldPauseForBt
+                        if (removedBt) {
+                            if (shouldPauseForBt && _isPlaying.value) {
+                                bluetoothManager.recordRouteInterruption(
+                                    "Playback paused after Bluetooth audio disconnected. Queue preserved; never auto-switches to speaker."
+                                )
+                            } else if (removedBt && _isPlaying.value) {
+                                bluetoothManager.recordRouteInterruption(
+                                    "Bluetooth audio disconnected while Auto-Pause is turned off."
+                                )
+                            }
+                            bluetoothManager.onActiveAudioRouteChanged()
+                        }
+                        if (shouldPause && _isPlaying.value) {
                             pause()
                         }
-                        refreshAudioRouteVolumeLabel()
-                        refreshExternalAudioOutputAndSyncCinencciSound()
-                        updateSignalPath()
-                        val rate = lastTelemetry?.actualSampleRate?.takeIf { it > 0 } ?: 48000
-                        val buf = lastTelemetry?.bufferSizeInFrames?.takeIf { it > 0 } ?: _settings.value.latencyProfile.frames
-                        triggerAdaptiveFirEvaluation(rate, buf, resolveActiveRouteLabel(), force = true)
-                        if (removedExternal && !_isPlaying.value) {
-                            mediaDecoder.releaseWarmStream()
-                            lastTelemetry = null
+                        val nowMs = SystemClock.elapsedRealtime()
+                        if (removedExternal || lastRouteRefreshMs == 0L || nowMs - lastRouteRefreshMs >= ROUTE_REFRESH_DEBOUNCE_MS) {
+                            lastRouteRefreshMs = nowMs
+                            refreshAudioRouteVolumeLabel()
+                            refreshExternalAudioOutputAndSyncCinencciSound()
+                            updateSignalPath()
+                            val rate = lastTelemetry?.actualSampleRate?.takeIf { it > 0 } ?: 48000
+                            val buf = lastTelemetry?.bufferSizeInFrames?.takeIf { it > 0 } ?: _settings.value.latencyProfile.frames
+                            triggerAdaptiveFirEvaluation(rate, buf, resolveActiveRouteLabel(), force = true)
+                            if (removedExternal && !_isPlaying.value) {
+                                mediaDecoder.releaseWarmStream()
+                                lastTelemetry = null
+                            }
+                            schedulePrewarmOutputStream(delayMs = 120L)
                         }
-                        schedulePrewarmOutputStream(delayMs = 100L)
                     }
                 }
                 audioDeviceCallback = callback
@@ -1264,8 +1307,21 @@ class AudioEngine(private val context: Context) {
     }
 
     fun shouldIgnoreBecomingNoisyBroadcast(): Boolean {
-        return _settings.value.outputEngine == OutputEngineType.USB_GENERIC_LIBUSB &&
+        if (_settings.value.outputEngine == OutputEngineType.USB_GENERIC_LIBUSB &&
             usbGenericDriverManager.findAudioUsbDevice() != null
+        ) {
+            return true
+        }
+        val wasBluetoothRoute = _signalPath.value.isBluetoothActive ||
+            _settings.value.outputEngine == OutputEngineType.BLUETOOTH_A2DP
+        return wasBluetoothRoute && !bluetoothManager.isAutoPauseOnInterruptionEnabled.value
+    }
+
+    fun recordBecomingNoisyInterruption() {
+        bluetoothManager.recordRouteInterruption(
+            "Playback paused on audio-route interruption (ACTION_AUDIO_BECOMING_NOISY). Queue preserved."
+        )
+        bluetoothManager.onActiveAudioRouteChanged()
     }
 
     fun toggleAdaptiveDmaBuffer(enabled: Boolean) {
@@ -1274,6 +1330,10 @@ class AudioEngine(private val context: Context) {
 
     fun setThemeMode(mode: AppThemeMode) {
         updateSettings(_settings.value.copy(themeMode = mode))
+    }
+
+    fun toggleSimpleMode(enabled: Boolean) {
+        updateSettings(_settings.value.copy(isSimpleModeEnabled = enabled))
     }
 
     fun setLyricsAutoMmapSync(enabled: Boolean) {
@@ -1291,19 +1351,82 @@ class AudioEngine(private val context: Context) {
         updateSignalPath()
     }
 
-    fun adjustLyricsManualOffsetMs(deltaMs: Long) {
-        val clamped = (_settings.value.lyricsManualOffsetMs + deltaMs).coerceIn(-10_000L, 10_000L)
-        updateSettings(_settings.value.copy(lyricsManualOffsetMs = clamped))
+    fun adjustLyricsManualOffsetMs(deltaMs: Long, trackId: Long? = null) {
+        val s = _settings.value
+        if (trackId != null && s.lyricsTrackOffsetsMs.containsKey(trackId)) {
+            val clamped = ((s.lyricsTrackOffsetsMs[trackId] ?: 0L) + deltaMs).coerceIn(-10_000L, 10_000L)
+            val updatedMap = s.lyricsTrackOffsetsMs.toMutableMap().apply { put(trackId, clamped) }
+            updateSettings(s.copy(lyricsTrackOffsetsMs = updatedMap))
+        } else {
+            val clamped = (s.lyricsManualOffsetMs + deltaMs).coerceIn(-10_000L, 10_000L)
+            updateSettings(s.copy(lyricsManualOffsetMs = clamped))
+        }
     }
 
-    fun resetLyricsManualOffset() {
-        updateSettings(_settings.value.copy(lyricsManualOffsetMs = 0L))
+    fun setLyricsManualOffsetMs(offsetMs: Long, trackId: Long? = null) {
+        val s = _settings.value
+        val clamped = offsetMs.coerceIn(-10_000L, 10_000L)
+        if (trackId != null && s.lyricsTrackOffsetsMs.containsKey(trackId)) {
+            val updatedMap = s.lyricsTrackOffsetsMs.toMutableMap().apply { put(trackId, clamped) }
+            updateSettings(s.copy(lyricsTrackOffsetsMs = updatedMap))
+        } else {
+            updateSettings(s.copy(lyricsManualOffsetMs = clamped))
+        }
+    }
+
+    fun resetLyricsManualOffset(trackId: Long? = null) {
+        val s = _settings.value
+        if (trackId != null && s.lyricsTrackOffsetsMs.containsKey(trackId)) {
+            val updatedMap = s.lyricsTrackOffsetsMs.toMutableMap().apply { put(trackId, 0L) }
+            updateSettings(s.copy(lyricsTrackOffsetsMs = updatedMap))
+        } else {
+            updateSettings(s.copy(lyricsManualOffsetMs = 0L))
+        }
+    }
+
+    fun toggleLyricsTrackOffsetScope(trackId: Long, useTrackScope: Boolean) {
+        val s = _settings.value
+        val updatedMap = s.lyricsTrackOffsetsMs.toMutableMap()
+        if (useTrackScope) {
+            if (!updatedMap.containsKey(trackId)) {
+                updatedMap[trackId] = s.lyricsManualOffsetMs
+            }
+        } else {
+            updatedMap.remove(trackId)
+        }
+        val capped = if (updatedMap.size > 200) {
+            updatedMap.entries.toList().takeLast(200).associate { it.key to it.value }
+        } else updatedMap
+        updateSettings(s.copy(lyricsTrackOffsetsMs = capped))
     }
 
     fun adjustLyricsFontSizeSp(deltaSp: Float) {
         val current = _settings.value.lyricsFontSizeSp
         val next = (round((current + deltaSp).coerceIn(12f, 28f) * 10f) / 10f)
         updateSettings(_settings.value.copy(lyricsFontSizeSp = next))
+    }
+
+    fun setLyricsFontSizeSp(sizeSp: Float) {
+        val next = (round(sizeSp.coerceIn(12f, 28f) * 10f) / 10f)
+        updateSettings(_settings.value.copy(lyricsFontSizeSp = next))
+    }
+
+    fun setLyricsFontWeight(weight: Int) {
+        val normalized = when {
+            weight <= 425 -> 400
+            weight >= 650 -> 700
+            else -> 500
+        }
+        updateSettings(_settings.value.copy(lyricsFontWeight = normalized))
+    }
+
+    fun setLyricsTextAlign(align: String) {
+        val normalized = align.uppercase().takeIf { it == "LEFT" || it == "CENTER" || it == "RIGHT" } ?: "CENTER"
+        updateSettings(_settings.value.copy(lyricsTextAlign = normalized))
+    }
+
+    fun setLyricsLineSpacing(spacing: Float) {
+        updateSettings(_settings.value.copy(lyricsLineSpacing = spacing.coerceIn(1.2f, 1.9f)))
     }
 
     fun resetLyricsFontSizeSp() {
@@ -1333,6 +1456,64 @@ class AudioEngine(private val context: Context) {
 
     fun toggleSpectrumColor(enabled: Boolean) {
         updateSettings(_settings.value.copy(isSpectrumColorEnabled = enabled))
+    }
+
+    fun setSpectrumPresentationMode(mode: SpectrumPresentationMode) {
+        updateSettings(_settings.value.copy(spectrumPresentationMode = mode))
+    }
+
+    fun toggleNowPlayingArtworkDim(enabled: Boolean) {
+        val current = _settings.value
+        val nextMode = when {
+            enabled -> ArtworkVisibilityMode.DIMMED
+            current.artworkVisibilityMode == ArtworkVisibilityMode.HIDDEN -> ArtworkVisibilityMode.HIDDEN
+            else -> ArtworkVisibilityMode.NORMAL
+        }
+        updateSettings(
+            current.copy(
+                isNowPlayingArtworkDimEnabled = enabled,
+                artworkVisibilityMode = nextMode
+            )
+        )
+    }
+
+    fun setArtworkVisibilityMode(mode: ArtworkVisibilityMode) {
+        updateSettings(
+            _settings.value.copy(
+                artworkVisibilityMode = mode,
+                isNowPlayingArtworkDimEnabled = mode == ArtworkVisibilityMode.DIMMED
+            )
+        )
+    }
+
+    fun setArtworkDarknessLevel(level: Float) {
+        val clamped = level.coerceIn(0f, 1f)
+        val current = _settings.value
+        updateSettings(
+            current.copy(
+                artworkDarknessLevel = clamped,
+                artworkVisibilityMode = if (current.artworkVisibilityMode == ArtworkVisibilityMode.NORMAL && clamped > 0.01f) {
+                    ArtworkVisibilityMode.DIMMED
+                } else {
+                    current.artworkVisibilityMode
+                },
+                isNowPlayingArtworkDimEnabled = if (current.artworkVisibilityMode == ArtworkVisibilityMode.NORMAL && clamped > 0.01f) {
+                    true
+                } else {
+                    current.isNowPlayingArtworkDimEnabled
+                }
+            )
+        )
+    }
+
+    fun toggleShowNowPlayingArtwork(show: Boolean) {
+        val current = _settings.value
+        val nextMode = if (show) {
+            if (current.isNowPlayingArtworkDimEnabled) ArtworkVisibilityMode.DIMMED else ArtworkVisibilityMode.NORMAL
+        } else {
+            ArtworkVisibilityMode.HIDDEN
+        }
+        updateSettings(current.copy(artworkVisibilityMode = nextMode))
     }
 
     fun toggleCinencciSound(enabled: Boolean) {
@@ -2727,6 +2908,54 @@ class AudioEngine(private val context: Context) {
         }
     }
 
+    fun removeQueueIndices(indices: Set<Int>) {
+        if (indices.isEmpty()) return
+        val currentQueue = _playbackQueue.value
+        val validIndices = indices.filter { it in currentQueue.indices }.toSet()
+        if (validIndices.isEmpty()) return
+        val removedCurrent = validIndices.contains(0)
+        val removedIds = validIndices.map { currentQueue[it].id }.toSet()
+        val updated = currentQueue.filterIndexed { idx, _ -> idx !in validIndices }
+        clearPlayedStateForTrackIds(removedIds.toList())
+        _playbackQueue.value = updated
+        originalQueue = originalQueue.filter { it.id !in removedIds }
+        remainingTracksInPass = recomputeRemainingUnplayedCount(updated)
+        if (updated.isEmpty()) {
+            currentIndex = -1
+            _currentTrack.value = null
+            _lifecycleState.value = PlaybackLifecycleState.STOPPED
+            _isPlaying.value = false
+            mediaDecoder.clearPreloadedTrack()
+            _isGaplessPreloaded.value = false
+            mediaDecoder.stop()
+            updateSignalPath()
+            syncPlaybackUiTargets()
+        } else {
+            currentIndex = 0
+            if (removedCurrent) {
+                loadAndPlayCurrent()
+            } else {
+                preloadNextTrackForGapless()
+            }
+        }
+    }
+
+    fun moveQueueIndicesNext(indices: Set<Int>) {
+        val currentQueue = _playbackQueue.value
+        if (currentQueue.size <= 1 || indices.isEmpty()) return
+        val selectedUpcoming = indices.filter { it in 1..currentQueue.lastIndex }.sorted()
+        if (selectedUpcoming.isEmpty()) return
+        val selectedSet = selectedUpcoming.toSet()
+        val currentHead = currentQueue.first()
+        val promoted = selectedUpcoming.map { currentQueue[it] }
+        val rest = currentQueue.filterIndexed { idx, _ -> idx > 0 && idx !in selectedSet }
+        val updated = listOf(currentHead) + promoted + rest
+        _playbackQueue.value = updated
+        currentIndex = 0
+        preloadNextTrackForGapless()
+        syncPlaybackUiTargets()
+    }
+
     fun clearQueue() {
         val current = _currentTrack.value
         val newList = if (current != null) listOf(current) else emptyList()
@@ -2799,7 +3028,7 @@ class AudioEngine(private val context: Context) {
         }
         _isShuffle.value = true
 
-        val current = _currentTrack.value
+        val current = _currentTrack.value ?: queue.getOrNull(currentIndex)
         if (queue.size > 1) {
             val list = queue.toMutableList()
             val prevRest = if (current != null) {
@@ -3726,7 +3955,7 @@ class AudioEngine(private val context: Context) {
             }
         }
 
-        if (!canStartNow) {
+        if (!canStartNow || track.filePath.startsWith("demo://") || track.uri.startsWith("demo://")) {
             spectralObservatory.markPlaybackActive(false)
             mediaDecoder.stop()
             return
@@ -4084,8 +4313,9 @@ class AudioEngine(private val context: Context) {
         mediaDecoder.clearPreloadedTrack()
         mediaDecoder.releaseWarmStream()
         mediaDecoder.stop()
-        radioPlaybackManager.stopRadioPlayback(exitRadioMode = true)
+        radioPlaybackManager.release()
         usbGenericDriverManager.release()
+        bluetoothManager.release()
         dspProcessor.resetAnalysis()
         dspProcessor.release()
         spectralObservatory.markPlaybackActive(false)
@@ -4094,5 +4324,9 @@ class AudioEngine(private val context: Context) {
         if (com.example.audio.service.AudioEngineHolder.instance === this) {
             com.example.audio.service.AudioEngineHolder.instance = null
         }
+    }
+
+    companion object {
+        private const val ROUTE_REFRESH_DEBOUNCE_MS = 250L
     }
 }

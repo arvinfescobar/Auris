@@ -177,7 +177,7 @@ class CinencciPhaseTwoImprovementsTest {
         composeTestRule.onNodeWithText("FDK-AAC").assertDoesNotExist()
         composeTestRule.onNodeWithText("Integrated • v28.2.13676358", useUnmergedTree = true).performScrollTo().assertIsDisplayed()
         composeTestRule.onNodeWithText("https://developer.android.com/ndk", useUnmergedTree = true).performScrollTo().assertIsDisplayed()
-        composeTestRule.onNodeWithContentDescription("Close").performClick()
+        composeTestRule.onNodeWithText("Close").performClick()
         composeTestRule.waitForIdle()
 
         composeTestRule.onNodeWithTag("info_glossary_row").performClick()

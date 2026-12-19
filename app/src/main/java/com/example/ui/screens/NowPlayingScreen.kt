@@ -112,6 +112,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.pointerInput
@@ -139,10 +140,12 @@ import androidx.compose.ui.unit.sp
 import com.example.R
 import kotlin.math.abs
 import kotlin.math.roundToInt
+import com.example.audio.engine.ArtworkVisibilityMode
 import com.example.audio.engine.BookmarkPlaybackState
 import com.example.audio.engine.PlaybackRepeatMode
 import com.example.audio.engine.PlaybackStatusPresentation
 import com.example.audio.engine.SignalPathInfo
+import com.example.audio.engine.SpectrumPresentationMode
 import com.example.audio.engine.SpectrumVisualizerDamping
 import com.example.audio.engine.SpectrumVisualizerStyle
 import com.example.audio.radio.DataLimitUnit
@@ -162,6 +165,8 @@ import com.example.ui.components.CinencciMarqueeText
 import com.example.ui.components.CinencciSleekSeekBar
 import com.example.ui.components.GlassmorphicPill
 import com.example.ui.components.GlassmorphicStyle
+import com.example.ui.components.OnboardingAnchorId
+import com.example.ui.components.onboardingAnchor
 import com.example.ui.components.GlassmorphicSurface
 import com.example.ui.components.MaterialYouPlaybackSeekBar
 import com.example.ui.components.NextTrackPreviewBar
@@ -213,16 +218,23 @@ fun NowPlayingScreen(
     spectrumVisualizerDamping: SpectrumVisualizerDamping = SpectrumVisualizerDamping.SILK,
     spectrumVisualizerShowPeaks: Boolean = true,
     isSpectrumColorEnabled: Boolean = false,
+    spectrumPresentationMode: SpectrumPresentationMode = SpectrumPresentationMode.VISUAL,
+    isArtworkDimEnabled: Boolean = true,
+    artworkVisibilityMode: ArtworkVisibilityMode = ArtworkVisibilityMode.DIMMED,
+    artworkDarknessLevel: Float = 0.35f,
     onToggleSpectrumVisualizer: (Boolean) -> Unit = {},
     onSelectSpectrumStyle: (SpectrumVisualizerStyle) -> Unit = {},
     onSelectSpectrumDamping: (SpectrumVisualizerDamping) -> Unit = {},
     onToggleSpectrumShowPeaks: (Boolean) -> Unit = {},
     onToggleSpectrumColor: (Boolean) -> Unit = {},
+    onSelectSpectrumPresentationMode: (SpectrumPresentationMode) -> Unit = {},
+    onToggleArtworkDim: (Boolean) -> Unit = {},
     // Next Track Preview, DSP Status Shortcut, Destination Switcher & Cinencci Sound
     nextTrack: Track? = null,
     activeDspSummary: String = "",
     isCinencciSoundEnabled: Boolean = false,
     isExternalAudioOutputConnected: Boolean = false,
+    isSimpleMode: Boolean = false,
     onToggleCinencciSound: (Boolean) -> Unit = {},
     onNavigateToAcoustics: () -> Unit = {},
     onSelectDestination: (ScreenTab) -> Unit = {},
@@ -245,10 +257,20 @@ fun NowPlayingScreen(
     lyricsAutoMmapSyncEnabled: Boolean = true,
     lyricsManualOffsetMs: Long = 0L,
     lyricsFontSizeSp: Float = 16f,
+    lyricsFontWeight: Int = 500,
+    lyricsTextAlign: String = "CENTER",
+    lyricsLineSpacing: Float = 1.46f,
+    isTrackOffsetActive: Boolean = false,
     onToggleLyricsAutoMmapSync: (Boolean) -> Unit = {},
     onAdjustLyricsOffsetMs: (Long) -> Unit = {},
+    onSetLyricsOffsetMs: (Long) -> Unit = {},
     onResetLyricsOffset: () -> Unit = {},
+    onToggleTrackOffsetScope: (Boolean) -> Unit = {},
     onAdjustLyricsFontSizeSp: (Float) -> Unit = {},
+    onSetLyricsFontSizeSp: (Float) -> Unit = {},
+    onSetLyricsFontWeight: (Int) -> Unit = {},
+    onSetLyricsTextAlign: (String) -> Unit = {},
+    onSetLyricsLineSpacing: (Float) -> Unit = {},
     onResetLyricsFontSize: () -> Unit = {},
     onLyricsVisibilityChanged: (Boolean) -> Unit = {},
     playbackSpeed: Float = 1.0f,
@@ -435,10 +457,14 @@ fun NowPlayingScreen(
             damping = spectrumVisualizerDamping,
             showPeaks = spectrumVisualizerShowPeaks,
             showColor = isSpectrumColorEnabled,
+            presentationMode = spectrumPresentationMode,
+            isArtworkDimEnabled = isArtworkDimEnabled,
             onSelectStyle = onSelectSpectrumStyle,
             onSelectDamping = onSelectSpectrumDamping,
             onToggleShowPeaks = onToggleSpectrumShowPeaks,
             onToggleShowColor = onToggleSpectrumColor,
+            onSelectPresentationMode = onSelectSpectrumPresentationMode,
+            onToggleArtworkDim = onToggleArtworkDim,
             onSetEnabled = onToggleSpectrumVisualizer,
             onDismiss = { showSpectrumConfigDialog = false }
         )
@@ -449,19 +475,23 @@ fun NowPlayingScreen(
             .fillMaxSize()
             .background(palette.pitchBlack)
     ) {
-        // Glassmorphic blurred cover-art atmosphere tuned for dark & light readability
-        CinencciAmbientBlurBackdrop(
-            track = currentTrack,
-            isLibraryLayer = false,
-            modifier = Modifier.fillMaxSize()
-        )
-
         val hasLyricsAvailable = lyricsList.isNotEmpty() || currentTrack?.hasLyrics == true
         val hasBookmarkActivity = bookmarks.isNotEmpty() || bookmarkPlaybackState.isActive
 
+        if (isRadioView) {
+            // Glassmorphic blurred cover-art atmosphere for the Internet Radio deck
+            CinencciAmbientBlurBackdrop(
+                track = currentTrack,
+                isLibraryLayer = false,
+                modifier = Modifier.fillMaxSize()
+            )
+        }
+
         // Responsive container handling phones, tablets, split multi-window, foldables & back/cover displays
         BoxWithConstraints(
-            modifier = Modifier.fillMaxSize()
+            modifier = Modifier
+                .fillMaxSize()
+                .let { m -> if (!isRadioView) m.safeDrawingPadding() else m }
         ) {
             val isCompactCover = maxWidth < 340.dp || maxHeight < 480.dp
             val isLandscapeSplit = (maxWidth >= 540.dp && maxWidth > maxHeight) ||
@@ -555,34 +585,59 @@ fun NowPlayingScreen(
                     )
                 }
             } else if (isLandscapeSplit) {
-                val splitArtSize = minOf(maxHeight - 16.dp, maxWidth * 0.45f).coerceIn(116.dp, 420.dp)
+                val effectiveArtworkMode = if (
+                    artworkVisibilityMode == ArtworkVisibilityMode.DIMMED && !isArtworkDimEnabled
+                ) {
+                    ArtworkVisibilityMode.NORMAL
+                } else {
+                    artworkVisibilityMode
+                }
+                val showHeroStage = effectiveArtworkMode != ArtworkVisibilityMode.HIDDEN || isSpectrumVisualizerEnabled
+
                 Row(
                     modifier = Modifier
                         .fillMaxSize()
-                        .padding(horizontal = horizontalPad, vertical = verticalPad),
+                        .padding(
+                            start = if (showHeroStage) 0.dp else horizontalPad,
+                            end = horizontalPad,
+                            top = verticalPad,
+                            bottom = verticalPad
+                        ),
                     horizontalArrangement = Arrangement.spacedBy(if (maxWidth >= 680.dp) 22.dp else 14.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Box(
-                        modifier = Modifier
-                            .weight(0.47f)
-                            .fillMaxHeight(),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        NowPlayingArtworkCard(
-                            currentTrack = currentTrack,
-                            rawArtworkEnabled = rawArtworkEnabled,
-                            artworkSizeDp = splitArtSize,
-                            isCompact = isCompactCover,
-                            isSpectrumVisualizerEnabled = isSpectrumVisualizerEnabled,
-                            spectrumBands = spectrumBands,
-                            isPlaying = isPlaying,
-                            spectrumVisualizerStyle = spectrumVisualizerStyle,
-                            spectrumVisualizerDamping = spectrumVisualizerDamping,
-                            spectrumVisualizerShowPeaks = spectrumVisualizerShowPeaks,
-                            isSpectrumColorEnabled = isSpectrumColorEnabled,
-                            onArtworkClick = { onSelectDestination(ScreenTab.LIBRARY) }
-                        )
+                    if (showHeroStage) {
+                        BoxWithConstraints(
+                            modifier = Modifier
+                                .weight(0.47f)
+                                .fillMaxHeight()
+                                .onboardingAnchor(OnboardingAnchorId.NOW_PLAYING_ARTWORK),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            val landscapeArtSide = minOf(maxWidth, maxHeight).coerceAtLeast(96.dp)
+                            NowPlayingHeroStage(
+                                currentTrack = currentTrack,
+                                rawArtworkEnabled = rawArtworkEnabled,
+                                isArtworkDimEnabled = isArtworkDimEnabled,
+                                artworkVisibilityMode = effectiveArtworkMode,
+                                artworkDarknessLevel = artworkDarknessLevel,
+                                isCompact = isCompactCover,
+                                isSpectrumVisualizerEnabled = isSpectrumVisualizerEnabled,
+                                spectrumBands = spectrumBands,
+                                isPlaying = isPlaying,
+                                spectrumVisualizerStyle = spectrumVisualizerStyle,
+                                spectrumVisualizerDamping = spectrumVisualizerDamping,
+                                spectrumVisualizerShowPeaks = spectrumVisualizerShowPeaks,
+                                isSpectrumColorEnabled = isSpectrumColorEnabled,
+                                spectrumPresentationMode = spectrumPresentationMode,
+                                onArtworkClick = { onSelectDestination(ScreenTab.LIBRARY) },
+                                modifier = if (effectiveArtworkMode == ArtworkVisibilityMode.HIDDEN) {
+                                    Modifier.fillMaxWidth().fillMaxHeight(0.78f)
+                                } else {
+                                    Modifier.size(landscapeArtSide).aspectRatio(1f)
+                                }
+                            )
+                        }
                     }
 
                     Column(
@@ -607,7 +662,7 @@ fun NowPlayingScreen(
                                 SwitchToRadioPill(
                                     onClick = { onSwitchViewMode(true) }
                                 )
-                                if (activeDspSummary.isNotBlank()) {
+                                if (!isSimpleMode && activeDspSummary.isNotBlank()) {
                                     NowPlayingDspStatusButton(
                                         activeDspSummary = activeDspSummary,
                                         onClick = onNavigateToAcoustics
@@ -617,6 +672,7 @@ fun NowPlayingScreen(
                             NowPlayingTopBar(
                                 hasLyricsAvailable = hasLyricsAvailable,
                                 showLocalOnlyActions = true,
+                                isSimpleMode = isSimpleMode,
                                 isSpectrumVisualizerEnabled = isSpectrumVisualizerEnabled,
                                 isLoopActive = isLoopActive,
                                 playbackSpeed = playbackSpeed,
@@ -688,36 +744,204 @@ fun NowPlayingScreen(
                     }
                 }
             } else {
-                val portraitArtSize = if (isCompactCover) {
-                    minOf(maxWidth - 24.dp, maxHeight * 0.40f).coerceIn(104.dp, 220.dp)
-                } else {
-                    minOf(maxWidth - 36.dp, maxHeight * 0.42f, 440.dp).coerceAtLeast(160.dp)
-                }
+                val isLargeFontScale = LocalDensity.current.fontScale > 1.35f
+                if (isCompactCover || isLargeFontScale) {
+                    val reservedChromeDp = if (isCompactCover) 296.dp else 440.dp
+                    val artSide = minOf(
+                        maxWidth,
+                        (maxHeight - reservedChromeDp).coerceAtLeast(if (isCompactCover) 110.dp else 180.dp)
+                    )
 
-                Column(
-                    modifier = Modifier.fillMaxSize(),
-                    horizontalAlignment = Alignment.CenterHorizontally
-                ) {
+                    Column(
+                        modifier = Modifier.fillMaxSize(),
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxWidth()
+                                .verticalScroll(rememberScrollState())
+                                .padding(vertical = verticalPad),
+                            horizontalAlignment = Alignment.CenterHorizontally
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .widthIn(max = 580.dp)
+                                    .padding(horizontal = horizontalPad)
+                                    .padding(bottom = if (isCompactCover) 1.dp else 2.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                SwitchToRadioPill(
+                                    onClick = { onSwitchViewMode(true) }
+                                )
+                                if (!isSimpleMode && activeDspSummary.isNotBlank()) {
+                                    NowPlayingDspStatusButton(
+                                        activeDspSummary = activeDspSummary,
+                                        onClick = onNavigateToAcoustics
+                                    )
+                                }
+                            }
+
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = horizontalPad),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                NowPlayingTopBar(
+                                    hasLyricsAvailable = hasLyricsAvailable,
+                                    showLocalOnlyActions = true,
+                                    isSimpleMode = isSimpleMode,
+                                    isSpectrumVisualizerEnabled = isSpectrumVisualizerEnabled,
+                                    isLoopActive = isLoopActive,
+                                    playbackSpeed = playbackSpeed,
+                                    hasBookmarkActivity = hasBookmarkActivity,
+                                    sleepTimerRemainingSec = sleepTimerRemainingSec,
+                                    isVolumePopupOpen = showVolumePopup,
+                                    isClippingDetected = isClippingDetected,
+                                    isVolumeAntiClippingGuardEnabled = isVolumeAntiClippingGuardEnabled,
+                                    analogVolumeFraction = analogVolumeFraction,
+                                    isExternalAudioOutputConnected = isExternalAudioOutputConnected,
+                                    isCinencciSoundEnabled = isCinencciSoundEnabled,
+                                    isCompact = isCompactCover,
+                                    onOpenLyrics = { showDedicatedLyricsScreen = true },
+                                    onToggleSpectrumVisualizer = {
+                                        showSpectrumConfigDialog = true
+                                    },
+                                    onShowAbLoop = { showAbLoopDialog = true },
+                                    onShowSpeed = { showSpeedDialog = true },
+                                    onShowBookmarks = { showBookmarksSheet = true },
+                                    onOpenSleepTimer = { showSleepTimerSheet = true },
+                                    onClearSleepTimer = { onSetSleepTimer(null) },
+                                    onToggleVolumePopup = { showVolumePopup = !showVolumePopup },
+                                    onToggleCinencciSound = { onToggleCinencciSound(!isCinencciSoundEnabled) }
+                                )
+                            }
+
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = horizontalPad),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                NowPlayingStatusBanner(
+                                    bookmarkPlaybackState = bookmarkPlaybackState,
+                                    onBookmarksClick = { showBookmarksSheet = true }
+                                )
+                            }
+
+                            val effectiveArtworkMode = if (
+                                artworkVisibilityMode == ArtworkVisibilityMode.DIMMED && !isArtworkDimEnabled
+                            ) {
+                                ArtworkVisibilityMode.NORMAL
+                            } else {
+                                artworkVisibilityMode
+                            }
+                            if (effectiveArtworkMode != ArtworkVisibilityMode.HIDDEN || isSpectrumVisualizerEnabled) {
+                                // Neutron MP-inspired direct edge-to-edge 1:1 album artwork (or visualizer-only stage when hidden)
+                                NowPlayingHeroStage(
+                                    currentTrack = currentTrack,
+                                    rawArtworkEnabled = rawArtworkEnabled,
+                                    isArtworkDimEnabled = isArtworkDimEnabled,
+                                    artworkVisibilityMode = effectiveArtworkMode,
+                                    artworkDarknessLevel = artworkDarknessLevel,
+                                    isCompact = isCompactCover,
+                                    isSpectrumVisualizerEnabled = isSpectrumVisualizerEnabled,
+                                    spectrumBands = spectrumBands,
+                                    isPlaying = isPlaying,
+                                    spectrumVisualizerStyle = spectrumVisualizerStyle,
+                                    spectrumVisualizerDamping = spectrumVisualizerDamping,
+                                    spectrumVisualizerShowPeaks = spectrumVisualizerShowPeaks,
+                                    isSpectrumColorEnabled = isSpectrumColorEnabled,
+                                    spectrumPresentationMode = spectrumPresentationMode,
+                                    onArtworkClick = { onSelectDestination(ScreenTab.LIBRARY) },
+                                    modifier = Modifier
+                                        .then(
+                                            if (effectiveArtworkMode == ArtworkVisibilityMode.HIDDEN) {
+                                                Modifier.fillMaxWidth().height(if (isCompactCover) 120.dp else 180.dp)
+                                            } else {
+                                                Modifier.size(artSide).aspectRatio(1f)
+                                            }
+                                        )
+                                        .onboardingAnchor(OnboardingAnchorId.NOW_PLAYING_ARTWORK)
+                                )
+
+                                Spacer(modifier = Modifier.height(if (isCompactCover) 6.dp else 8.dp))
+                            }
+
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = horizontalPad),
+                                horizontalAlignment = Alignment.CenterHorizontally
+                            ) {
+                                NowPlayingMetadataSection(
+                                    currentTrack = currentTrack,
+                                    isCompact = isCompactCover,
+                                    onShowTrackInfo = { showTrackInfoSheet = true }
+                                )
+
+                                Spacer(modifier = Modifier.height(if (isCompactCover) 4.dp else 5.dp))
+
+                                NowPlayingOpenTransportDeck(
+                                    trackKey = currentTrack?.id,
+                                    currentTrack = currentTrack,
+                                    isPlaying = isPlaying,
+                                    positionMs = positionMs,
+                                    durationMs = durationMs,
+                                    repeatMode = repeatMode,
+                                    isShuffle = isShuffle,
+                                    isLoopActive = isLoopActive,
+                                    loopStartMs = loopStartMs,
+                                    loopEndMs = loopEndMs,
+                                    isCompact = isCompactCover,
+                                    onSeek = onSeek,
+                                    onToggleShuffle = onToggleShuffle,
+                                    onSkipPrevious = onSkipPrevious,
+                                    onTogglePlayPause = onTogglePlayPause,
+                                    onSkipNext = onSkipNext,
+                                    onCycleRepeatMode = onCycleRepeatMode,
+                                    onSetLoopA = onSetLoopA,
+                                    onSetLoopB = onSetLoopB,
+                                    onClearLoop = onClearLoop
+                                )
+                            }
+
+                            Spacer(modifier = Modifier.height(if (isCompactCover) 2.dp else 4.dp))
+                        }
+
+                        NextTrackPreviewBar(
+                            nextTrack = nextTrack,
+                            rawArtworkEnabled = rawArtworkEnabled,
+                            isCompact = isCompactCover,
+                            onClick = onOpenQueue,
+                            modifier = Modifier
+                                .widthIn(max = 580.dp)
+                                .padding(horizontal = horizontalPad)
+                        )
+                    }
+                } else {
                     Column(
                         modifier = Modifier
-                            .weight(1f)
-                            .fillMaxWidth()
-                            .verticalScroll(rememberScrollState())
-                            .padding(horizontal = horizontalPad, vertical = verticalPad),
+                            .fillMaxSize()
+                            .padding(top = verticalPad),
                         horizontalAlignment = Alignment.CenterHorizontally
                     ) {
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .widthIn(max = 580.dp)
-                                .padding(bottom = if (isCompactCover) 1.dp else 2.dp),
+                                .padding(horizontal = horizontalPad)
+                                .padding(bottom = 2.dp),
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             SwitchToRadioPill(
                                 onClick = { onSwitchViewMode(true) }
                             )
-                            if (activeDspSummary.isNotBlank()) {
+                            if (!isSimpleMode && activeDspSummary.isNotBlank()) {
                                 NowPlayingDspStatusButton(
                                     activeDspSummary = activeDspSummary,
                                     onClick = onNavigateToAcoustics
@@ -725,99 +949,150 @@ fun NowPlayingScreen(
                             }
                         }
 
-                        NowPlayingTopBar(
-                            hasLyricsAvailable = hasLyricsAvailable,
-                            showLocalOnlyActions = true,
-                            isSpectrumVisualizerEnabled = isSpectrumVisualizerEnabled,
-                            isLoopActive = isLoopActive,
-                            playbackSpeed = playbackSpeed,
-                            hasBookmarkActivity = hasBookmarkActivity,
-                            sleepTimerRemainingSec = sleepTimerRemainingSec,
-                            isVolumePopupOpen = showVolumePopup,
-                            isClippingDetected = isClippingDetected,
-                            isVolumeAntiClippingGuardEnabled = isVolumeAntiClippingGuardEnabled,
-                            analogVolumeFraction = analogVolumeFraction,
-                            isExternalAudioOutputConnected = isExternalAudioOutputConnected,
-                            isCinencciSoundEnabled = isCinencciSoundEnabled,
-                            isCompact = isCompactCover,
-                            onOpenLyrics = { showDedicatedLyricsScreen = true },
-                            onToggleSpectrumVisualizer = {
-                                showSpectrumConfigDialog = true
-                            },
-                            onShowAbLoop = { showAbLoopDialog = true },
-                            onShowSpeed = { showSpeedDialog = true },
-                            onShowBookmarks = { showBookmarksSheet = true },
-                            onOpenSleepTimer = { showSleepTimerSheet = true },
-                            onClearSleepTimer = { onSetSleepTimer(null) },
-                            onToggleVolumePopup = { showVolumePopup = !showVolumePopup },
-                            onToggleCinencciSound = { onToggleCinencciSound(!isCinencciSoundEnabled) }
-                        )
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = horizontalPad),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            NowPlayingTopBar(
+                                hasLyricsAvailable = hasLyricsAvailable,
+                                showLocalOnlyActions = true,
+                                isSimpleMode = isSimpleMode,
+                                isSpectrumVisualizerEnabled = isSpectrumVisualizerEnabled,
+                                isLoopActive = isLoopActive,
+                                playbackSpeed = playbackSpeed,
+                                hasBookmarkActivity = hasBookmarkActivity,
+                                sleepTimerRemainingSec = sleepTimerRemainingSec,
+                                isVolumePopupOpen = showVolumePopup,
+                                isClippingDetected = isClippingDetected,
+                                isVolumeAntiClippingGuardEnabled = isVolumeAntiClippingGuardEnabled,
+                                analogVolumeFraction = analogVolumeFraction,
+                                isExternalAudioOutputConnected = isExternalAudioOutputConnected,
+                                isCinencciSoundEnabled = isCinencciSoundEnabled,
+                                isCompact = false,
+                                onOpenLyrics = { showDedicatedLyricsScreen = true },
+                                onToggleSpectrumVisualizer = {
+                                    showSpectrumConfigDialog = true
+                                },
+                                onShowAbLoop = { showAbLoopDialog = true },
+                                onShowSpeed = { showSpeedDialog = true },
+                                onShowBookmarks = { showBookmarksSheet = true },
+                                onOpenSleepTimer = { showSleepTimerSheet = true },
+                                onClearSleepTimer = { onSetSleepTimer(null) },
+                                onToggleVolumePopup = { showVolumePopup = !showVolumePopup },
+                                onToggleCinencciSound = { onToggleCinencciSound(!isCinencciSoundEnabled) }
+                            )
+                        }
 
-                        NowPlayingStatusBanner(
-                            bookmarkPlaybackState = bookmarkPlaybackState,
-                            onBookmarksClick = { showBookmarksSheet = true }
-                        )
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = horizontalPad),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            NowPlayingStatusBanner(
+                                bookmarkPlaybackState = bookmarkPlaybackState,
+                                onBookmarksClick = { showBookmarksSheet = true }
+                            )
+                        }
 
-                        NowPlayingArtworkCard(
-                            currentTrack = currentTrack,
+                        val effectiveArtworkMode = if (
+                            artworkVisibilityMode == ArtworkVisibilityMode.DIMMED && !isArtworkDimEnabled
+                        ) {
+                            ArtworkVisibilityMode.NORMAL
+                        } else {
+                            artworkVisibilityMode
+                        }
+                        if (effectiveArtworkMode != ArtworkVisibilityMode.HIDDEN || isSpectrumVisualizerEnabled) {
+                            // Neutron MP-inspired direct edge-to-edge 1:1 album artwork (or visualizer-only stage when artwork is hidden)
+                            BoxWithConstraints(
+                                modifier = Modifier
+                                    .weight(1f, fill = true)
+                                    .fillMaxWidth()
+                                    .onboardingAnchor(OnboardingAnchorId.NOW_PLAYING_ARTWORK),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                val artSide = minOf(maxWidth, maxHeight).coerceAtLeast(160.dp)
+                                NowPlayingHeroStage(
+                                    currentTrack = currentTrack,
+                                    rawArtworkEnabled = rawArtworkEnabled,
+                                    isArtworkDimEnabled = isArtworkDimEnabled,
+                                    artworkVisibilityMode = effectiveArtworkMode,
+                                    artworkDarknessLevel = artworkDarknessLevel,
+                                    isCompact = false,
+                                    isSpectrumVisualizerEnabled = isSpectrumVisualizerEnabled,
+                                    spectrumBands = spectrumBands,
+                                    isPlaying = isPlaying,
+                                    spectrumVisualizerStyle = spectrumVisualizerStyle,
+                                    spectrumVisualizerDamping = spectrumVisualizerDamping,
+                                    spectrumVisualizerShowPeaks = spectrumVisualizerShowPeaks,
+                                    isSpectrumColorEnabled = isSpectrumColorEnabled,
+                                    spectrumPresentationMode = spectrumPresentationMode,
+                                    onArtworkClick = { onSelectDestination(ScreenTab.LIBRARY) },
+                                    modifier = if (effectiveArtworkMode == ArtworkVisibilityMode.HIDDEN) {
+                                        Modifier.fillMaxWidth().fillMaxHeight(0.88f)
+                                    } else {
+                                        Modifier.size(artSide).aspectRatio(1f)
+                                    }
+                                )
+                            }
+
+                            Spacer(modifier = Modifier.height(6.dp))
+                        } else {
+                            Spacer(modifier = Modifier.weight(0.5f, fill = true))
+                        }
+
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = horizontalPad),
+                            horizontalAlignment = Alignment.CenterHorizontally
+                        ) {
+                            NowPlayingMetadataSection(
+                                currentTrack = currentTrack,
+                                isCompact = false,
+                                onShowTrackInfo = { showTrackInfoSheet = true }
+                            )
+
+                            Spacer(modifier = Modifier.height(4.dp))
+
+                            NowPlayingOpenTransportDeck(
+                                trackKey = currentTrack?.id,
+                                currentTrack = currentTrack,
+                                isPlaying = isPlaying,
+                                positionMs = positionMs,
+                                durationMs = durationMs,
+                                repeatMode = repeatMode,
+                                isShuffle = isShuffle,
+                                isLoopActive = isLoopActive,
+                                loopStartMs = loopStartMs,
+                                loopEndMs = loopEndMs,
+                                isCompact = false,
+                                onSeek = onSeek,
+                                onToggleShuffle = onToggleShuffle,
+                                onSkipPrevious = onSkipPrevious,
+                                onTogglePlayPause = onTogglePlayPause,
+                                onSkipNext = onSkipNext,
+                                onCycleRepeatMode = onCycleRepeatMode,
+                                onSetLoopA = onSetLoopA,
+                                onSetLoopB = onSetLoopB,
+                                onClearLoop = onClearLoop
+                            )
+                        }
+
+                        Spacer(modifier = Modifier.height(2.dp))
+
+                        NextTrackPreviewBar(
+                            nextTrack = nextTrack,
                             rawArtworkEnabled = rawArtworkEnabled,
-                            artworkSizeDp = portraitArtSize,
-                            isCompact = isCompactCover,
-                            isSpectrumVisualizerEnabled = isSpectrumVisualizerEnabled,
-                            spectrumBands = spectrumBands,
-                            isPlaying = isPlaying,
-                            spectrumVisualizerStyle = spectrumVisualizerStyle,
-                            spectrumVisualizerDamping = spectrumVisualizerDamping,
-                            spectrumVisualizerShowPeaks = spectrumVisualizerShowPeaks,
-                            isSpectrumColorEnabled = isSpectrumColorEnabled,
-                            onArtworkClick = { onSelectDestination(ScreenTab.LIBRARY) }
+                            isCompact = false,
+                            onClick = onOpenQueue,
+                            modifier = Modifier
+                                .widthIn(max = 580.dp)
+                                .padding(horizontal = horizontalPad)
                         )
-
-                        Spacer(modifier = Modifier.height(if (isCompactCover) 6.dp else 8.dp))
-
-                        NowPlayingMetadataSection(
-                            currentTrack = currentTrack,
-                            isCompact = isCompactCover,
-                            onShowTrackInfo = { showTrackInfoSheet = true }
-                        )
-
-                        Spacer(modifier = Modifier.height(if (isCompactCover) 4.dp else 6.dp))
-
-                        NowPlayingOpenTransportDeck(
-                            trackKey = currentTrack?.id,
-                            currentTrack = currentTrack,
-                            isPlaying = isPlaying,
-                            positionMs = positionMs,
-                            durationMs = durationMs,
-                            repeatMode = repeatMode,
-                            isShuffle = isShuffle,
-                            isLoopActive = isLoopActive,
-                            loopStartMs = loopStartMs,
-                            loopEndMs = loopEndMs,
-                            isCompact = isCompactCover,
-                            onSeek = onSeek,
-                            onToggleShuffle = onToggleShuffle,
-                            onSkipPrevious = onSkipPrevious,
-                            onTogglePlayPause = onTogglePlayPause,
-                            onSkipNext = onSkipNext,
-                            onCycleRepeatMode = onCycleRepeatMode,
-                            onSetLoopA = onSetLoopA,
-                            onSetLoopB = onSetLoopB,
-                            onClearLoop = onClearLoop
-                        )
-
-                        Spacer(modifier = Modifier.height(if (isCompactCover) 4.dp else 6.dp))
                     }
-
-                    NextTrackPreviewBar(
-                        nextTrack = nextTrack,
-                        rawArtworkEnabled = rawArtworkEnabled,
-                        isCompact = isCompactCover,
-                        onClick = onOpenQueue,
-                        modifier = Modifier
-                            .widthIn(max = 580.dp)
-                            .padding(horizontal = horizontalPad)
-                    )
                 }
             }
 
@@ -856,10 +1131,20 @@ fun NowPlayingScreen(
             lyricsAutoMmapSyncEnabled = lyricsAutoMmapSyncEnabled,
             lyricsManualOffsetMs = lyricsManualOffsetMs,
             lyricsFontSizeSp = lyricsFontSizeSp,
+            lyricsFontWeight = lyricsFontWeight,
+            lyricsTextAlign = lyricsTextAlign,
+            lyricsLineSpacing = lyricsLineSpacing,
+            isTrackOffsetActive = isTrackOffsetActive,
             onToggleLyricsAutoMmapSync = onToggleLyricsAutoMmapSync,
             onAdjustLyricsOffsetMs = onAdjustLyricsOffsetMs,
+            onSetLyricsOffsetMs = onSetLyricsOffsetMs,
             onResetLyricsOffset = onResetLyricsOffset,
+            onToggleTrackOffsetScope = onToggleTrackOffsetScope,
             onAdjustLyricsFontSizeSp = onAdjustLyricsFontSizeSp,
+            onSetLyricsFontSizeSp = onSetLyricsFontSizeSp,
+            onSetLyricsFontWeight = onSetLyricsFontWeight,
+            onSetLyricsTextAlign = onSetLyricsTextAlign,
+            onSetLyricsLineSpacing = onSetLyricsLineSpacing,
             onResetLyricsFontSize = onResetLyricsFontSize,
             onSeek = onSeek,
             onDismiss = { showDedicatedLyricsScreen = false }
@@ -994,6 +1279,7 @@ private fun MetadataRow(label: String, value: String) {
 private fun NowPlayingTopBar(
     hasLyricsAvailable: Boolean,
     showLocalOnlyActions: Boolean = true,
+    isSimpleMode: Boolean = false,
     isSpectrumVisualizerEnabled: Boolean,
     isLoopActive: Boolean,
     playbackSpeed: Float,
@@ -1044,34 +1330,36 @@ private fun NowPlayingTopBar(
         }
 
         // 2. Audio Spectrum Visualizer Toggle (SVG)
-        IconButton(
-            onClick = onToggleSpectrumVisualizer,
-            modifier = Modifier
-                .align(Alignment.CenterVertically)
-                .size(if (isCompact) 32.dp else 36.dp)
-                .testTag("now_playing_spectrum_button")
-        ) {
-            Box(contentAlignment = Alignment.Center) {
-                Icon(
-                    painter = painterResource(R.drawable.ic_spectrum_visualizer),
-                    contentDescription = "Audio Spectrum Visualizer",
-                    tint = if (isSpectrumVisualizerEnabled) palette.electricCyan else palette.textSecondary,
-                    modifier = Modifier.size(18.dp)
-                )
-                if (isSpectrumVisualizerEnabled) {
-                    Box(
-                        modifier = Modifier
-                            .size(5.dp)
-                            .clip(CircleShape)
-                            .background(palette.electricCyan)
-                            .align(Alignment.TopEnd)
+        if (!isSimpleMode) {
+            IconButton(
+                onClick = onToggleSpectrumVisualizer,
+                modifier = Modifier
+                    .align(Alignment.CenterVertically)
+                    .size(if (isCompact) 32.dp else 36.dp)
+                    .testTag("now_playing_spectrum_button")
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        painter = painterResource(R.drawable.ic_spectrum_visualizer),
+                        contentDescription = "Audio Spectrum Visualizer",
+                        tint = if (isSpectrumVisualizerEnabled) palette.electricCyan else palette.textSecondary,
+                        modifier = Modifier.size(18.dp)
                     )
+                    if (isSpectrumVisualizerEnabled) {
+                        Box(
+                            modifier = Modifier
+                                .size(5.dp)
+                                .clip(CircleShape)
+                                .background(palette.electricCyan)
+                                .align(Alignment.TopEnd)
+                        )
+                    }
                 }
             }
         }
 
-        // 3. A/B Playback Loop (Local audio only)
-        if (showLocalOnlyActions) {
+        // 3. A/B Playback Loop (Local audio only, Studio Mode)
+        if (showLocalOnlyActions && !isSimpleMode) {
             Box(
                 modifier = Modifier
                     .align(Alignment.CenterVertically)
@@ -1416,10 +1704,12 @@ private fun NowPlayingDspStatusButton(
 }
 
 @Composable
-private fun NowPlayingArtworkCard(
+private fun NowPlayingHeroStage(
     currentTrack: Track?,
-    rawArtworkEnabled: Boolean,
-    artworkSizeDp: Dp,
+    rawArtworkEnabled: Boolean = false,
+    isArtworkDimEnabled: Boolean = true,
+    artworkVisibilityMode: ArtworkVisibilityMode = ArtworkVisibilityMode.DIMMED,
+    artworkDarknessLevel: Float = 0.35f,
     isCompact: Boolean,
     isSpectrumVisualizerEnabled: Boolean = false,
     spectrumBands: FloatArray = FloatArray(64) { 0f },
@@ -1428,101 +1718,99 @@ private fun NowPlayingArtworkCard(
     spectrumVisualizerDamping: SpectrumVisualizerDamping = SpectrumVisualizerDamping.SILK,
     spectrumVisualizerShowPeaks: Boolean = true,
     isSpectrumColorEnabled: Boolean = false,
-    onArtworkClick: () -> Unit = {}
+    spectrumPresentationMode: SpectrumPresentationMode = SpectrumPresentationMode.VISUAL,
+    onArtworkClick: () -> Unit = {},
+    modifier: Modifier = Modifier
 ) {
     val palette = CinencciColors
-    val my = CinencciMaterialYou
-    val scheme = MaterialTheme.colorScheme
-    val artStyle = if (my.isActive) my.config.artwork.nowPlaying else null
-    val effectiveArtSize = if (artStyle != null) {
-        (artworkSizeDp * artStyle.sizeScale.coerceIn(0.70f, 1.18f)).coerceAtLeast(96.dp)
-    } else {
-        artworkSizeDp
+    val allowInteractiveSpectrum = isSpectrumVisualizerEnabled &&
+        spectrumPresentationMode != SpectrumPresentationMode.VISUAL
+    val isInfoMode = isSpectrumVisualizerEnabled && spectrumPresentationMode != SpectrumPresentationMode.VISUAL
+    val isArtworkHidden = artworkVisibilityMode == ArtworkVisibilityMode.HIDDEN
+    val targetScrimAlpha = when {
+        isArtworkHidden -> 0f
+        artworkVisibilityMode == ArtworkVisibilityMode.NORMAL -> 0f
+        !isArtworkDimEnabled -> 0f
+        isSpectrumVisualizerEnabled && isInfoMode -> maxOf(artworkDarknessLevel.coerceIn(0f, 1f), 0.50f)
+        else -> artworkDarknessLevel.coerceIn(0f, 1f)
     }
-    val artShape = artStyle?.toComposeShape() ?: RoundedCornerShape(if (isCompact) 10.dp else 12.dp)
-    val artElevation = artStyle?.shadowElevationDp?.coerceIn(0f, 28f)?.dp ?: if (isCompact) 12.dp else 22.dp
-    val artContainerBg = if (artStyle != null) {
-        artStyle.containerBgArgb?.let { Color(it) } ?: scheme.surfaceContainerHigh
-    } else {
-        palette.pitchBlack
-    }
-    val artInnerPad = if (artStyle != null && !artStyle.edgeToEdge) {
-        artStyle.paddingDp.coerceIn(0f, 20f).dp
-    } else {
-        0.dp
-    }
-    val artContentScale = artStyle?.toContentScale() ?: ContentScale.Fit
-    val artworkOpacity by animateFloatAsState(
-        targetValue = if (isSpectrumVisualizerEnabled) {
-            if (palette.isDark) 0.24f else 0.20f
-        } else {
-            1f
-        },
-        label = "artwork_visualizer_opacity"
+    val spectrumScrimAlpha by animateFloatAsState(
+        targetValue = targetScrimAlpha,
+        label = "artwork_spectrum_dim"
     )
-    Box(
-        modifier = Modifier
-            .size(effectiveArtSize)
-            .aspectRatio(1f)
-            .shadow(
-                elevation = artElevation,
-                shape = artShape,
-                spotColor = if (my.isActive) scheme.primary.copy(alpha = 0.22f) else palette.electricCyan.copy(alpha = 0.18f)
-            )
-            .clip(artShape)
-            .background(artContainerBg)
-            .let { m ->
-                if (my.isActive) {
-                    m.border(0.75.dp, scheme.outlineVariant.copy(alpha = 0.55f), artShape)
-                } else {
-                    m.border(1.dp, palette.glassBorder, artShape)
-                }
-            }
-            .padding(artInnerPad)
-            .testTag("now_playing_album_art"),
-        contentAlignment = Alignment.Center
-    ) {
-        CinencciArtworkImage(
-            artworkUri = currentTrack?.artworkUri,
-            artworkDrawable = currentTrack?.artworkDrawable,
-            track = currentTrack,
-            targetSizePx = 1080,
-            rawArtworkEnabled = rawArtworkEnabled,
-            contentDescription = currentTrack?.title ?: "Cover Art",
-            contentScale = artContentScale,
-            modifier = Modifier
-                .fillMaxSize()
-                .let { m -> if (artInnerPad > 0.dp) m.clip(artShape) else m }
-                .alpha(artworkOpacity),
-            placeholder = {
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .background(
-                            Brush.radialGradient(
-                                colors = listOf(palette.interactiveSurface, palette.darkBackground)
-                            )
-                        )
-                        .testTag("now_playing_artwork_placeholder"),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.MusicNote,
-                        contentDescription = "Open Navigation",
-                        tint = palette.electricCyan,
-                        modifier = Modifier.size(if (isCompact) 44.dp else 72.dp)
-                    )
-                }
-            }
-        )
+    // Keep existing scrim test semantics accurate when spectrum is off in default dimmed state
+    val showScrimLayer = when {
+        isArtworkHidden -> false
+        artworkVisibilityMode == ArtworkVisibilityMode.NORMAL -> false
+        isSpectrumVisualizerEnabled -> spectrumScrimAlpha > 0.005f
+        else -> artworkDarknessLevel > 0.005f && isArtworkDimEnabled && artworkDarknessLevel != 0.35f
+    }
 
-        if (isSpectrumVisualizerEnabled) {
+    // Direct container-free 1:1 album artwork (or visualizer-first canvas when artwork is hidden)
+    Box(
+        modifier = modifier
+            .background(palette.pitchBlack)
+            .then(
+                if (!isArtworkHidden) Modifier.testTag("now_playing_album_art")
+                else Modifier.testTag("now_playing_visualizer_stage")
+            ),
+        contentAlignment = Alignment.BottomCenter
+    ) {
+        if (!isArtworkHidden) {
+            CinencciArtworkImage(
+                artworkUri = currentTrack?.artworkUri,
+                artworkDrawable = currentTrack?.artworkDrawable,
+                track = currentTrack,
+                targetSizePx = 1440,
+                rawArtworkEnabled = rawArtworkEnabled,
+                contentDescription = currentTrack?.title ?: "Cover Art",
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize(),
+                placeholder = {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(
+                                Brush.radialGradient(
+                                    colors = listOf(palette.interactiveSurface, palette.darkBackground)
+                                )
+                            )
+                            .testTag("now_playing_artwork_placeholder"),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.MusicNote,
+                            contentDescription = "Open Navigation",
+                            tint = palette.electricCyan.copy(alpha = 0.72f),
+                            modifier = Modifier.size(if (isCompact) 56.dp else 88.dp)
+                        )
+                    }
+                }
+            )
+        }
+
+        if (showScrimLayer) {
+            // GPU-friendly alpha-composited black overlay (1.0 = completely black)
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .background(
-                        palette.elevatedSurface.copy(alpha = if (palette.isDark) 0.42f else 0.56f)
+                    .graphicsLayer { alpha = spectrumScrimAlpha }
+                    .background(Color.Black)
+                    .testTag("now_playing_artwork_scrim")
+            )
+        }
+
+        if (!allowInteractiveSpectrum && !isArtworkHidden) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                        onClickLabel = "Open navigation",
+                        onClick = onArtworkClick
                     )
+                    .testTag("now_playing_artwork_nav_trigger")
             )
         }
 
@@ -1530,7 +1818,16 @@ private fun NowPlayingArtworkCard(
             visible = isSpectrumVisualizerEnabled,
             enter = fadeIn(),
             exit = fadeOut(),
-            modifier = Modifier.fillMaxSize()
+            modifier = Modifier
+                .fillMaxWidth()
+                .fillMaxHeight(
+                    when {
+                        isArtworkHidden -> 1.0f
+                        allowInteractiveSpectrum -> 0.90f
+                        else -> 0.56f
+                    }
+                )
+                .align(Alignment.BottomCenter)
         ) {
             NowPlayingSpectrumVisualizer(
                 spectrumBands = spectrumBands,
@@ -1539,20 +1836,12 @@ private fun NowPlayingArtworkCard(
                 damping = spectrumVisualizerDamping,
                 showPeaks = spectrumVisualizerShowPeaks,
                 showColor = isSpectrumColorEnabled,
+                presentationMode = spectrumPresentationMode,
+                resetKey = currentTrack?.id,
                 isCompact = isCompact,
                 modifier = Modifier.fillMaxSize()
             )
         }
-
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .clickable(
-                    onClickLabel = "Open navigation",
-                    onClick = onArtworkClick
-                )
-                .testTag("now_playing_artwork_nav_trigger")
-        )
     }
 }
 

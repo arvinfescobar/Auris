@@ -98,6 +98,7 @@ class CinencciPlaybackService : Service() {
                         return
                     }
                     Log.d("CinencciPlaybackService", "Audio becoming noisy (headset unplugged / BT disconnected) -> Auto-pausing")
+                    engine?.recordBecomingNoisyInterruption()
                     engine?.pause()
                 }
             }

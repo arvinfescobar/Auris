@@ -26,6 +26,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.material3.Scaffold
@@ -387,7 +388,26 @@ fun MainAppScreen(
 
     val isBluetoothActive by viewModel.isBluetoothActive.collectAsStateWithLifecycle()
     val connectedBluetoothDevice by viewModel.connectedBluetoothDevice.collectAsStateWithLifecycle()
-    val isAutoReconnect by viewModel.isAutoReconnect.collectAsStateWithLifecycle()
+    val pairedBluetoothDevices by viewModel.pairedBluetoothDevices.collectAsStateWithLifecycle()
+    val unclassifiedPairedBluetoothDevices by viewModel.unclassifiedPairedBluetoothDevices.collectAsStateWithLifecycle()
+    val excludedNonAudioBluetoothCount by viewModel.excludedNonAudioBluetoothCount.collectAsStateWithLifecycle()
+    val nearbyBluetoothDevices by viewModel.nearbyBluetoothDevices.collectAsStateWithLifecycle()
+    val bluetoothDiscoveryStatus by viewModel.bluetoothDiscoveryStatus.collectAsStateWithLifecycle()
+    val bluetoothDiscoveryError by viewModel.bluetoothDiscoveryError.collectAsStateWithLifecycle()
+    val bondingBluetoothAddresses by viewModel.bondingBluetoothAddresses.collectAsStateWithLifecycle()
+    val bluetoothActionNotice by viewModel.bluetoothActionNotice.collectAsStateWithLifecycle()
+    val bluetoothPermissionState by viewModel.bluetoothPermissionState.collectAsStateWithLifecycle()
+    val preferredBluetoothDeviceState by viewModel.preferredBluetoothDeviceState.collectAsStateWithLifecycle()
+    val isPreferredBtMonitoringEnabled by viewModel.isPreferredBtMonitoringEnabled.collectAsStateWithLifecycle()
+    val isBtAutoPauseOnInterruptionEnabled by viewModel.isBtAutoPauseOnInterruptionEnabled.collectAsStateWithLifecycle()
+    val lastBtInterruptionNote by viewModel.lastBtInterruptionNote.collectAsStateWithLifecycle()
+    val deviceEqProfiles by viewModel.deviceEqProfiles.collectAsStateWithLifecycle()
+    val isDeviceEqAutoSwitchEnabled by viewModel.isDeviceEqAutoSwitchEnabled.collectAsStateWithLifecycle()
+    val activeAudioOutputDevice by viewModel.activeAudioOutputDevice.collectAsStateWithLifecycle()
+    val deviceProfileNotice by viewModel.deviceProfileNotice.collectAsStateWithLifecycle()
+    val backupStatusMessage by viewModel.backupStatusMessage.collectAsStateWithLifecycle()
+    val isBackupBusy by viewModel.isBackupBusy.collectAsStateWithLifecycle()
+    val isBackupError by viewModel.isBackupError.collectAsStateWithLifecycle()
     val usbAudioDeviceState by viewModel.usbAudioDeviceState.collectAsStateWithLifecycle()
     val genericDriverDiagnostics by viewModel.genericDriverDiagnostics.collectAsStateWithLifecycle()
     val adaptiveVolumeLabel by viewModel.adaptiveVolumeLabel.collectAsStateWithLifecycle()
@@ -422,6 +442,7 @@ fun MainAppScreen(
     var showHeaderSignalPathSheet by remember { mutableStateOf(false) }
     var showDeviceCapabilitiesSheet by remember { mutableStateOf(false) }
     var showQueueSheet by remember { mutableStateOf(false) }
+    var pendingPlaylistTracksFromQueue by remember { mutableStateOf<List<com.example.data.model.Track>?>(null) }
     var showBluetoothSheet by remember { mutableStateOf(false) }
     var showUsbAudioSheet by remember { mutableStateOf(false) }
     var showScanDialog by remember { mutableStateOf(false) }
@@ -433,6 +454,42 @@ fun MainAppScreen(
     val context = LocalContext.current
     val hapticFeedback = LocalHapticFeedback.current
     val lifecycleOwner = LocalLifecycleOwner.current
+
+    // Dedicated onboarding state isolated from playback state and audio preferences
+    val onboardingPrefs = remember(context) {
+        com.example.ui.components.OnboardingPreferencesStore(context)
+    }
+    val onboardingAnchorRegistry = remember {
+        com.example.ui.components.OnboardingAnchorRegistry()
+    }
+    var onboardingStage by remember {
+        mutableStateOf(
+            if (onboardingPrefs.shouldShowOnLaunch()) {
+                com.example.ui.components.OnboardingStage.WELCOME
+            } else {
+                com.example.ui.components.OnboardingStage.HIDDEN
+            }
+        )
+    }
+    var onboardingDontShowAgain by remember { mutableStateOf(onboardingPrefs.dontShowAgain) }
+    var onboardingStepIndex by remember { mutableStateOf(0) }
+    val onboardingSteps = remember {
+        com.example.ui.components.buildOnboardingTourSteps(includeRadioStreaming = true)
+    }
+
+    LaunchedEffect(onboardingStage, onboardingStepIndex) {
+        onboardingAnchorRegistry.isTrackingEnabled =
+            onboardingStage == com.example.ui.components.OnboardingStage.TOUR
+        if (onboardingStage == com.example.ui.components.OnboardingStage.TOUR) {
+            val activeStep = onboardingSteps.getOrNull(onboardingStepIndex)
+            if (activeStep != null) {
+                viewModel.selectTab(
+                    tab = activeStep.targetTab,
+                    openRadioDeck = if (activeStep.targetTab == ScreenTab.NOW_PLAYING) activeStep.openRadioDeck else null
+                )
+            }
+        }
+    }
 
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
@@ -460,6 +517,15 @@ fun MainAppScreen(
         if (!notice.isNullOrBlank()) {
             snackbarHostState.showSnackbar(notice, duration = SnackbarDuration.Short)
             viewModel.clearMaterialYouNotice()
+        }
+    }
+
+    LaunchedEffect(deviceProfileNotice) {
+        val notice = deviceProfileNotice
+        if (!notice.isNullOrBlank()) {
+            snackbarHostState.currentSnackbarData?.dismiss()
+            snackbarHostState.showSnackbar(notice, duration = SnackbarDuration.Short)
+            viewModel.clearDeviceProfileNotice()
         }
     }
 
@@ -643,9 +709,12 @@ fun MainAppScreen(
         }
     }
 
-    // Android Hardware Back button handling (yields to Studio / fullscreen lyrics overlay when open)
-    BackHandler(enabled = !showMaterialYouStudio && !showMaterialYouLibraryStudio && currentTab != ScreenTab.LIBRARY && !(currentTab == ScreenTab.NOW_PLAYING && isLyricsVisible)) {
+    // Android Hardware Back button handling (yields to Studio / fullscreen lyrics / onboarding overlays)
+    BackHandler(enabled = onboardingStage == com.example.ui.components.OnboardingStage.HIDDEN && !showMaterialYouStudio && !showMaterialYouLibraryStudio && currentTab != ScreenTab.LIBRARY && !(currentTab == ScreenTab.NOW_PLAYING && isLyricsVisible)) {
         viewModel.selectTab(ScreenTab.LIBRARY)
+    }
+    BackHandler(enabled = onboardingStage != com.example.ui.components.OnboardingStage.HIDDEN) {
+        onboardingStage = com.example.ui.components.OnboardingStage.HIDDEN
     }
 
     if (showHeaderSignalPathSheet) {
@@ -692,21 +761,100 @@ fun MainAppScreen(
             onPlayNext = { viewModel.playNext(it) },
             onRemoveFromQueue = { viewModel.removeFromQueue(it) },
             onMoveQueueItem = { from, to -> viewModel.moveQueueTrackToPosition(from, to) },
+            onRemoveQueueIndices = { viewModel.removeQueueIndices(it) },
+            onMoveQueueIndicesNext = { viewModel.moveQueueIndicesNext(it) },
+            onAddSelectedTracksToPlaylist = { selectedTracks ->
+                pendingPlaylistTracksFromQueue = selectedTracks
+            },
             onClearQueue = { viewModel.clearQueue() },
             onDismiss = { showQueueSheet = false }
+        )
+    }
+
+    pendingPlaylistTracksFromQueue?.let { tracksToAdd ->
+        val dialogPalette = com.example.ui.theme.CinencciColors
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { pendingPlaylistTracksFromQueue = null },
+            containerColor = dialogPalette.elevatedSurface,
+            title = {
+                androidx.compose.material3.Text(
+                    text = "Add ${tracksToAdd.size} ${if (tracksToAdd.size == 1) "track" else "tracks"} to playlist",
+                    color = dialogPalette.textPrimary
+                )
+            },
+            text = {
+                androidx.compose.foundation.layout.Column(
+                    verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(6.dp)
+                ) {
+                    if (playlists.isEmpty()) {
+                        androidx.compose.material3.Text(
+                            text = "No playlists yet. Create one in Library → Playlists.",
+                            color = dialogPalette.textSecondary
+                        )
+                    } else {
+                        playlists.forEach { pl ->
+                            androidx.compose.material3.TextButton(
+                                onClick = {
+                                    tracksToAdd.forEach { tr ->
+                                        viewModel.addTrackToPlaylist(pl.id, tr.id)
+                                    }
+                                    pendingPlaylistTracksFromQueue = null
+                                },
+                                modifier = androidx.compose.ui.Modifier.fillMaxWidth()
+                            ) {
+                                androidx.compose.material3.Text(
+                                    text = "${pl.name} (${pl.trackCount})",
+                                    color = dialogPalette.electricCyan
+                                )
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                androidx.compose.material3.TextButton(
+                    onClick = { pendingPlaylistTracksFromQueue = null }
+                ) {
+                    androidx.compose.material3.Text("Close", color = dialogPalette.textSecondary)
+                }
+            }
         )
     }
 
     if (showBluetoothSheet) {
         BluetoothConnectionSheet(
             connectedDevice = connectedBluetoothDevice,
-            isAutoReconnect = isAutoReconnect,
+            pairedDevices = pairedBluetoothDevices,
+            unclassifiedPairedDevices = unclassifiedPairedBluetoothDevices,
+            excludedNonAudioCount = excludedNonAudioBluetoothCount,
+            nearbyDevices = nearbyBluetoothDevices,
+            discoveryStatus = bluetoothDiscoveryStatus,
+            discoveryError = bluetoothDiscoveryError,
+            bondingAddresses = bondingBluetoothAddresses,
+            actionNotice = bluetoothActionNotice,
+            permissionState = bluetoothPermissionState,
+            preferredDeviceState = preferredBluetoothDeviceState,
+            isPreferredMonitoringEnabled = isPreferredBtMonitoringEnabled,
+            isAutoPauseOnInterruptionEnabled = isBtAutoPauseOnInterruptionEnabled,
+            lastInterruptionNote = lastBtInterruptionNote,
             btDiagnostics = capabilityReport.bluetoothDiagnostics,
-            onToggleAutoReconnect = { viewModel.setAutoReconnect(it) },
+            onConnectPermissionResult = { viewModel.onBtConnectPermissionResult(it) },
+            onScanPermissionResult = { viewModel.onBtScanPermissionResult(it) },
+            onSelectPreferred = { viewModel.selectPreferredBluetoothDevice(it) },
+            onClearPreferred = { viewModel.clearPreferredBluetoothDevice() },
+            onTogglePreferredMonitoring = { viewModel.setPreferredBtMonitoringEnabled(it) },
+            onDismissLegacyMigrationNotice = { viewModel.dismissLegacyBtReconnectNotice() },
+            onToggleAutoPauseOnInterruption = { viewModel.setBtAutoPauseOnInterruptionEnabled(it) },
+            onStartScan = { viewModel.startNearbyBluetoothScan() },
+            onStopScan = { viewModel.stopNearbyBluetoothScan() },
+            onRefreshScan = { viewModel.refreshNearbyBluetoothScan() },
+            onPairDevice = { viewModel.pairNearbyBluetoothDevice(it) },
+            onOpenSystemBluetoothSettings = { viewModel.openSystemBluetoothSettings(context) },
             onRefresh = {
                 viewModel.refreshBluetooth()
                 viewModel.refreshDeviceCapabilities()
             },
+            onSheetClosed = { viewModel.onBluetoothSheetClosed() },
             onDismiss = { showBluetoothSheet = false }
         )
     }
@@ -756,6 +904,9 @@ fun MainAppScreen(
         )
     }
 
+    androidx.compose.runtime.CompositionLocalProvider(
+        com.example.ui.components.LocalOnboardingAnchorRegistry provides onboardingAnchorRegistry
+    ) {
     BoxWithConstraints(
         modifier = Modifier
             .fillMaxSize()
@@ -791,7 +942,7 @@ fun MainAppScreen(
                     .fillMaxSize(),
                 containerColor = Color.Transparent,
                 snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
-                contentWindowInsets = WindowInsets.safeDrawing,
+                contentWindowInsets = if (hideNavChrome) WindowInsets(0, 0, 0, 0) else WindowInsets.safeDrawing,
                 topBar = {
                     // Top headers (Cinencci, Bit-Perfect, Scan Media, Queue) are hidden when on Now Playing Screen
                     if (currentTab != ScreenTab.NOW_PLAYING) {
@@ -801,6 +952,7 @@ fun MainAppScreen(
                             isEnriching = hybridScanProgress.isBackgroundEnriching,
                             queueCount = playbackQueue.size,
                             isCompact = isCompactDisplay,
+                            isSimpleMode = settings.isSimpleModeEnabled,
                             onScanClick = { showScanDialog = true },
                             onQueueClick = { showQueueSheet = true },
                             onSignalPathClick = { showHeaderSignalPathSheet = true },
@@ -869,17 +1021,24 @@ fun MainAppScreen(
                         isClippingDetected = dspClipTelemetry.isClipping,
                         isVolumeAntiClippingGuardEnabled = settings.isVolumeAntiClippingGuardEnabled,
                         rawArtworkEnabled = settings.isRawCoverArtEnabled,
+                        isSimpleMode = settings.isSimpleModeEnabled,
                         spectrumBands = spectrumBands,
                         isSpectrumVisualizerEnabled = settings.isNowPlayingSpectrumEnabled,
                         spectrumVisualizerStyle = settings.spectrumVisualizerStyle,
                         spectrumVisualizerDamping = settings.spectrumVisualizerDamping,
                         spectrumVisualizerShowPeaks = settings.spectrumVisualizerShowPeaks,
                         isSpectrumColorEnabled = settings.isSpectrumColorEnabled,
+                        spectrumPresentationMode = settings.spectrumPresentationMode,
+                        isArtworkDimEnabled = settings.isNowPlayingArtworkDimEnabled,
+                        artworkVisibilityMode = settings.artworkVisibilityMode,
+                        artworkDarknessLevel = settings.artworkDarknessLevel,
                         onToggleSpectrumVisualizer = { viewModel.toggleNowPlayingSpectrum(it) },
                         onSelectSpectrumStyle = { viewModel.setSpectrumVisualizerStyle(it) },
                         onSelectSpectrumDamping = { viewModel.setSpectrumVisualizerDamping(it) },
                         onToggleSpectrumShowPeaks = { viewModel.toggleSpectrumVisualizerShowPeaks(it) },
                         onToggleSpectrumColor = { viewModel.toggleSpectrumColor(it) },
+                        onSelectSpectrumPresentationMode = { viewModel.setSpectrumPresentationMode(it) },
+                        onToggleArtworkDim = { viewModel.toggleNowPlayingArtworkDim(it) },
                         nextTrack = nextTrackInQueue,
                         activeDspSummary = activeDspSummary,
                         isCinencciSoundEnabled = settings.isCinencciSoundEnabled,
@@ -907,12 +1066,28 @@ fun MainAppScreen(
                         onPlayAllBookmarks = { viewModel.playAllBookmarks(it) },
                         onStopBookmarkPlayback = { viewModel.stopBookmarkPlayback() },
                         lyricsAutoMmapSyncEnabled = settings.lyricsAutoMmapSyncEnabled,
-                        lyricsManualOffsetMs = settings.lyricsManualOffsetMs,
+                        lyricsManualOffsetMs = currentTrack?.id?.let { id ->
+                            settings.lyricsTrackOffsetsMs[id]
+                        } ?: settings.lyricsManualOffsetMs,
                         lyricsFontSizeSp = settings.lyricsFontSizeSp,
+                        lyricsFontWeight = settings.lyricsFontWeight,
+                        lyricsTextAlign = settings.lyricsTextAlign,
+                        lyricsLineSpacing = settings.lyricsLineSpacing,
+                        isTrackOffsetActive = currentTrack?.id?.let { settings.lyricsTrackOffsetsMs.containsKey(it) } == true,
                         onToggleLyricsAutoMmapSync = { viewModel.setLyricsAutoMmapSync(it) },
-                        onAdjustLyricsOffsetMs = { viewModel.adjustLyricsManualOffsetMs(it) },
-                        onResetLyricsOffset = { viewModel.resetLyricsManualOffset() },
+                        onAdjustLyricsOffsetMs = { viewModel.adjustLyricsManualOffsetMs(it, currentTrack?.id) },
+                        onSetLyricsOffsetMs = { viewModel.setLyricsManualOffsetMs(it, currentTrack?.id) },
+                        onResetLyricsOffset = { viewModel.resetLyricsManualOffset(currentTrack?.id) },
+                        onToggleTrackOffsetScope = { useTrack ->
+                            currentTrack?.id?.let { id ->
+                                viewModel.toggleLyricsTrackOffsetScope(id, useTrack)
+                            }
+                        },
                         onAdjustLyricsFontSizeSp = { viewModel.adjustLyricsFontSizeSp(it) },
+                        onSetLyricsFontSizeSp = { viewModel.setLyricsFontSizeSp(it) },
+                        onSetLyricsFontWeight = { viewModel.setLyricsFontWeight(it) },
+                        onSetLyricsTextAlign = { viewModel.setLyricsTextAlign(it) },
+                        onSetLyricsLineSpacing = { viewModel.setLyricsLineSpacing(it) },
                         onResetLyricsFontSize = { viewModel.resetLyricsFontSizeSp() },
                         onLyricsVisibilityChanged = { viewModel.setLyricsVisible(it) },
                         playbackSpeed = playbackSpeed,
@@ -1074,7 +1249,20 @@ fun MainAppScreen(
                         onRetryCustomFir = { viewModel.retryPendingCustomFirImport() },
                         onConfirmResampledCustomFir = { viewModel.confirmResampledCustomFirCopy() },
                         onDismissCustomFirWarning = { viewModel.dismissCustomFirWarning() },
-                        onRerunFirBenchmark = { viewModel.rerunAdaptiveFirBenchmark() }
+                        onRerunFirBenchmark = { viewModel.rerunAdaptiveFirBenchmark() },
+                        isSimpleMode = settings.isSimpleModeEnabled,
+                        isCinencciSoundEnabled = settings.isCinencciSoundEnabled,
+                        onToggleCinencciSound = { viewModel.toggleCinencciSound(it) },
+                        onSwitchToStudioMode = { viewModel.toggleSimpleMode(false) },
+                        activeOutputDevice = activeAudioOutputDevice,
+                        deviceEqProfiles = deviceEqProfiles,
+                        isDeviceEqAutoSwitchEnabled = isDeviceEqAutoSwitchEnabled,
+                        onToggleDeviceEqAutoSwitch = { viewModel.toggleDeviceEqAutoSwitch(it) },
+                        onAssignPresetToDevice = { dev, preset -> viewModel.assignPresetToDevice(dev, preset) },
+                        onAssignCurrentPresetToActiveDevice = { viewModel.assignCurrentPresetToActiveDevice() },
+                        onToggleDeviceProfileAutoApply = { key, enabled -> viewModel.toggleDeviceProfileAutoApply(key, enabled) },
+                        onRemoveDeviceEqProfile = { viewModel.removeDeviceEqProfile(it) },
+                        onApplyDeviceEqProfile = { viewModel.applyDeviceEqProfile(it) }
                     )
                 }
 
@@ -1137,7 +1325,23 @@ fun MainAppScreen(
                         onResetAndroidBypassRequests = { viewModel.resetAndroidBypassRequests() },
                         onResetAllEngineSettings = { viewModel.resetAllEngineSettings() },
                         onRerunFirBenchmark = { viewModel.rerunAdaptiveFirBenchmark() },
-                        onOpenMaterialYouStudio = { showMaterialYouStudio = true }
+                        onOpenMaterialYouStudio = { showMaterialYouStudio = true },
+                        onToggleSimpleMode = { viewModel.toggleSimpleMode(it) },
+                        onToggleArtworkDim = { viewModel.toggleNowPlayingArtworkDim(it) },
+                        previewTrack = currentTrack,
+                        onArtworkVisibilityModeChange = { viewModel.setArtworkVisibilityMode(it) },
+                        onArtworkDarknessLevelChange = { viewModel.setArtworkDarknessLevel(it) },
+                        onToggleShowArtwork = { viewModel.toggleShowNowPlayingArtwork(it) },
+                        onStartApplicationTour = {
+                            onboardingStepIndex = 0
+                            onboardingDontShowAgain = onboardingPrefs.dontShowAgain
+                            onboardingStage = com.example.ui.components.OnboardingStage.TOUR
+                        },
+                        backupStatusMessage = backupStatusMessage,
+                        isBackupBusy = isBackupBusy,
+                        isBackupError = isBackupError,
+                        onExportBackupUri = { viewModel.exportBackupToUri(it) },
+                        onImportBackupUri = { viewModel.importBackupFromUri(it) }
                     )
                 }
             }
@@ -1191,5 +1395,48 @@ fun MainAppScreen(
                 onDismiss = { showMaterialYouLibraryStudio = false }
             )
         }
+
+        com.example.ui.components.OnboardingWelcomeOverlay(
+            visible = onboardingStage == com.example.ui.components.OnboardingStage.WELCOME,
+            dontShowAgain = onboardingDontShowAgain,
+            onToggleDontShowAgain = { checked ->
+                onboardingDontShowAgain = checked
+                onboardingPrefs.dontShowAgain = checked
+            },
+            onStartTour = {
+                onboardingStepIndex = 0
+                onboardingStage = com.example.ui.components.OnboardingStage.TOUR
+            },
+            onSkip = {
+                onboardingPrefs.hasCompletedTour = false
+                onboardingStage = com.example.ui.components.OnboardingStage.HIDDEN
+            }
+        )
+
+        com.example.ui.components.InteractiveNavigationTourOverlay(
+            visible = onboardingStage == com.example.ui.components.OnboardingStage.TOUR,
+            steps = onboardingSteps,
+            currentStepIndex = onboardingStepIndex,
+            anchorRegistry = onboardingAnchorRegistry,
+            dontShowAgain = onboardingDontShowAgain,
+            onToggleDontShowAgain = { checked ->
+                onboardingDontShowAgain = checked
+                onboardingPrefs.dontShowAgain = checked
+            },
+            onPrevious = {
+                if (onboardingStepIndex > 0) onboardingStepIndex -= 1
+            },
+            onNext = {
+                if (onboardingStepIndex < onboardingSteps.lastIndex) onboardingStepIndex += 1
+            },
+            onSkipTour = {
+                onboardingStage = com.example.ui.components.OnboardingStage.HIDDEN
+            },
+            onFinishTour = {
+                onboardingPrefs.hasCompletedTour = true
+                onboardingStage = com.example.ui.components.OnboardingStage.HIDDEN
+            }
+        )
+    }
     }
 }

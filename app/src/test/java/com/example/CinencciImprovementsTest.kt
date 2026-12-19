@@ -1190,7 +1190,7 @@ class CinencciImprovementsTest {
     }
 
     @Test
-    @Config(sdk = [36], qualifiers = "w412dp-h915dp")
+    @Config(sdk = [36], qualifiers = "w412dp-h915dp-xxhdpi")
     fun `now playing vertical volume popup adjusts volume on swipe up and down, shows clip alert and svg guard button`() {
         var volume = 0.50f
         var guardEnabled = false
@@ -1257,12 +1257,13 @@ class CinencciImprovementsTest {
         }
         composeTestRule.waitForIdle()
 
-        // Cover art is large square centerpiece (> 340dp on 390x844 phone)
+        // Cover art renders edge-to-edge horizontally as a true 1:1 square (not a full-screen background)
         val artBounds = composeTestRule.onNodeWithTag("now_playing_album_art").getBoundsInRoot()
         val artWidth = artBounds.right - artBounds.left
         val artHeight = artBounds.bottom - artBounds.top
-        assertTrue("Expected large square cover art >= 340dp, got ${artWidth}", artWidth >= 340.dp)
-        assertTrue("Expected square cover art, got ${artWidth} x ${artHeight}", abs(artWidth.value - artHeight.value) <= 2f)
+        assertTrue("Expected edge-to-edge artwork width >= 388dp, got ${artWidth}", artWidth >= 388.dp)
+        assertTrue("Expected true 1:1 square artwork (got ${artWidth} x ${artHeight})", (artWidth - artHeight) in (-1.dp)..1.dp)
+        assertTrue("Expected artwork NOT to be a full-screen background (< 840dp), got ${artHeight}", artHeight < 840.dp)
 
         composeTestRule.onNodeWithTag("now_playing_volume_button").performClick()
         composeTestRule.waitForIdle()

@@ -25,13 +25,18 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -45,9 +50,12 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -68,7 +76,11 @@ import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import android.app.Activity
+import android.content.Context
+import android.content.ContextWrapper
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
@@ -76,6 +88,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import com.example.R
 import com.example.audio.engine.SignalPathInfo
 import com.example.data.art.CinencciArtworkImage
@@ -138,6 +153,16 @@ fun SyncedLyricsOverlay(
     onResetLyricsOffset: () -> Unit,
     onAdjustLyricsFontSizeSp: (Float) -> Unit,
     onResetLyricsFontSize: () -> Unit,
+    lyricsFontWeight: Int = 500,
+    lyricsTextAlign: String = "CENTER",
+    lyricsLineSpacing: Float = 1.46f,
+    isTrackOffsetActive: Boolean = false,
+    onSetLyricsFontWeight: (Int) -> Unit = {},
+    onSetLyricsTextAlign: (String) -> Unit = {},
+    onSetLyricsLineSpacing: (Float) -> Unit = {},
+    onSetLyricsOffsetMs: (Long) -> Unit = {},
+    onToggleTrackOffsetScope: (Boolean) -> Unit = {},
+    onSetLyricsFontSizeSp: (Float) -> Unit = {},
     onSeek: (Long) -> Unit,
     onDismiss: () -> Unit
 ) {
@@ -161,6 +186,31 @@ fun SyncedLyricsOverlay(
                 }
                 return androidx.compose.ui.geometry.Offset.Zero
             }
+        }
+    }
+
+    val view = LocalView.current
+    DisposableEffect(visible, view) {
+        if (visible) {
+            val activity = view.context.findHostingActivity()
+            val window = activity?.window
+            val controller = window?.let { WindowCompat.getInsetsController(it, view) }
+            val previousBehavior = controller?.systemBarsBehavior
+            if (controller != null) {
+                controller.systemBarsBehavior =
+                    WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+                controller.hide(WindowInsetsCompat.Type.statusBars())
+            }
+            onDispose {
+                if (controller != null) {
+                    controller.show(WindowInsetsCompat.Type.statusBars())
+                    if (previousBehavior != null) {
+                        controller.systemBarsBehavior = previousBehavior
+                    }
+                }
+            }
+        } else {
+            onDispose {}
         }
     }
 
@@ -250,8 +300,9 @@ fun SyncedLyricsOverlay(
             Column(
                 modifier = Modifier
                     .fillMaxSize()
+                    .windowInsetsPadding(WindowInsets.displayCutout.only(WindowInsetsSides.Top))
                     .navigationBarsPadding()
-                    .padding(horizontal = 16.dp, vertical = 6.dp)
+                    .padding(horizontal = 16.dp, vertical = 10.dp)
             ) {
                 // Header
                 Row(
@@ -302,7 +353,7 @@ fun SyncedLyricsOverlay(
                                     .rotate(if (showLyricsSyncControls) 180f else 0f)
                             )
                             Text(
-                                text = "Sync",
+                                text = "Sync & Style",
                                 color = secondaryTextColor,
                                 fontSize = 10.5.sp,
                                 fontWeight = FontWeight.Medium,
@@ -532,13 +583,206 @@ fun SyncedLyricsOverlay(
                             }
                         }
 
-                        Text(
-                            text = "Auto Sync automatically compensates output latency across all playback paths (MMAP, AudioTrack, USB DAC, libusb, and Bluetooth). Use -/+ ms or tap offset to fine-tune.",
-                            color = palette.textTertiary,
-                            fontSize = 10.sp,
-                            lineHeight = 13.5.sp,
-                            fontFamily = lyricsFontFamily
-                        )
+                        // Compact Sync | Style sub-tab switcher so lyric lines remain visible underneath
+                        var activeDrawerTab by remember { mutableStateOf(0) } // 0 = Sync, 1 = Style
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            listOf(0 to "Sync", 1 to "Style").forEach { (tabIdx, tabLabel) ->
+                                val tabSelected = activeDrawerTab == tabIdx
+                                Box(
+                                    modifier = Modifier
+                                        .minimumInteractiveComponentSize()
+                                        .cinencciGlassPanel(
+                                            shape = RoundedCornerShape(100.dp),
+                                            tintColor = if (tabSelected) accentColor else palette.secondarySurface,
+                                            tintAlpha = if (tabSelected) 0.18f else 0.56f,
+                                            borderColor = if (tabSelected) accentColor else subtleBorder,
+                                            borderWidth = 0.75.dp
+                                        )
+                                        .clickable { activeDrawerTab = tabIdx }
+                                        .padding(horizontal = 10.dp, vertical = 4.dp)
+                                        .testTag("lyrics_drawer_tab_${tabLabel.lowercase()}"),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(
+                                        text = tabLabel,
+                                        color = if (tabSelected) accentColor else secondaryTextColor,
+                                        fontSize = 10.sp,
+                                        fontWeight = if (tabSelected) FontWeight.Bold else FontWeight.Medium,
+                                        fontFamily = lyricsFontFamily
+                                    )
+                                }
+                            }
+                        }
+
+                        if (activeDrawerTab == 0) {
+                            FlowRow(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                listOf(-500L to "-500ms", -100L to "-100ms", 100L to "+100ms", 500L to "+500ms").forEach { (delta, label) ->
+                                    Box(
+                                        modifier = Modifier
+                                            .minimumInteractiveComponentSize()
+                                            .cinencciGlassPanel(
+                                                shape = RoundedCornerShape(8.dp),
+                                                tintColor = palette.interactiveSurface,
+                                                tintAlpha = if (palette.isDark) 0.56f else 0.68f
+                                            )
+                                            .clickable { onAdjustLyricsOffsetMs(delta) }
+                                            .padding(horizontal = 8.dp, vertical = 4.dp)
+                                            .testTag("lyrics_delay_step_${delta}"),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Text(label, color = secondaryTextColor, fontSize = 9.5.sp, fontWeight = FontWeight.SemiBold, fontFamily = lyricsFontFamily)
+                                    }
+                                }
+                                if (currentTrack != null) {
+                                    Box(
+                                        modifier = Modifier
+                                            .minimumInteractiveComponentSize()
+                                            .cinencciGlassPanel(
+                                                shape = RoundedCornerShape(100.dp),
+                                                tintColor = if (isTrackOffsetActive) accentColor else palette.secondarySurface,
+                                                tintAlpha = if (isTrackOffsetActive) 0.16f else 0.6f,
+                                                borderColor = if (isTrackOffsetActive) accentColor else subtleBorder,
+                                                borderWidth = 0.75.dp
+                                            )
+                                            .clickable { onToggleTrackOffsetScope(!isTrackOffsetActive) }
+                                            .padding(horizontal = 9.dp, vertical = 4.dp)
+                                            .testTag("lyrics_offset_scope_toggle"),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Text(
+                                            text = if (isTrackOffsetActive) "This Track" else "Global Offset",
+                                            color = if (isTrackOffsetActive) accentColor else secondaryTextColor,
+                                            fontSize = 9.5.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            fontFamily = lyricsFontFamily
+                                        )
+                                    }
+                                }
+                            }
+
+                            Slider(
+                                value = lyricsManualOffsetMs.toFloat().coerceIn(-5000f, 5000f),
+                                onValueChange = { onSetLyricsOffsetMs((it / 50f).roundToInt() * 50L) },
+                                valueRange = -5000f..5000f,
+                                colors = SliderDefaults.colors(
+                                    thumbColor = accentColor,
+                                    activeTrackColor = accentColor,
+                                    inactiveTrackColor = subtleBorder
+                                ),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("lyrics_offset_slider")
+                            )
+                        } else {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Text(
+                                    text = "Size",
+                                    color = secondaryTextColor,
+                                    fontSize = 10.sp,
+                                    fontFamily = lyricsFontFamily
+                                )
+                                Slider(
+                                    value = lyricsFontSizeSp.coerceIn(12f, 28f),
+                                    onValueChange = { onSetLyricsFontSizeSp(it.roundToInt().toFloat()) },
+                                    valueRange = 12f..28f,
+                                    colors = SliderDefaults.colors(
+                                        thumbColor = accentColor,
+                                        activeTrackColor = accentColor,
+                                        inactiveTrackColor = subtleBorder
+                                    ),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .testTag("lyrics_font_size_slider")
+                                )
+                                Text(
+                                    text = "${lyricsFontSizeSp.roundToInt()}sp",
+                                    color = accentColor,
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    fontFamily = lyricsFontFamily
+                                )
+                            }
+
+                            FlowRow(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                listOf("LEFT" to "Left", "CENTER" to "Center", "RIGHT" to "Right").forEach { (code, label) ->
+                                    val selected = lyricsTextAlign.equals(code, ignoreCase = true)
+                                    Box(
+                                        modifier = Modifier
+                                            .minimumInteractiveComponentSize()
+                                            .cinencciGlassPanel(
+                                                shape = RoundedCornerShape(100.dp),
+                                                tintColor = if (selected) accentColor else palette.secondarySurface,
+                                                tintAlpha = if (selected) 0.18f else 0.56f,
+                                                borderColor = if (selected) accentColor else subtleBorder,
+                                                borderWidth = 0.75.dp
+                                            )
+                                            .clickable { onSetLyricsTextAlign(code) }
+                                            .padding(horizontal = 10.dp, vertical = 4.dp)
+                                            .testTag("lyrics_align_${code.lowercase()}"),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Text(label, color = if (selected) accentColor else secondaryTextColor, fontSize = 10.sp, fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium, fontFamily = lyricsFontFamily)
+                                    }
+                                }
+                                listOf(400 to "Regular", 500 to "Medium", 700 to "Bold").forEach { (weight, label) ->
+                                    val selected = (weight == 400 && lyricsFontWeight <= 425) ||
+                                        (weight == 700 && lyricsFontWeight >= 650) ||
+                                        (weight == 500 && lyricsFontWeight in 426..649)
+                                    Box(
+                                        modifier = Modifier
+                                            .minimumInteractiveComponentSize()
+                                            .cinencciGlassPanel(
+                                                shape = RoundedCornerShape(100.dp),
+                                                tintColor = if (selected) accentColor else palette.secondarySurface,
+                                                tintAlpha = if (selected) 0.18f else 0.56f,
+                                                borderColor = if (selected) accentColor else subtleBorder,
+                                                borderWidth = 0.75.dp
+                                            )
+                                            .clickable { onSetLyricsFontWeight(weight) }
+                                            .padding(horizontal = 10.dp, vertical = 4.dp)
+                                            .testTag("lyrics_weight_${label.lowercase()}"),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Text(label, color = if (selected) accentColor else secondaryTextColor, fontSize = 10.sp, fontWeight = FontWeight(weight), fontFamily = lyricsFontFamily)
+                                    }
+                                }
+                                listOf(1.25f to "Tight", 1.46f to "Normal", 1.72f to "Airy").forEach { (spacing, label) ->
+                                    val selected = abs(lyricsLineSpacing - spacing) < 0.1f
+                                    Box(
+                                        modifier = Modifier
+                                            .minimumInteractiveComponentSize()
+                                            .cinencciGlassPanel(
+                                                shape = RoundedCornerShape(100.dp),
+                                                tintColor = if (selected) accentColor else palette.secondarySurface,
+                                                tintAlpha = if (selected) 0.18f else 0.56f,
+                                                borderColor = if (selected) accentColor else subtleBorder,
+                                                borderWidth = 0.75.dp
+                                            )
+                                            .clickable { onSetLyricsLineSpacing(spacing) }
+                                            .padding(horizontal = 10.dp, vertical = 4.dp)
+                                            .testTag("lyrics_spacing_${label.lowercase()}"),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Text(label, color = if (selected) accentColor else secondaryTextColor, fontSize = 10.sp, fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium, fontFamily = lyricsFontFamily)
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
 
@@ -695,18 +939,25 @@ fun SyncedLyricsOverlay(
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.Center
                                 ) {
+                                    val resolvedAlign = when (lyricsTextAlign.uppercase()) {
+                                        "LEFT" -> TextAlign.Start
+                                        "RIGHT" -> TextAlign.End
+                                        else -> TextAlign.Center
+                                    }
+                                    val resolvedWeight = when {
+                                        isCurrent -> FontWeight.Bold
+                                        lyricsFontWeight >= 650 -> FontWeight.Bold
+                                        lyricsFontWeight <= 425 -> FontWeight.Normal
+                                        else -> FontWeight.Medium
+                                    }
                                     Text(
                                         text = lyric.text,
                                         color = animColor,
                                         fontSize = computedSp.sp,
-                                        fontWeight = when {
-                                            isCurrent -> FontWeight.Bold
-                                            !isAutoSynced -> FontWeight.Medium
-                                            else -> FontWeight.Normal
-                                        },
+                                        fontWeight = resolvedWeight,
                                         fontFamily = lyricsFontFamily,
-                                        textAlign = TextAlign.Center,
-                                        lineHeight = (computedSp * 1.46f).sp,
+                                        textAlign = resolvedAlign,
+                                        lineHeight = (computedSp * lyricsLineSpacing.coerceIn(1.2f, 1.9f)).sp,
                                         modifier = Modifier.fillMaxWidth()
                                     )
                                 }
@@ -763,4 +1014,10 @@ fun SyncedLyricsOverlay(
             }
         }
     }
+}
+
+private tailrec fun Context.findHostingActivity(): Activity? = when (this) {
+    is Activity -> this
+    is ContextWrapper -> baseContext.findHostingActivity()
+    else -> null
 }

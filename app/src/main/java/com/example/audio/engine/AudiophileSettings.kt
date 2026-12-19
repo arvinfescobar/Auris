@@ -53,6 +53,12 @@ enum class SpectrumVisualizerDamping(val title: String, val attackAlpha: Float, 
     RESPONSIVE("Crisp", 0.65f, 0.28f)
 }
 
+enum class SpectrumPresentationMode(val title: String) {
+    VISUAL("Visual"),
+    ANALYTICAL("Analytical"),
+    INSPECTION("Inspection")
+}
+
 enum class ShakeSensitivity(val title: String, val thresholdG: Float) {
     LIGHT("Gentle", 2.15f),
     BALANCED("Balanced", 2.65f),
@@ -70,6 +76,12 @@ enum class AdaptiveNoiseShapingMode(val title: String, val subtitle: String) {
     OFF("Off", "Untouched playback; dither only when final quantization is strictly required"),
     MODERATE("Moderate", "Conservative TPDF + 2nd-order shaping during DSD-to-PCM conversion or bit-depth reduction"),
     PSYCHOACOUSTIC("Psychoacoustic", "Optimized F-weighted shaping for final bit-depth reduction with ultrasonic protection")
+}
+
+enum class ArtworkVisibilityMode(val title: String, val subtitle: String) {
+    NORMAL("Normal", "Original album artwork appearance"),
+    DIMMED("Dimmed", "Adjustable darkness overlay for visualizer clarity"),
+    HIDDEN("Hidden", "Removes album artwork from Now Playing")
 }
 
 data class AudiophileSettings(
@@ -97,6 +109,10 @@ data class AudiophileSettings(
     val lyricsAutoMmapSyncEnabled: Boolean = true,
     val lyricsManualOffsetMs: Long = 0L,
     val lyricsFontSizeSp: Float = 16f,
+    val lyricsFontWeight: Int = 500,
+    val lyricsTextAlign: String = "CENTER",
+    val lyricsLineSpacing: Float = 1.46f,
+    val lyricsTrackOffsetsMs: Map<Long, Long> = emptyMap(),
     val abLoopPreampDb: Float = 0f,
     val isVolumeAntiClippingGuardEnabled: Boolean = false,
     val isNowPlayingSpectrumEnabled: Boolean = false,
@@ -104,7 +120,12 @@ data class AudiophileSettings(
     val spectrumVisualizerDamping: SpectrumVisualizerDamping = SpectrumVisualizerDamping.SILK,
     val spectrumVisualizerShowPeaks: Boolean = true,
     val isSpectrumColorEnabled: Boolean = false,
+    val spectrumPresentationMode: SpectrumPresentationMode = SpectrumPresentationMode.VISUAL,
+    val isNowPlayingArtworkDimEnabled: Boolean = true,
+    val artworkVisibilityMode: ArtworkVisibilityMode = ArtworkVisibilityMode.DIMMED,
+    val artworkDarknessLevel: Float = 0.35f,
     val isCinencciSoundEnabled: Boolean = false,
     val isShakeToShuffleEnabled: Boolean = true,
-    val shakeSensitivity: ShakeSensitivity = ShakeSensitivity.BALANCED
+    val shakeSensitivity: ShakeSensitivity = ShakeSensitivity.BALANCED,
+    val isSimpleModeEnabled: Boolean = false
 )

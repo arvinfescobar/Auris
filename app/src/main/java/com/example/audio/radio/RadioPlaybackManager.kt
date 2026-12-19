@@ -14,6 +14,8 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -68,8 +70,11 @@ class RadioPlaybackManager(
 
     private var directoryJob: Job? = null
     private var validationJob: Job? = null
+    private var retryJob: Job? = null
+    private var reconnectAttempt: Int = 0
     private var activeExternalStateCallback: ((RadioPlaybackState) -> Unit)? = null
     private var networkCallbackRegistered = false
+    private var networkCallback: ConnectivityManager.NetworkCallback? = null
 
     init {
         scope.launch {
@@ -137,7 +142,7 @@ class RadioPlaybackManager(
             val req = NetworkRequest.Builder()
                 .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
                 .build()
-            cm.registerNetworkCallback(req, object : ConnectivityManager.NetworkCallback() {
+            val callback = object : ConnectivityManager.NetworkCallback() {
                 override fun onAvailable(network: Network) {
                     if (_allStations.value.isNotEmpty()) {
                         validateCurrentStations(forceRefresh = true)
@@ -149,9 +154,16 @@ class RadioPlaybackManager(
                 override fun onCapabilitiesChanged(network: Network, networkCapabilities: NetworkCapabilities) {
                     dataLimiter.canStartOrContinueStreaming()
                 }
-            })
+            }
+            networkCallback = callback
+            cm.registerNetworkCallback(req, callback)
         } catch (_: Throwable) {
         }
+    }
+
+    fun refreshFavoritesFromCache() {
+        _favoriteStations.value = repository.getFavoriteStations()
+        _recentStations.value = repository.getRecentStations()
     }
 
     fun selectCategory(category: RadioCategory) {
@@ -350,8 +362,34 @@ class RadioPlaybackManager(
         onStopLocalPlayback: () -> Unit,
         onStateChanged: (RadioPlaybackState) -> Unit
     ) {
+        retryJob?.cancel()
+        reconnectAttempt = 0
+        startInternetStationInternal(
+            station = station,
+            dspProcessor = dspProcessor,
+            dspSettingsProvider = dspSettingsProvider,
+            engineSettingsProvider = engineSettingsProvider,
+            spectralObservatory = spectralObservatory,
+            usbGenericDriverManager = usbGenericDriverManager,
+            onStopLocalPlayback = onStopLocalPlayback,
+            onStateChanged = onStateChanged,
+            isRetryAttempt = false
+        )
+    }
+
+    private fun startInternetStationInternal(
+        station: RadioStation,
+        dspProcessor: DspProcessor,
+        dspSettingsProvider: () -> DspSettings,
+        engineSettingsProvider: () -> AudiophileSettings,
+        spectralObservatory: SpectralObservatoryEngine?,
+        usbGenericDriverManager: UsbGenericDriverManager?,
+        onStopLocalPlayback: () -> Unit,
+        onStateChanged: (RadioPlaybackState) -> Unit,
+        isRetryAttempt: Boolean
+    ) {
         activeExternalStateCallback = onStateChanged
-        onStopLocalPlayback()
+        if (!isRetryAttempt) onStopLocalPlayback()
 
         if (!dataLimiter.canStartOrContinueStreaming()) {
             val lim = dataLimiter.state.value
@@ -442,6 +480,8 @@ class RadioPlaybackManager(
                         dspStatus = if (dspVerified) RadioDspStatus.DSP_VERIFIED else RadioDspStatus.DSP_BYPASSED,
                         errorMessage = null
                     )
+                    reconnectAttempt = 0
+                    retryJob?.cancel()
                     _radioState.value = next
                     onStateChanged(next)
                 }
@@ -475,6 +515,44 @@ class RadioPlaybackManager(
 
                 override fun onStreamError(message: String, availability: InternetRadioAvailability) {
                     val active = _radioState.value.activeStation
+                    val canRetry = availability == InternetRadioAvailability.STREAM_UNAVAILABLE &&
+                        active != null &&
+                        repository.isInternetConnected() &&
+                        dataLimiter.canStartOrContinueStreaming() &&
+                        reconnectAttempt < MAX_RECONNECT_ATTEMPTS
+
+                    if (canRetry && active != null) {
+                        reconnectAttempt++
+                        val attempt = reconnectAttempt
+                        val backoffMs = retryDelayMsForAttempt(attempt)
+                        val reconnecting = _radioState.value.copy(
+                            isBuffering = true,
+                            isPlaying = false,
+                            isPaused = false,
+                            internetAvailability = InternetRadioAvailability.AVAILABLE,
+                            dspStatus = RadioDspStatus.DSP_BYPASSED,
+                            errorMessage = "Stream interrupted. Reconnecting ($attempt/$MAX_RECONNECT_ATTEMPTS)..."
+                        )
+                        _radioState.value = reconnecting
+                        onStateChanged(reconnecting)
+                        retryJob?.cancel()
+                        retryJob = scope.launch {
+                            delay(backoffMs)
+                            startInternetStationInternal(
+                                station = active,
+                                dspProcessor = dspProcessor,
+                                dspSettingsProvider = dspSettingsProvider,
+                                engineSettingsProvider = engineSettingsProvider,
+                                spectralObservatory = spectralObservatory,
+                                usbGenericDriverManager = usbGenericDriverManager,
+                                onStopLocalPlayback = onStopLocalPlayback,
+                                onStateChanged = onStateChanged,
+                                isRetryAttempt = true
+                            )
+                        }
+                        return
+                    }
+
                     if (availability == InternetRadioAvailability.STREAM_UNAVAILABLE && active != null) {
                         val updatedStations = _allStations.value.map {
                             if (it.stationUuid == active.stationUuid) {
@@ -509,6 +587,8 @@ class RadioPlaybackManager(
     }
 
     fun pauseRadioPlayback(onStateChanged: ((RadioPlaybackState) -> Unit)? = null) {
+        retryJob?.cancel()
+        reconnectAttempt = 0
         internetPlayer.pauseStream()
         val next = _radioState.value.copy(isPlaying = false, isPaused = true, isBuffering = false)
         _radioState.value = next
@@ -561,6 +641,8 @@ class RadioPlaybackManager(
     }
 
     fun stopRadioPlayback(exitRadioMode: Boolean = false) {
+        retryJob?.cancel()
+        reconnectAttempt = 0
         internetPlayer.stopStream()
         _radioState.value = _radioState.value.copy(
             isRadioModeActive = if (exitRadioMode) false else _radioState.value.isRadioModeActive,
@@ -577,5 +659,31 @@ class RadioPlaybackManager(
 
     fun clearError() {
         _radioState.value = _radioState.value.copy(errorMessage = null)
+    }
+
+    fun release() {
+        retryJob?.cancel()
+        directoryJob?.cancel()
+        validationJob?.cancel()
+        internetPlayer.stopStream()
+        if (networkCallbackRegistered) {
+            networkCallbackRegistered = false
+            try {
+                val cm = appContext.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+                networkCallback?.let { cm?.unregisterNetworkCallback(it) }
+            } catch (_: Throwable) {
+            }
+            networkCallback = null
+        }
+        scope.cancel()
+    }
+
+    companion object {
+        const val MAX_RECONNECT_ATTEMPTS = 3
+
+        fun retryDelayMsForAttempt(attempt: Int): Long {
+            val clamped = attempt.coerceIn(1, MAX_RECONNECT_ATTEMPTS)
+            return 2000L shl (clamped - 1)
+        }
     }
 }

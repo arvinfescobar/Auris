@@ -64,6 +64,8 @@ import com.example.audio.analysis.SpectralConfig
 import com.example.audio.analysis.SpectralObservatoryEngine
 import com.example.audio.analysis.SpectralTelemetryState
 import com.example.audio.dsp.AudioAnalysisSnapshot
+import com.example.audio.dsp.DeviceEqProfile
+import com.example.audio.dsp.DeviceOutputIdentity
 import com.example.audio.dsp.DspClipTelemetry
 import com.example.audio.dsp.DspPresetEntity
 import com.example.audio.dsp.DspProcessorStage
@@ -77,6 +79,7 @@ import com.example.audio.stems.StemSettings
 import com.example.ui.components.dsp.AnalysisDisplayMode
 import com.example.ui.components.dsp.AnalysisInspector
 import com.example.ui.components.dsp.AnalysisVisualizersCanvas
+import com.example.ui.components.dsp.DeviceEqProfilesCard
 import com.example.ui.components.dsp.DspPresetSelectorSheet
 import com.example.ui.components.dsp.DspResetAndSettingsSheet
 import com.example.ui.components.dsp.DspToolsInfographicDialog
@@ -157,6 +160,19 @@ fun AcousticsScreen(
     onConfirmResampledCustomFir: () -> Unit = {},
     onDismissCustomFirWarning: () -> Unit = {},
     onRerunFirBenchmark: () -> Unit = {},
+    isSimpleMode: Boolean = false,
+    isCinencciSoundEnabled: Boolean = false,
+    onToggleCinencciSound: (Boolean) -> Unit = {},
+    onSwitchToStudioMode: () -> Unit = {},
+    activeOutputDevice: DeviceOutputIdentity? = null,
+    deviceEqProfiles: List<DeviceEqProfile> = emptyList(),
+    isDeviceEqAutoSwitchEnabled: Boolean = true,
+    onToggleDeviceEqAutoSwitch: (Boolean) -> Unit = {},
+    onAssignPresetToDevice: (DeviceOutputIdentity, DspPresetEntity) -> Unit = { _, _ -> },
+    onAssignCurrentPresetToActiveDevice: () -> Unit = {},
+    onToggleDeviceProfileAutoApply: (String, Boolean) -> Unit = { _, _ -> },
+    onRemoveDeviceEqProfile: (String) -> Unit = {},
+    onApplyDeviceEqProfile: (DeviceEqProfile) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val palette = CinencciColors
@@ -277,6 +293,38 @@ fun AcousticsScreen(
             .testTag("acoustics_screen"),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
+        if (activeOutputDevice != null) {
+            DeviceEqProfilesCard(
+                activeDevice = activeOutputDevice,
+                profiles = deviceEqProfiles,
+                presets = presets,
+                activePresetId = dspSettings.activePresetId,
+                activePresetName = dspSettings.activePresetName.ifBlank { "Studio Reference" },
+                isAutoSwitchEnabled = isDeviceEqAutoSwitchEnabled,
+                onToggleAutoSwitch = onToggleDeviceEqAutoSwitch,
+                onAssignPresetToDevice = onAssignPresetToDevice,
+                onAssignCurrentPresetToActiveDevice = onAssignCurrentPresetToActiveDevice,
+                onToggleProfileAutoApply = onToggleDeviceProfileAutoApply,
+                onRemoveProfile = onRemoveDeviceEqProfile,
+                onApplyPresetByProfile = onApplyDeviceEqProfile
+            )
+        }
+
+        if (isSimpleMode) {
+            SimpleModeAcousticsCard(
+                isCinencciSoundEnabled = isCinencciSoundEnabled,
+                isMasterDspEnabled = dspSettings.isMasterDspEnabled,
+                activePresetName = dspSettings.activePresetName.ifBlank { "Studio Reference" },
+                onToggleCinencciSound = onToggleCinencciSound,
+                onToggleMasterDsp = { enabled ->
+                    onUpdateDspSettings(dspSettings.copy(isMasterDspEnabled = enabled))
+                },
+                onOpenPresets = { showPresetSheet = true },
+                onSwitchToStudioMode = onSwitchToStudioMode
+            )
+            return@Column
+        }
+
         // Acoustics Mode Switcher (Studio DSP vs 4-Stem Isolation)
         Row(
             modifier = Modifier
@@ -1000,3 +1048,189 @@ private fun AcousticsStemSliderCard(
         )
     }
 }
+
+@Composable
+private fun SimpleModeAcousticsCard(
+    isCinencciSoundEnabled: Boolean,
+    isMasterDspEnabled: Boolean,
+    activePresetName: String,
+    onToggleCinencciSound: (Boolean) -> Unit,
+    onToggleMasterDsp: (Boolean) -> Unit,
+    onOpenPresets: () -> Unit,
+    onSwitchToStudioMode: () -> Unit
+) {
+    val palette = CinencciColors
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .cinencciGlassPanel(shape = RoundedCornerShape(18.dp))
+            .padding(18.dp)
+            .testTag("acoustics_simple_mode_card"),
+        verticalArrangement = Arrangement.spacedBy(16.dp)
+    ) {
+        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text(
+                text = "Simple Listening Mode",
+                color = palette.textPrimary,
+                fontSize = 18.sp,
+                fontWeight = FontWeight.Bold,
+                fontFamily = PlusJakartaSans
+            )
+            Text(
+                text = "Full 64-bit audio quality with distraction-free controls.",
+                color = palette.textSecondary,
+                fontSize = 12.sp,
+                fontFamily = PlusJakartaSans
+            )
+        }
+
+        HorizontalDivider(color = palette.glassBorder)
+
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 48.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .padding(end = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
+                Text(
+                    text = "Cinencci Sound (ASCA)",
+                    color = palette.textPrimary,
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    fontFamily = PlusJakartaSans
+                )
+                Text(
+                    text = "Adaptive tonal clarity and masking reduction",
+                    color = palette.textTertiary,
+                    fontSize = 11.sp,
+                    fontFamily = PlusJakartaSans
+                )
+            }
+            Switch(
+                checked = isCinencciSoundEnabled,
+                onCheckedChange = onToggleCinencciSound,
+                colors = SwitchDefaults.colors(
+                    checkedThumbColor = palette.accentOnPrimary,
+                    checkedTrackColor = palette.electricCyan,
+                    uncheckedThumbColor = palette.textTertiary,
+                    uncheckedTrackColor = palette.interactiveSurface
+                ),
+                modifier = Modifier.testTag("simple_mode_cinencci_sound_switch")
+            )
+        }
+
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 48.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .padding(end = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
+                Text(
+                    text = "Sound Preset Engine",
+                    color = palette.textPrimary,
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    fontFamily = PlusJakartaSans
+                )
+                Text(
+                    text = if (isMasterDspEnabled) "Active: $activePresetName" else "Bypassed (flat playback)",
+                    color = palette.textTertiary,
+                    fontSize = 11.sp,
+                    fontFamily = PlusJakartaSans
+                )
+            }
+            Switch(
+                checked = isMasterDspEnabled,
+                onCheckedChange = onToggleMasterDsp,
+                colors = SwitchDefaults.colors(
+                    checkedThumbColor = palette.accentOnPrimary,
+                    checkedTrackColor = palette.electricCyan,
+                    uncheckedThumbColor = palette.textTertiary,
+                    uncheckedTrackColor = palette.interactiveSurface
+                ),
+                modifier = Modifier.testTag("simple_mode_master_dsp_switch")
+            )
+        }
+
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 48.dp)
+                .clip(RoundedCornerShape(12.dp))
+                .background(palette.interactiveSurface.copy(alpha = 0.7f))
+                .border(1.dp, palette.glassBorder, RoundedCornerShape(12.dp))
+                .clickable { onOpenPresets() }
+                .padding(horizontal = 14.dp, vertical = 12.dp)
+                .testTag("simple_mode_preset_picker_btn"),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Default.Equalizer,
+                    contentDescription = null,
+                    tint = palette.electricCyan,
+                    modifier = Modifier.size(18.dp)
+                )
+                Text(
+                    text = activePresetName,
+                    color = palette.textPrimary,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    fontFamily = PlusJakartaSans,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            Icon(
+                imageVector = Icons.Default.ArrowDropDown,
+                contentDescription = "Choose preset",
+                tint = palette.textSecondary
+            )
+        }
+
+        HorizontalDivider(color = palette.glassBorder)
+
+        TextButton(
+            onClick = onSwitchToStudioMode,
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 48.dp)
+                .testTag("switch_to_studio_mode_btn")
+        ) {
+            Icon(
+                imageVector = Icons.Default.Tune,
+                contentDescription = null,
+                tint = palette.electricCyan,
+                modifier = Modifier.size(18.dp)
+            )
+            Spacer(modifier = Modifier.width(8.dp))
+            Text(
+                text = "Switch to Studio Mode for PEQ, FIR & Spatial",
+                color = palette.electricCyan,
+                fontSize = 12.5.sp,
+                fontWeight = FontWeight.SemiBold,
+                fontFamily = PlusJakartaSans,
+                textAlign = TextAlign.Center
+            )
+        }
+    }
+}
+

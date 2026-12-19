@@ -57,6 +57,7 @@ class InternetRadioPlayer(
     private val appContext = context.applicationContext
     private val isStopRequested = AtomicBoolean(false)
     private val isPauseRequested = AtomicBoolean(false)
+    private val pauseLock = Object()
     private val activeSessionId = AtomicLong(0L)
     @Volatile
     private var activeThread: Thread? = null
@@ -115,17 +116,20 @@ class InternetRadioPlayer(
 
     fun pauseStream(listener: Listener? = null) {
         isPauseRequested.set(true)
+        synchronized(pauseLock) { pauseLock.notifyAll() }
         listener?.onStreamPaused()
     }
 
     fun resumeStream() {
         isPauseRequested.set(false)
+        synchronized(pauseLock) { pauseLock.notifyAll() }
     }
 
     fun stopStream(listener: Listener? = null) {
         activeSessionId.incrementAndGet()
         isStopRequested.set(true)
         isPauseRequested.set(false)
+        synchronized(pauseLock) { pauseLock.notifyAll() }
         try {
             activeCall?.cancel()
         } catch (_: Throwable) {}
@@ -425,7 +429,11 @@ class InternetRadioPlayer(
                             audioTrack.pause()
                         }
                         spectralObservatory?.markPlaybackActive(false)
-                        Thread.sleep(50L)
+                        synchronized(pauseLock) {
+                            if (isPauseRequested.get() && isAlive(sessionId)) {
+                                pauseLock.wait()
+                            }
+                        }
                     } catch (_: InterruptedException) {
                         break
                     }
@@ -551,6 +559,12 @@ class InternetRadioPlayer(
                         }
                         codec.releaseOutputBuffer(outIdx, false)
                         if ((bufferInfo.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0) {
+                            if (isAlive(sessionId) && !dataLimitHit) {
+                                listener.onStreamError(
+                                    "Radio stream ended unexpectedly.",
+                                    InternetRadioAvailability.STREAM_UNAVAILABLE
+                                )
+                            }
                             break
                         }
                     }

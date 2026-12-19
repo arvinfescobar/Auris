@@ -119,6 +119,16 @@ class EnginePreferencesStore(context: Context) {
                 put("lyricsAutoMmapSyncEnabled", settings.lyricsAutoMmapSyncEnabled)
                 put("lyricsManualOffsetMs", settings.lyricsManualOffsetMs)
                 put("lyricsFontSizeSp", settings.lyricsFontSizeSp.toDouble())
+                put("lyricsFontWeight", settings.lyricsFontWeight)
+                put("lyricsTextAlign", settings.lyricsTextAlign)
+                put("lyricsLineSpacing", settings.lyricsLineSpacing.toDouble())
+                if (settings.lyricsTrackOffsetsMs.isNotEmpty()) {
+                    val offsetsObj = JSONObject()
+                    settings.lyricsTrackOffsetsMs.entries.take(200).forEach { (id, ms) ->
+                        offsetsObj.put(id.toString(), ms.coerceIn(-10_000L, 10_000L))
+                    }
+                    put("lyricsTrackOffsetsMs", offsetsObj)
+                }
                 put("abLoopPreampDb", settings.abLoopPreampDb.toDouble())
                 put("isVolumeAntiClippingGuardEnabled", settings.isVolumeAntiClippingGuardEnabled)
                 put("isNowPlayingSpectrumEnabled", settings.isNowPlayingSpectrumEnabled)
@@ -126,9 +136,14 @@ class EnginePreferencesStore(context: Context) {
                 put("spectrumVisualizerDamping", settings.spectrumVisualizerDamping.name)
                 put("spectrumVisualizerShowPeaks", settings.spectrumVisualizerShowPeaks)
                 put("isSpectrumColorEnabled", settings.isSpectrumColorEnabled)
+                put("spectrumPresentationMode", settings.spectrumPresentationMode.name)
+                put("isNowPlayingArtworkDimEnabled", settings.isNowPlayingArtworkDimEnabled)
+                put("artworkVisibilityMode", settings.artworkVisibilityMode.name)
+                put("artworkDarknessLevel", settings.artworkDarknessLevel.coerceIn(0f, 1f).toDouble())
                 put("isCinencciSoundEnabled", settings.isCinencciSoundEnabled)
                 put("isShakeToShuffleEnabled", settings.isShakeToShuffleEnabled)
                 put("shakeSensitivity", settings.shakeSensitivity.name)
+                put("isSimpleModeEnabled", settings.isSimpleModeEnabled)
             }.toString()
         }
 
@@ -161,6 +176,28 @@ class EnginePreferencesStore(context: Context) {
                     lyricsAutoMmapSyncEnabled = obj.optBoolean("lyricsAutoMmapSyncEnabled", defaults.lyricsAutoMmapSyncEnabled),
                     lyricsManualOffsetMs = obj.optLong("lyricsManualOffsetMs", defaults.lyricsManualOffsetMs).coerceIn(-10000L, 10000L),
                     lyricsFontSizeSp = obj.optDouble("lyricsFontSizeSp", defaults.lyricsFontSizeSp.toDouble()).toFloat().coerceIn(12f, 28f),
+                    lyricsFontWeight = obj.optInt("lyricsFontWeight", defaults.lyricsFontWeight).let { w ->
+                        when {
+                            w <= 425 -> 400
+                            w >= 650 -> 700
+                            else -> 500
+                        }
+                    },
+                    lyricsTextAlign = obj.optString("lyricsTextAlign", defaults.lyricsTextAlign)
+                        .uppercase()
+                        .takeIf { it == "LEFT" || it == "CENTER" || it == "RIGHT" }
+                        ?: "CENTER",
+                    lyricsLineSpacing = obj.optDouble("lyricsLineSpacing", defaults.lyricsLineSpacing.toDouble()).toFloat().coerceIn(1.2f, 1.9f),
+                    lyricsTrackOffsetsMs = obj.optJSONObject("lyricsTrackOffsetsMs")?.let { mapObj ->
+                        buildMap {
+                            val keys = mapObj.keys()
+                            while (keys.hasNext()) {
+                                val k = keys.next()
+                                val id = k.toLongOrNull() ?: continue
+                                put(id, mapObj.optLong(k, 0L).coerceIn(-10_000L, 10_000L))
+                            }
+                        }
+                    } ?: emptyMap(),
                     abLoopPreampDb = obj.optDouble("abLoopPreampDb", defaults.abLoopPreampDb.toDouble()).toFloat().coerceIn(-24f, 12f),
                     isVolumeAntiClippingGuardEnabled = obj.optBoolean("isVolumeAntiClippingGuardEnabled", defaults.isVolumeAntiClippingGuardEnabled),
                     isNowPlayingSpectrumEnabled = obj.optBoolean("isNowPlayingSpectrumEnabled", defaults.isNowPlayingSpectrumEnabled),
@@ -168,12 +205,31 @@ class EnginePreferencesStore(context: Context) {
                     spectrumVisualizerDamping = parseEnum(obj.optString("spectrumVisualizerDamping", defaults.spectrumVisualizerDamping.name), defaults.spectrumVisualizerDamping),
                     spectrumVisualizerShowPeaks = obj.optBoolean("spectrumVisualizerShowPeaks", defaults.spectrumVisualizerShowPeaks),
                     isSpectrumColorEnabled = obj.optBoolean("isSpectrumColorEnabled", defaults.isSpectrumColorEnabled),
+                    spectrumPresentationMode = parseEnum(
+                        obj.optString("spectrumPresentationMode", defaults.spectrumPresentationMode.name),
+                        defaults.spectrumPresentationMode
+                    ),
+                    isNowPlayingArtworkDimEnabled = obj.optBoolean(
+                        "isNowPlayingArtworkDimEnabled",
+                        defaults.isNowPlayingArtworkDimEnabled
+                    ),
+                    artworkVisibilityMode = if (obj.has("artworkVisibilityMode")) {
+                        parseEnum(obj.optString("artworkVisibilityMode", defaults.artworkVisibilityMode.name), defaults.artworkVisibilityMode)
+                    } else {
+                        val legacyDim = obj.optBoolean("isNowPlayingArtworkDimEnabled", defaults.isNowPlayingArtworkDimEnabled)
+                        if (legacyDim) ArtworkVisibilityMode.DIMMED else ArtworkVisibilityMode.NORMAL
+                    },
+                    artworkDarknessLevel = obj.optDouble(
+                        "artworkDarknessLevel",
+                        defaults.artworkDarknessLevel.toDouble()
+                    ).toFloat().coerceIn(0f, 1f),
                     isCinencciSoundEnabled = obj.optBoolean(
                         "isCinencciSoundEnabled",
                         obj.optBoolean("isAurisSoundEnabled", defaults.isCinencciSoundEnabled)
                     ),
                     isShakeToShuffleEnabled = obj.optBoolean("isShakeToShuffleEnabled", defaults.isShakeToShuffleEnabled),
-                    shakeSensitivity = parseEnum(obj.optString("shakeSensitivity", defaults.shakeSensitivity.name), defaults.shakeSensitivity)
+                    shakeSensitivity = parseEnum(obj.optString("shakeSensitivity", defaults.shakeSensitivity.name), defaults.shakeSensitivity),
+                    isSimpleModeEnabled = obj.optBoolean("isSimpleModeEnabled", defaults.isSimpleModeEnabled)
                 )
             } catch (_: Exception) {
                 AudiophileSettings()

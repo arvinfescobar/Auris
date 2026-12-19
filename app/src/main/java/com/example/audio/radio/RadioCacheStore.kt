@@ -117,6 +117,35 @@ class RadioCacheStore(context: Context) {
     }
 
     @Synchronized
+    fun exportFavoritesJsonArray(): JSONArray {
+        val raw = prefs.getString(KEY_FAVORITE_STATIONS_JSON, null) ?: return JSONArray()
+        return runCatching { JSONArray(raw) }.getOrDefault(JSONArray())
+    }
+
+    @Synchronized
+    fun mergeFavoriteStationsFromJson(array: JSONArray): Int {
+        val existingIds = loadFavoriteIds().toMutableSet()
+        val existingStations = loadFavoriteStations().toMutableList()
+        val recents = loadRecentTimestamps()
+        var added = 0
+        for (i in 0 until array.length()) {
+            val obj = array.optJSONObject(i) ?: continue
+            val decoded = decodeStation(obj, existingIds, recents) ?: continue
+            if (existingIds.add(decoded.stationUuid)) {
+                existingStations.add(decoded.copy(isFavorite = true))
+                added++
+            }
+        }
+        if (added > 0) {
+            prefs.edit()
+                .putStringSet(KEY_FAVORITE_IDS, existingIds)
+                .putString(KEY_FAVORITE_STATIONS_JSON, encodeStationArray(existingStations))
+                .apply()
+        }
+        return added
+    }
+
+    @Synchronized
     fun loadRecentTimestamps(): Map<String, Long> {
         val raw = prefs.getString(KEY_RECENT_STATIONS_JSON, null) ?: return emptyMap()
         return try {

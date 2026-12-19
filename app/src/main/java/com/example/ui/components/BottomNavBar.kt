@@ -54,6 +54,13 @@ import com.example.ui.theme.materialyou.MaterialYouNavLabelMode
 import com.example.ui.theme.materialyou.MaterialYouNavStyle
 import com.example.ui.theme.materialyou.TypographyRole
 
+private fun ScreenTab.toOnboardingAnchor(): OnboardingAnchorId = when (this) {
+    ScreenTab.NOW_PLAYING -> OnboardingAnchorId.NAV_RADIO
+    ScreenTab.LIBRARY -> OnboardingAnchorId.NAV_LIBRARY
+    ScreenTab.ACOUSTICS -> OnboardingAnchorId.NAV_ACOUSTICS
+    ScreenTab.SETTINGS -> OnboardingAnchorId.NAV_ENGINE
+}
+
 data class NavItem(
     val tab: ScreenTab,
     val label: String,
@@ -164,7 +171,9 @@ fun BottomNavBar(
                             unselectedIconColor = inactiveColor,
                             unselectedTextColor = inactiveColor
                         ),
-                        modifier = Modifier.testTag(item.testTag)
+                        modifier = Modifier
+                            .testTag(item.testTag)
+                            .onboardingAnchor(item.tab.toOnboardingAnchor())
                     )
                 }
             }
@@ -271,7 +280,9 @@ fun BottomNavBar(
                             unselectedIconColor = palette.textTertiary,
                             unselectedTextColor = palette.textTertiary
                         ),
-                        modifier = Modifier.testTag(item.testTag)
+                        modifier = Modifier
+                            .testTag(item.testTag)
+                            .onboardingAnchor(item.tab.toOnboardingAnchor())
                     )
                 }
             }
@@ -344,7 +355,9 @@ fun CinencciNavigationRail(
                                 unselectedIconColor = inactiveColor,
                                 unselectedTextColor = inactiveColor
                             ),
-                            modifier = Modifier.testTag(item.testTag)
+                            modifier = Modifier
+                                .testTag(item.testTag)
+                                .onboardingAnchor(item.tab.toOnboardingAnchor())
                         )
                     }
                 }
@@ -415,7 +428,9 @@ fun CinencciNavigationRail(
                                     unselectedIconColor = palette.textTertiary,
                                     unselectedTextColor = palette.textTertiary
                                 ),
-                                modifier = Modifier.testTag(item.testTag)
+                                modifier = Modifier
+                                    .testTag(item.testTag)
+                                    .onboardingAnchor(item.tab.toOnboardingAnchor())
                             )
                         }
                     }

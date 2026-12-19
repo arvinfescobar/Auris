@@ -30,24 +30,19 @@ import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.ExpandLess
-import androidx.compose.material.icons.filled.ExpandMore
-import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -182,6 +177,14 @@ object AudioEngineeringGlossaryCatalog {
                 relationToCinencci = "Configurable in Engine ('Direct PCM Mode'); automatically falls back safely when DSP is active or hardware requires sample-rate matching."
             ),
             AudioGlossaryEntry(
+                id = "dsd_playback_engine",
+                category = GlossaryCategory.PCM_SIGNAL_INTEGRITY,
+                term = "DSD Playback Engine",
+                conciseDefinition = "1-bit Direct Stream Digital (.dsf / .dff) decoding with Auto, Native DSD, DoP v1.1, and +6 dB PCM decimation modes.",
+                technicalExplanation = "Purpose: Play DSD64/128/256 masters faithfully according to the active DAC's capabilities. Operation: Reads DSF (LSB-first) and DFF (MSB-first) bitstreams and selects either raw Native DSD over a capable USB DAC, DoP v1.1 (DSD packed into 24-bit PCM frames with alternating 0x05/0xFA markers), or multi-stage +6 dB calibrated DSD-to-PCM decimation. Technical behavior: Auto mode picks Native DSD or DoP on verified direct USB routes and safely falls back to PCM decimation when DSP, Bluetooth, or internal speakers are active. Limitations: Native DSD and DoP cannot pass through software EQ, spatial audio, or digital volume scaling; altering digital gain on a DoP stream corrupts the marker bytes and causes noise bursts, so volume must stay locked at 0.0 dBFS.",
+                relationToCinencci = "Configured in Engine under DSD Playback Engine (Auto, Native DSD, DoP, or DSD-to-PCM), transparently reflected in Engine Truth Audit."
+            ),
+            AudioGlossaryEntry(
                 id = "dynamic_range",
                 category = GlossaryCategory.PCM_SIGNAL_INTEGRITY,
                 term = "Dynamic Range (DR)",
@@ -248,6 +251,22 @@ object AudioEngineeringGlossaryCatalog {
                 relationToCinencci = "Controlled via 'Bypass Android Mixer & Effects' in Cinencci Engine."
             ),
             AudioGlossaryEntry(
+                id = "audio_routing_preferences",
+                category = GlossaryCategory.TRANSPORT_HARDWARE,
+                term = "Audio Routing Preferences",
+                conciseDefinition = "Preferred output policy deciding how Cinencci prioritizes USB DACs, wired analog jacks, and internal speakers.",
+                technicalExplanation = "Purpose: Provide deterministic output selection when multiple audio sinks are connected simultaneously. Operation: Supports Automatic (follows Android's highest-priority active route), USB DAC, Wired Analog (3.5 mm / line-out), and Internal Speaker modes. Technical behavior: Updates AudioEngine's preferred sink filter and refreshes route diagnostics while debouncing rapid hotplug events. Limitations: Android OS audio policy can still preempt routing for active phone calls, Bluetooth SCO, or disconnected hardware, so preferences act as priority guidance rather than a kernel lock.",
+                relationToCinencci = "Selectable in Engine under Audio Routing Preferences and cross-checked live against Android AudioDeviceInfo."
+            ),
+            AudioGlossaryEntry(
+                id = "audio_transport_transfer_engine",
+                category = GlossaryCategory.TRANSPORT_HARDWARE,
+                term = "Audio Transport and Transfer Engine",
+                conciseDefinition = "Core output transport layer and optional userspace transfer scheduler feeding decoded audio to the active hardware sink.",
+                technicalExplanation = "Purpose: Deliver glitch-free audio across internal speakers, wired outputs, Bluetooth sinks, and external USB DACs while honoring the lowest-overhead path the device supports. Operation: Lets you choose among five output transports (AAudio MMAP Exclusive, AudioTrack Direct/Offload, Bluetooth Sink, USB DAC Native, and Generic USB libusb) and optionally enable the Transfer Engine (Adaptive, Low-Jitter Ring, or Direct Burst). Technical behavior: Verifies actual granted sharing modes, sample rates, and Android 14+ AudioMixerAttributes rather than trusting requested flags. Limitations: MMAP Exclusive, native sample-rate switching, and USB bit-perfect mixer modes depend on vendor HAL and USB descriptor support; unsupported transports fall back safely to shared or AudioTrack mixing.",
+                relationToCinencci = "Configured in Engine under Audio Transport & Transfer Engine; Engine Truth Audit distinguishes every requested flag from the verified runtime HAL state."
+            ),
+            AudioGlossaryEntry(
                 id = "stream_lockdown",
                 category = GlossaryCategory.TRANSPORT_HARDWARE,
                 term = "Cinencci Stream Lockdown",
@@ -304,6 +323,14 @@ object AudioEngineeringGlossaryCatalog {
                 conciseDefinition = "IEEE-754 double-precision (64-bit) floating-point filter math eliminating truncation distortion.",
                 technicalExplanation = "Low-frequency biquad IIR filters and steep EQ coefficients suffer precision loss at 32-bit float due to narrow pole placement near DC. Computing filter states in 64-bit Double preserves transparent phase and noise floor below -300 dB.",
                 relationToCinencci = "Core math foundation of Cinencci's Studio DSP pipeline (`DspProcessor.kt`) and Cinencci Sound (ASCA), running Parametric EQ, Crossfeed, Harmonic Saturation, Dynamics, and Stereo Width at 64-bit internal precision."
+            ),
+            AudioGlossaryEntry(
+                id = "adaptive_noise_shaping",
+                category = GlossaryCategory.DSP_PROCESSING,
+                term = "Adaptive Noise Shaping",
+                conciseDefinition = "Optional quantization dither and error-feedback noise shaping applied solely during bit-depth reduction or DSD-to-PCM decimation.",
+                technicalExplanation = "Purpose: Replace harmonic truncation distortion with a smooth, perceptually quieter noise floor when reducing word length (for example, 64-bit internal DSP or DSD decimation down to 16/24-bit integer PCM). Operation: Offers Off (plain rounding/dither), Moderate (TPDF dither with 2nd-order error feedback), and Psychoacoustic (F-weighted curve shifting quantization energy away from sensitive 1–5 kHz hearing bands into upper frequencies). Technical behavior: Engages strictly during word-length reduction or DSD-to-PCM conversion; automatically bypassed for unmodified native PCM and Native DSD/DoP streams. Limitations: Aggressive high-frequency shaping raises ultrasonic energy above 20 kHz, which can stress poorly filtered amps or trigger warnings on certain routes if pushed too hard.",
+                relationToCinencci = "Selectable in Engine under Adaptive Noise Shaping with real-time engagement warnings when hardware routes disallow shaping or when ultrasonic energy risks clipping."
             ),
             AudioGlossaryEntry(
                 id = "ambisonics",
@@ -428,6 +455,22 @@ object AudioEngineeringGlossaryCatalog {
                 relationToCinencci = "Compiled into Cinencci's native C++ library for PCM packing, RMS/peak metering, gain ramping, and convolution inner loops."
             ),
             AudioGlossaryEntry(
+                id = "library_startup_scanner",
+                category = GlossaryCategory.RUNTIME_PERFORMANCE,
+                term = "Library and Startup Scanner",
+                conciseDefinition = "4-stage hybrid MediaStore and filesystem/SAF indexer with optional once-per-launch cold-boot scanning.",
+                technicalExplanation = "Purpose: Discover local music fast while preserving accurate codec, bitrate, sample-rate, and album metadata across internal storage and SD cards. Operation: Runs a MediaStore-first query enriched by targeted filesystem/SAF folder checks (supporting user-picked SAF folders) and executes optional cold-boot scans at most once per app launch. Technical behavior: Caches verified metadata in the local Room database to avoid re-parsing unchanged files on every start and skips Internal Storage Downloads unless explicitly added via folder selection. Limitations: Scoped Storage permissions on modern Android limit direct filesystem traversal outside approved directories, so SAF folder access or MediaStore indexing is required for external locations.",
+                relationToCinencci = "Managed in Engine under Library & Startup Scanner with an Auto-Scan on Launch toggle and manual cache/scan controls in Library."
+            ),
+            AudioGlossaryEntry(
+                id = "local_backup_restore",
+                category = GlossaryCategory.RUNTIME_PERFORMANCE,
+                term = "Local Backup & Restore",
+                conciseDefinition = "Portable JSON export and import for Engine settings, DSP presets, playlists, and radio favorites.",
+                technicalExplanation = "Purpose: Safeguard user configuration and curated collections locally without cloud accounts or telemetry. Operation: Uses Android's zero-permission Storage Access Framework CreateDocument and OpenDocument pickers to serialize and validate a versioned JSON archive. Technical behavior: Restores Engine preferences, Studio DSP custom presets, playlists, and saved radio stations atomically with schema validation. Limitations: Audio media files and embedded album art are not copied inside the backup JSON; playlists re-link to local tracks by URI/path on the target device.",
+                relationToCinencci = "Available directly in Engine under Backup & Restore with instant status feedback."
+            ),
+            AudioGlossaryEntry(
                 id = "mediacodec_libmediandk",
                 category = GlossaryCategory.RUNTIME_PERFORMANCE,
                 term = "MediaCodec / libmediandk",
@@ -442,6 +485,22 @@ object AudioEngineeringGlossaryCatalog {
                 conciseDefinition = "FFT block-partitioning method that keeps long FIR filters low-latency and CPU-efficient.",
                 technicalExplanation = "Splits a multi-thousand-tap impulse response into uniform FFT segments via KissFFT overlap-add, performing frequency-domain multiplication instead of O(N^2) time-domain MACs.",
                 relationToCinencci = "Used by Cinencci's native FIR Convolution engine while Cinencci Sound (ASCA) performs lock-free dual-resolution STFT analysis off-thread to drive 64-bit dynamic parametric IIR stages."
+            ),
+            AudioGlossaryEntry(
+                id = "raw_cover_art_mode",
+                category = GlossaryCategory.RUNTIME_PERFORMANCE,
+                term = "Raw Cover Art Mode",
+                conciseDefinition = "Uncompressed high-resolution album artwork decoding path gated by hardware display capabilities.",
+                technicalExplanation = "Purpose: Preserve sharp typography, grain, and wide-gamut color detail on flagship OLED/QHD+ displays instead of downsampling or aggressively compressing covers. Operation: Evaluates the device's physical resolution, RAM budget, and display color gamut before unlocking full-resolution ARGB_8888 decoding when enabled. Technical behavior: Disables intermediate thumbnail downscaling for primary Now Playing artwork when hardware supports it; automatically stays locked or falls back safely on memory-constrained devices. Limitations: Increases RAM/VRAM footprint per displayed cover and can marginally raise decode time on large embedded PNG/JPEG artwork (>4000 px).",
+                relationToCinencci = "Toggleable in Engine under Appearance & Engine Theme with automatic hardware capability status feedback."
+            ),
+            AudioGlossaryEntry(
+                id = "simple_listening_mode",
+                category = GlossaryCategory.RUNTIME_PERFORMANCE,
+                term = "Simple Listening Mode",
+                conciseDefinition = "Streamlined interface preset that hides advanced studio telemetry for distraction-free playback.",
+                technicalExplanation = "Purpose: Reduce visual density when you only want clean browsing, album artwork, and essential transport controls. Operation: Switches secondary studio readouts and dense diagnostic badges off while leaving the underlying audio engine, DSP state, and library intact. Limitations: Advanced diagnostics and manual tuning controls remain accessible immediately from Engine or by turning Simple Listening Mode off.",
+                relationToCinencci = "Toggleable inside Engine under Appearance & Engine Theme without resetting any DSP or transport settings."
             )
         )
         raw.sortedWith(compareBy<AudioGlossaryEntry> { it.category.code }.thenBy { it.term.lowercase() })
@@ -451,12 +510,17 @@ object AudioEngineeringGlossaryCatalog {
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun AudioEngineeringGlossarySheet(
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    initialEntryId: String? = null
 ) {
     val palette = CinencciColors
+    val typeMetrics = rememberEngineTypeMetrics()
     var searchQuery by remember { mutableStateOf("") }
     var selectedCategory by remember { mutableStateOf<GlossaryCategory?>(null) }
-    var expandedIds by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var expandedIds by remember(initialEntryId) {
+        mutableStateOf(if (initialEntryId != null) setOf(initialEntryId) else emptySet())
+    }
+    val listState = rememberLazyListState()
 
     val filteredEntries = remember(searchQuery, selectedCategory) {
         val q = searchQuery.trim().lowercase()
@@ -485,6 +549,17 @@ fun AudioEngineeringGlossarySheet(
         }
     }
 
+    LaunchedEffect(initialEntryId, groupedListItems) {
+        if (initialEntryId != null) {
+            val targetIdx = groupedListItems.indexOfFirst {
+                it is GlossaryListItem.EntryItem && it.entry.id == initialEntryId
+            }
+            if (targetIdx >= 0) {
+                listState.scrollToItem(targetIdx)
+            }
+        }
+    }
+
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
@@ -501,63 +576,50 @@ fun AudioEngineeringGlossarySheet(
             modifier = Modifier
                 .fillMaxWidth()
                 .navigationBarsPadding()
-                .padding(horizontal = 18.dp, vertical = 14.dp)
+                .padding(horizontal = typeMetrics.cardPaddingHorizontal, vertical = 14.dp)
         ) {
-            // Top bar with Back / Close controls
+            // Top bar with icon-free typographic Back / Close controls
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier.weight(1f)
-                ) {
-                    IconButton(
-                        onClick = onDismiss,
-                        modifier = Modifier
-                            .size(48.dp)
-                            .testTag("glossary_back_button")
-                    ) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                            contentDescription = "Back",
-                            tint = palette.textPrimary
-                        )
-                    }
-                    Column {
-                        Text(
-                            text = "AUDIO ENGINEERING GLOSSARY",
-                            color = palette.electricCyan,
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.Bold,
-                            fontFamily = PlusJakartaSans,
-                            letterSpacing = 0.9.sp
-                        )
-                        Text(
-                            text = "${filteredEntries.size} verified Cinencci engineering terms",
-                            color = palette.textTertiary,
-                            fontSize = 11.sp,
-                            fontFamily = PlusJakartaSans
-                        )
-                    }
+                Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                    Text(
+                        text = "AUDIO ENGINEERING GLOSSARY",
+                        color = palette.electricCyan,
+                        fontSize = typeMetrics.sectionTitleSize,
+                        lineHeight = typeMetrics.sectionTitleLineHeight,
+                        fontWeight = FontWeight.Bold,
+                        fontFamily = PlusJakartaSans,
+                        letterSpacing = 0.9.sp
+                    )
+                    Text(
+                        text = "${filteredEntries.size} verified Cinencci engineering terms",
+                        color = palette.textTertiary,
+                        fontSize = typeMetrics.metaSize,
+                        lineHeight = typeMetrics.metaLineHeight,
+                        fontFamily = PlusJakartaSans
+                    )
                 }
 
-                IconButton(
+                TextButton(
                     onClick = onDismiss,
                     modifier = Modifier
-                        .size(48.dp)
+                        .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
                         .testTag("glossary_close_button")
                 ) {
-                    Icon(
-                        imageVector = Icons.Default.Close,
-                        contentDescription = "Close Glossary",
-                        tint = palette.textSecondary
+                    Text(
+                        text = "Close",
+                        color = palette.electricCyan,
+                        fontSize = typeMetrics.actionLabelSize,
+                        fontWeight = FontWeight.SemiBold,
+                        fontFamily = PlusJakartaSans
                     )
                 }
             }
 
-            Spacer(modifier = Modifier.height(8.dp))
+            Spacer(modifier = Modifier.height(6.dp))
 
             // Search Input
             OutlinedTextField(
@@ -566,31 +628,26 @@ fun AudioEngineeringGlossarySheet(
                 singleLine = true,
                 placeholder = {
                     Text(
-                        text = "Search terms, ASCA, DSP, AAudio, SOFA...",
+                        text = "Search terms, ASCA, DSP, AAudio, DSD...",
                         color = palette.textTertiary,
-                        fontSize = 12.5.sp,
+                        fontSize = typeMetrics.bodySize,
                         fontFamily = PlusJakartaSans
-                    )
-                },
-                leadingIcon = {
-                    Icon(
-                        imageVector = Icons.Default.Search,
-                        contentDescription = null,
-                        tint = palette.electricCyan,
-                        modifier = Modifier.size(18.dp)
                     )
                 },
                 trailingIcon = {
                     if (searchQuery.isNotEmpty()) {
-                        IconButton(
+                        TextButton(
                             onClick = { searchQuery = "" },
-                            modifier = Modifier.testTag("glossary_clear_search_button")
+                            modifier = Modifier
+                                .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+                                .testTag("glossary_clear_search_button")
                         ) {
-                            Icon(
-                                imageVector = Icons.Default.Close,
-                                contentDescription = "Clear search",
-                                tint = palette.textSecondary,
-                                modifier = Modifier.size(16.dp)
+                            Text(
+                                text = "Clear",
+                                color = palette.textSecondary,
+                                fontSize = typeMetrics.metaSize,
+                                fontWeight = FontWeight.SemiBold,
+                                fontFamily = PlusJakartaSans
                             )
                         }
                     }
@@ -648,12 +705,13 @@ fun AudioEngineeringGlossarySheet(
                     Text(
                         text = "No matching engineering terms found.",
                         color = palette.textSecondary,
-                        fontSize = 13.sp,
+                        fontSize = typeMetrics.bodySize,
                         fontFamily = PlusJakartaSans
                     )
                 }
             } else {
                 LazyColumn(
+                    state = listState,
                     modifier = Modifier
                         .fillMaxWidth()
                         .weight(1f, fill = false)
@@ -719,9 +777,10 @@ private fun GlossaryCategoryChip(
     testTag: String
 ) {
     val palette = CinencciColors
+    val typeMetrics = rememberEngineTypeMetrics()
     Box(
         modifier = Modifier
-            .defaultMinSize(minHeight = 36.dp)
+            .defaultMinSize(minHeight = 40.dp)
             .clip(RoundedCornerShape(100.dp))
             .background(
                 if (selected) palette.electricCyan.copy(alpha = if (palette.isDark) 0.22f else 0.16f)
@@ -733,14 +792,15 @@ private fun GlossaryCategoryChip(
                 shape = RoundedCornerShape(100.dp)
             )
             .clickable(onClick = onClick)
-            .padding(horizontal = 12.dp, vertical = 6.dp)
+            .padding(horizontal = typeMetrics.chipHorizontalPadding, vertical = typeMetrics.chipVerticalPadding)
             .testTag(testTag),
         contentAlignment = Alignment.Center
     ) {
         Text(
             text = label,
             color = if (selected) palette.electricCyan else palette.textSecondary,
-            fontSize = 11.sp,
+            fontSize = typeMetrics.metaSize,
+            lineHeight = typeMetrics.metaLineHeight,
             fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
             fontFamily = PlusJakartaSans
         )
@@ -754,6 +814,7 @@ private fun GlossaryEntryCard(
     onToggleExpand: () -> Unit
 ) {
     val palette = CinencciColors
+    val typeMetrics = rememberEngineTypeMetrics()
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -765,7 +826,7 @@ private fun GlossaryEntryCard(
                 borderWidth = 0.75.dp
             )
             .clickable(onClick = onToggleExpand)
-            .padding(12.dp)
+            .padding(horizontal = typeMetrics.cardPaddingHorizontal, vertical = typeMetrics.cardPaddingVertical)
             .testTag("glossary_entry_${entry.id}")
     ) {
         Row(
@@ -782,23 +843,26 @@ private fun GlossaryEntryCard(
                 Text(
                     text = entry.term,
                     color = palette.textPrimary,
-                    fontSize = 13.5.sp,
+                    fontSize = typeMetrics.rowTitleSize,
+                    lineHeight = typeMetrics.rowTitleLineHeight,
                     fontWeight = FontWeight.SemiBold,
                     fontFamily = PlusJakartaSans
                 )
                 Text(
                     text = entry.conciseDefinition,
                     color = palette.textSecondary,
-                    fontSize = 11.5.sp,
-                    lineHeight = 16.sp,
+                    fontSize = typeMetrics.bodySize,
+                    lineHeight = typeMetrics.bodyLineHeight,
                     fontFamily = PlusJakartaSans
                 )
             }
-            Icon(
-                imageVector = if (isExpanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
-                contentDescription = if (isExpanded) "Collapse ${entry.term}" else "Expand ${entry.term}",
-                tint = if (isExpanded) palette.electricCyan else palette.textTertiary,
-                modifier = Modifier.size(20.dp)
+            Text(
+                text = if (isExpanded) "−" else "+",
+                color = if (isExpanded) palette.electricCyan else palette.textTertiary,
+                fontSize = typeMetrics.cardTitleSize,
+                fontWeight = FontWeight.Bold,
+                fontFamily = PlusJakartaSans,
+                modifier = Modifier.padding(horizontal = 4.dp)
             )
         }
 
@@ -818,7 +882,8 @@ private fun GlossaryEntryCard(
                     Text(
                         text = "TECHNICAL EXPLANATION",
                         color = palette.electricCyan,
-                        fontSize = 10.sp,
+                        fontSize = typeMetrics.badgeSize,
+                        lineHeight = typeMetrics.badgeLineHeight,
                         fontWeight = FontWeight.Bold,
                         fontFamily = PlusJakartaSans,
                         letterSpacing = 0.7.sp
@@ -826,8 +891,8 @@ private fun GlossaryEntryCard(
                     Text(
                         text = entry.technicalExplanation,
                         color = palette.textSecondary,
-                        fontSize = 11.5.sp,
-                        lineHeight = 16.5.sp,
+                        fontSize = typeMetrics.bodySize,
+                        lineHeight = typeMetrics.bodyLineHeight,
                         fontFamily = PlusJakartaSans
                     )
                 }
@@ -835,7 +900,8 @@ private fun GlossaryEntryCard(
                     Text(
                         text = "RELATION TO CINENCCI",
                         color = palette.bitPerfectEmerald,
-                        fontSize = 10.sp,
+                        fontSize = typeMetrics.badgeSize,
+                        lineHeight = typeMetrics.badgeLineHeight,
                         fontWeight = FontWeight.Bold,
                         fontFamily = PlusJakartaSans,
                         letterSpacing = 0.7.sp
@@ -843,8 +909,8 @@ private fun GlossaryEntryCard(
                     Text(
                         text = entry.relationToCinencci,
                         color = palette.textSecondary,
-                        fontSize = 11.5.sp,
-                        lineHeight = 16.5.sp,
+                        fontSize = typeMetrics.bodySize,
+                        lineHeight = typeMetrics.bodyLineHeight,
                         fontFamily = PlusJakartaSans
                     )
                 }
